@@ -15,14 +15,23 @@ const hostSchema = z
   .max(253)
   .regex(/^[A-Za-z0-9.-]+$/, "Host name or IP address only");
 
+/**
+ * PII masking for database results (PLAN §10): listed field names / JSON paths are replaced, and built-in detectors
+ * (emails, phone numbers, card numbers, JWTs, API keys) run on every value. Always on in production.
+ */
+export const piiSettingsSchema = z.strictObject({
+  maskPii: z.boolean().default(true),
+  piiFields: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
+});
+
 /** Non-secret settings per kind (discriminated by `kind`). */
 export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("postgres"), settings: z.strictObject({}) }),
+  z.strictObject({ kind: z.literal("postgres"), settings: piiSettingsSchema }),
   z.strictObject({
     kind: z.literal("mongodb"),
-    settings: z.strictObject({ database: z.string().trim().min(1, "Enter the database name").max(64) }),
+    settings: piiSettingsSchema.extend({ database: z.string().trim().min(1, "Enter the database name").max(64) }),
   }),
-  z.strictObject({ kind: z.literal("redis"), settings: z.strictObject({}) }),
+  z.strictObject({ kind: z.literal("redis"), settings: piiSettingsSchema }),
   z.strictObject({
     kind: z.literal("coroot"),
     settings: z.strictObject({
@@ -93,9 +102,9 @@ export const SECRET_FIELDS: Readonly<Record<DataSourceKind, readonly SecretField
 
 /** Defaults for a new source of each kind, so the form starts valid where it can. */
 export const DEFAULT_SETTINGS: { readonly [K in DataSourceKind]: Extract<DataSourceConfig, { kind: K }>["settings"] } = {
-  postgres: {},
-  mongodb: { database: "" },
-  redis: {},
+  postgres: { maskPii: true, piiFields: [] },
+  mongodb: { database: "", maskPii: true, piiFields: [] },
+  redis: { maskPii: true, piiFields: [] },
   coroot: { url: "", project: "" },
   server: { host: "", port: 22, username: "root" },
 };
@@ -125,6 +134,15 @@ export const dataSourceDtoSchema = z
     ready: z.boolean(),
   })
   .and(dataSourceConfigSchema);
+
+/** Result of "Test connection": what was reached, and warnings such as "this user can write". */
+export const connectionTestResultSchema = z.strictObject({
+  ok: z.boolean(),
+  summary: z.string(),
+  warnings: z.array(z.string()),
+});
+
+export type ConnectionTestResultDto = z.infer<typeof connectionTestResultSchema>;
 
 export const saveCredentialRequestSchema = z.strictObject({ value: z.string().min(1).max(20_000) });
 

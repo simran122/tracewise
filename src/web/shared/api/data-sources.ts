@@ -8,8 +8,10 @@ import {
 import { z } from "zod";
 import type { EnvironmentKind } from "../../../shared/constants.js";
 import {
+  type ConnectionTestResultDto,
   type DataSourceDto,
   type SaveDataSourceRequest,
+  connectionTestResultSchema,
   dataSourceDtoSchema,
 } from "../../../shared/schemas/data-source.js";
 import { request, requestVoid } from "./http.js";
@@ -88,3 +90,14 @@ export const useClearCredential = (
       method: "DELETE",
     }),
   );
+
+/** Connects with the saved credentials and reports what it reached (never the credentials). */
+export const useTestConnection = (
+  projectId: string,
+): UseMutationResult<ConnectionTestResultDto, Error, SourceRef> =>
+  useMutation({
+    mutationFn: ({ environment, id }) =>
+      request(`${sourcePath(projectId, environment, id)}/test`, connectionTestResultSchema, {
+        method: "POST",
+      }),
+  });

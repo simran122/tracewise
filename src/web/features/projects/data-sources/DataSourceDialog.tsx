@@ -20,7 +20,9 @@ import { DataSourceLogo } from "../../../shared/ui/DataSourceLogo.js";
 import { Dialog } from "../../../shared/ui/Dialog.js";
 import { FieldFrame, TextArea, TextField } from "../../../shared/ui/Field.js";
 import { Select } from "../../../shared/ui/Select.js";
-import { SETTING_FIELDS } from "./fields.js";
+import { PII_KINDS, SETTING_FIELDS } from "./fields.js";
+import { Switch } from "../../../shared/ui/Switch.js";
+import { TagInput } from "../../../shared/ui/TagInput.js";
 
 type Values = Readonly<Record<string, string>>;
 
@@ -28,13 +30,27 @@ const asValues = (settings: object): Values =>
   Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, String(v)]));
 
 /** Form values → the kind's settings (ports are numbers). */
-const toSettings = (kind: DataSourceKind, values: Values): Record<string, string | number> =>
-  Object.fromEntries(
+interface PiiState {
+  readonly maskPii: boolean;
+  readonly piiFields: readonly string[];
+}
+
+const DEFAULT_PII: PiiState = { maskPii: true, piiFields: [] };
+
+const toSettings = (kind: DataSourceKind, values: Values, pii: PiiState): Record<string, unknown> => ({
+  ...Object.fromEntries(
     SETTING_FIELDS[kind].map((f) => [
       f.key,
       f.numeric ? Number(values[f.key] ?? "") : (values[f.key] ?? "").trim(),
     ]),
-  );
+  ),
+  ...(PII_KINDS.has(kind) ? { maskPii: pii.maskPii, piiFields: [...pii.piiFields] } : {}),
+});
+
+const piiOf = (source: DataSourceDto | undefined): PiiState =>
+  source && "maskPii" in source.settings
+    ? { maskPii: source.settings.maskPii, piiFields: source.settings.piiFields }
+    : DEFAULT_PII;
 
 export interface DataSourceDialogProps {
   readonly projectId: string;
@@ -58,6 +74,7 @@ export const DataSourceDialog = ({
   const [name, setName] = useState(source?.name ?? "");
   const [values, setValues] = useState<Values>(asValues(source?.settings ?? DEFAULT_SETTINGS.postgres));
   const [secrets, setSecrets] = useState<Values>({});
+  const [pii, setPii] = useState<PiiState>(piiOf(source));
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const busy = create.isPending || update.isPending || saveCredential.isPending;
@@ -66,11 +83,16 @@ export const DataSourceDialog = ({
     setKind(next);
     setValues(asValues(DEFAULT_SETTINGS[next]));
     setSecrets({});
+    setPii(DEFAULT_PII);
     setErrors({});
   };
 
   const submit = async (): Promise<void> => {
-    const parsed = saveDataSourceRequestSchema.safeParse({ name, kind, settings: toSettings(kind, values) });
+    const parsed = saveDataSourceRequestSchema.safeParse({
+      name,
+      kind,
+      settings: toSettings(kind, values, pii),
+    });
     if (!parsed.success) {
       setErrors(
         Object.fromEntries(
@@ -151,6 +173,39 @@ export const DataSourceDialog = ({
             }}
           />
         ))}
+        {PII_KINDS.has(kind) ? (
+          <>
+            <FieldFrame
+              label="Mask personal data"
+              hint={
+                environment === "production"
+                  ? "Always on in production."
+                  : "Emails, phone and card numbers, tokens, and the fields below are hidden from agents."
+              }
+            >
+              {({ id }) => (
+                <Switch
+                  id={id}
+                  label="Mask personal data"
+                  checked={environment === "production" || pii.maskPii}
+                  disabled={environment === "production"}
+                  onChange={(maskPii) => {
+                    setPii({ ...pii, maskPii });
+                  }}
+                />
+              )}
+            </FieldFrame>
+            <TagInput
+              label="Fields to mask"
+              placeholder="e.g. address, user.phone"
+              hint="Field names or dotted paths whose values are always hidden. Enter or comma adds one."
+              values={pii.piiFields}
+              onChange={(piiFields) => {
+                setPii({ ...pii, piiFields });
+              }}
+            />
+          </>
+        ) : null}
         {source
           ? null
           : SECRET_FIELDS[kind].map((spec) =>

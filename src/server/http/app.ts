@@ -26,6 +26,7 @@ import { registerDataSourceRoutes, registerDataToolRoutes } from "./data-routes.
 import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
 import type { DataToolService } from "../data/data-tools.js";
+import type { ConnectionTester } from "../data/connection-tester.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import { openEventStream } from "./sse.js";
 import type { RunEventDto } from "../../shared/schemas/events.js";
@@ -37,6 +38,7 @@ export interface HttpOptions {
   readonly data: {
     readonly sources: DataSourceService;
     readonly tools: DataToolService;
+    readonly tester: ConnectionTester;
     readonly sessions: PermissionSessionRegistry;
     readonly commands: CommandBus;
   };
@@ -133,7 +135,7 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
 
     api.get("/api/health", () => ({ ok: true }));
     registerAccountRoutes(plugin, options.auth);
-    registerDataSourceRoutes(plugin, options.data.sources, options.data.commands);
+    registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester);
 
     // ----------------------------------------------------------- projects
     api.get("/api/projects", { schema: { response: { 200: z.array(projectSchema) } } }, () =>
@@ -234,7 +236,8 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       });
       stream.send("ready", {});
       unsubscribe = facade.subscribeEvents((stored) => {
-        if (LIST_CHANGES.has(stored.event.type)) stream.send("change", { runId: stored.event.runId, type: stored.event.type });
+        if (LIST_CHANGES.has(stored.event.type))
+          stream.send("change", { runId: stored.event.runId, type: stored.event.type });
       });
     });
 
@@ -310,7 +313,12 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     async (request) => facade.permissionPrompt(request.headers["x-dbg-session"], request.body),
   );
 
-  registerDataToolRoutes(app, options.data.tools, options.data.sessions, runGuards([new LoopbackOnlyGuard()]));
+  registerDataToolRoutes(
+    app,
+    options.data.tools,
+    options.data.sessions,
+    runGuards([new LoopbackOnlyGuard()]),
+  );
 
   const sessionHeader = z.looseObject({ "x-dbg-session": z.string().min(1) });
   app.post(

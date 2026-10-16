@@ -5,7 +5,10 @@ import {
   type DataSourceDto,
   SECRET_FIELDS,
 } from "../../../../shared/schemas/data-source.js";
+import { errorText } from "../../../shared/api/http.js";
+import { Icon } from "../../../shared/ui/Icon.js";
 import {
+  useTestConnection,
   useClearCredential,
   useDataSources,
   useRemoveDataSource,
@@ -17,6 +20,9 @@ import { Pill } from "../../../shared/ui/Pill.js";
 import { SecretField } from "../../../shared/ui/SecretField.js";
 import { DataSourceDialog } from "./DataSourceDialog.js";
 import { summary } from "./fields.js";
+
+/** Kinds with a Test connection (Coroot and servers arrive with log support). */
+const TESTABLE: ReadonlySet<string> = new Set(["postgres", "mongodb", "redis"]);
 
 const SourceCard = ({
   projectId,
@@ -30,6 +36,7 @@ const SourceCard = ({
   const save = useSaveCredential(projectId);
   const clear = useClearCredential(projectId);
   const remove = useRemoveDataSource(projectId);
+  const test = useTestConnection(projectId);
   const [confirming, setConfirming] = useState(false);
   const ref = { environment: source.environment, id: source.id };
   return (
@@ -43,6 +50,20 @@ const SourceCard = ({
         <Pill tone={source.ready ? "ok" : "warn"} dot>
           {source.ready ? "Ready" : "Needs credentials"}
         </Pill>
+        {TESTABLE.has(source.kind) ? (
+          <Button
+            variant="quiet"
+            size="sm"
+            icon="activity"
+            busy={test.isPending}
+            disabled={!source.ready}
+            onClick={() => {
+              test.mutate(ref);
+            }}
+          >
+            Test connection
+          </Button>
+        ) : null}
         <Button variant="ghost" size="sm" icon="pencil" aria-label={`Edit ${source.name}`} onClick={onEdit} />
         <Button
           variant={confirming ? "danger" : "ghost"}
@@ -58,6 +79,26 @@ const SourceCard = ({
           {confirming ? "Remove" : undefined}
         </Button>
       </header>
+      {test.data || test.error ? (
+        <div className="test-result" role="status">
+          {test.data ? (
+            <>
+              <span className={test.data.ok ? "test-ok" : "test-fail"}>
+                <Icon name={test.data.ok ? "circle-check" : "circle-x"} size={15} />
+                {test.data.ok ? "Connected" : "Couldn't connect"}: {test.data.summary}
+              </span>
+              {test.data.warnings.map((warning) => (
+                <span key={warning} className="test-warning">
+                  <Icon name="triangle-alert" size={15} />
+                  {warning}
+                </span>
+              ))}
+            </>
+          ) : (
+            <span className="test-fail">{errorText(test.error)}</span>
+          )}
+        </div>
+      ) : null}
       <div className="form-grid">
         {SECRET_FIELDS[source.kind].map((spec) => {
           const status = source.credentials[spec.field];

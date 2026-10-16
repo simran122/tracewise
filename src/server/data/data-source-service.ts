@@ -52,7 +52,12 @@ export class DataSourceService {
     return this.toDto(source);
   }
 
-  update(projectId: string, environment: EnvironmentKind, id: string, input: SaveDataSourceRequest): DataSourceDto {
+  update(
+    projectId: string,
+    environment: EnvironmentKind,
+    id: string,
+    input: SaveDataSourceRequest,
+  ): DataSourceDto {
     const existing = this.require(projectId, environment, id);
     if (existing.config.kind !== input.kind) throw new ValidationError("A data source's kind can't change.");
     const { name, ...config } = input;
@@ -76,16 +81,28 @@ export class DataSourceService {
   ): Promise<DataSourceDto> {
     const source = this.require(projectId, environment, id);
     this.requireField(source, field);
-    await this.secrets.set(account(source, field), field === "privateKey" ? Buffer.from(value).toString("base64") : value);
+    await this.secrets.set(
+      account(source, field),
+      field === "privateKey" ? Buffer.from(value).toString("base64") : value,
+    );
     this.store.markCredentialSaved(account(source, field), this.clock.now());
     return this.toDto(source);
   }
 
-  async clearCredential(projectId: string, environment: EnvironmentKind, id: string, field: string): Promise<DataSourceDto> {
+  async clearCredential(
+    projectId: string,
+    environment: EnvironmentKind,
+    id: string,
+    field: string,
+  ): Promise<DataSourceDto> {
     const source = this.require(projectId, environment, id);
     this.requireField(source, field);
     await this.clear(source, field);
     return this.toDto(source);
+  }
+
+  find(projectId: string, environment: EnvironmentKind, id: string): StoredDataSource {
+    return this.require(projectId, environment, id);
   }
 
   /** Server-side only: the secret values a connector needs. Never sent to an agent or a browser. */
@@ -94,7 +111,10 @@ export class DataSourceService {
       SECRET_FIELDS[source.config.kind].map(async ({ field }) => {
         const stored = await this.secrets.get(account(source, field));
         if (stored === null) return null;
-        return [field, field === "privateKey" ? Buffer.from(stored, "base64").toString("utf8") : stored] as const;
+        return [
+          field,
+          field === "privateKey" ? Buffer.from(stored, "base64").toString("utf8") : stored,
+        ] as const;
       }),
     );
     return Object.fromEntries(entries.filter((entry) => entry !== null));
@@ -113,7 +133,14 @@ export class DataSourceService {
       required.length > 0
         ? required.every((f) => credentials[f.field]?.saved)
         : fields.some((f) => credentials[f.field]?.saved);
-    return { id: source.id, name: source.name, environment: source.environment, credentials, ready, ...source.config };
+    return {
+      id: source.id,
+      name: source.name,
+      environment: source.environment,
+      credentials,
+      ready,
+      ...source.config,
+    };
   }
 
   private async clear(source: StoredDataSource, field: string): Promise<void> {

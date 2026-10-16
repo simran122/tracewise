@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ENVIRONMENT_KINDS } from "../../shared/constants.js";
 import {
+  connectionTestResultSchema,
   dataSourceDtoSchema,
   saveCredentialRequestSchema,
   saveDataSourceRequestSchema,
@@ -15,6 +16,7 @@ import {
   SaveCredentialCommand,
 } from "../data/data-source-commands.js";
 import type { DataToolService } from "../data/data-tools.js";
+import type { ConnectionTester } from "../data/connection-tester.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 
 const envParams = z.strictObject({ projectId: z.string().min(1), environment: z.enum(ENVIRONMENT_KINDS) });
@@ -22,28 +24,51 @@ const sourceParams = envParams.extend({ id: z.string().min(1) });
 const credentialParams = sourceParams.extend({ field: z.string().min(1).max(40) });
 
 /** Dashboard routes (inside the signed-in API). Credentials are write-only: no route returns a value. */
-export const registerDataSourceRoutes = (api: FastifyInstance, sources: DataSourceService, commands: CommandBus): void => {
+export const registerDataSourceRoutes = (
+  api: FastifyInstance,
+  sources: DataSourceService,
+  commands: CommandBus,
+  tester: ConnectionTester,
+): void => {
   const typed = api.withTypeProvider<ZodTypeProvider>();
 
   typed.get(
     "/api/projects/:projectId/data-sources",
     {
-      schema: { params: z.strictObject({ projectId: z.string().min(1) }), response: { 200: z.array(dataSourceDtoSchema) } },
+      schema: {
+        params: z.strictObject({ projectId: z.string().min(1) }),
+        response: { 200: z.array(dataSourceDtoSchema) },
+      },
     },
     (request) => sources.list(request.params.projectId),
   );
 
   typed.post(
     "/api/projects/:projectId/environments/:environment/data-sources",
-    { schema: { params: envParams, body: saveDataSourceRequestSchema, response: { 201: dataSourceDtoSchema } } },
+    {
+      schema: {
+        params: envParams,
+        body: saveDataSourceRequestSchema,
+        response: { 201: dataSourceDtoSchema },
+      },
+    },
     async (request, reply) =>
-      reply.code(201).send(sources.create(request.params.projectId, request.params.environment, request.body)),
+      reply
+        .code(201)
+        .send(sources.create(request.params.projectId, request.params.environment, request.body)),
   );
 
   typed.put(
     "/api/projects/:projectId/environments/:environment/data-sources/:id",
-    { schema: { params: sourceParams, body: saveDataSourceRequestSchema, response: { 200: dataSourceDtoSchema } } },
-    (request) => sources.update(request.params.projectId, request.params.environment, request.params.id, request.body),
+    {
+      schema: {
+        params: sourceParams,
+        body: saveDataSourceRequestSchema,
+        response: { 200: dataSourceDtoSchema },
+      },
+    },
+    (request) =>
+      sources.update(request.params.projectId, request.params.environment, request.params.id, request.body),
   );
 
   typed.delete(
@@ -55,12 +80,30 @@ export const registerDataSourceRoutes = (api: FastifyInstance, sources: DataSour
     },
   );
 
+  typed.post(
+    "/api/projects/:projectId/environments/:environment/data-sources/:id/test",
+    { schema: { params: sourceParams, response: { 200: connectionTestResultSchema } } },
+    async (request) => {
+      const result = await tester.test(request.params.projectId, request.params.environment, request.params.id);
+      return { ...result, warnings: [...result.warnings] };
+    },
+  );
+
   typed.put(
     "/api/projects/:projectId/environments/:environment/data-sources/:id/credentials/:field",
-    { schema: { params: credentialParams, body: saveCredentialRequestSchema, response: { 200: dataSourceDtoSchema } } },
+    {
+      schema: {
+        params: credentialParams,
+        body: saveCredentialRequestSchema,
+        response: { 200: dataSourceDtoSchema },
+      },
+    },
     async (request) => {
       const { field, ...ref } = request.params;
-      return commands.execute(new SaveCredentialCommand(sources, ref, field, request.body.value), "dashboard");
+      return commands.execute(
+        new SaveCredentialCommand(sources, ref, field, request.body.value),
+        "dashboard",
+      );
     },
   );
 
@@ -85,9 +128,13 @@ export const registerDataToolRoutes = (
 ): void => {
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
-  typed.post("/internal/data/tools", { schema: { headers: sessionHeader }, preHandler: loopbackOnly }, (request) => ({
-    tools: sessions.resolve(request.headers["x-dbg-session"]) ? tools.describe() : [],
-  }));
+  typed.post(
+    "/internal/data/tools",
+    { schema: { headers: sessionHeader }, preHandler: loopbackOnly },
+    (request) => ({
+      tools: sessions.resolve(request.headers["x-dbg-session"]) ? tools.describe() : [],
+    }),
+  );
 
   typed.post(
     "/internal/data/call",

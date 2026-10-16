@@ -46,7 +46,11 @@ export const dataSourcesListTool: DataTool = {
       context.sources.length === 0
         ? `No data sources are set up for the ${context.environment} environment.`
         : JSON.stringify(
-            context.sources.map((s) => ({ name: s.id, kind: DATA_SOURCE_LABELS[s.config.kind], label: s.name })),
+            context.sources.map((s) => ({
+              name: s.id,
+              kind: DATA_SOURCE_LABELS[s.config.kind],
+              label: s.name,
+            })),
             null,
             2,
           ),
@@ -90,11 +94,14 @@ export class DataToolService {
     const sources = this.sources.forEnvironment(scope.projectId, scope.environment);
     const context: DataToolContext = { ...scope, sources, secretsFor: (s) => this.sources.secretsFor(s) };
     const redactor = new Redactor(
-      (await Promise.all(sources.map((s) => this.sources.secretsFor(s)))).flatMap((secrets) => Object.values(secrets)),
+      (await Promise.all(sources.map((s) => this.sources.secretsFor(s)))).flatMap((secrets) =>
+        Object.values(secrets),
+      ),
     );
     try {
       const text = await tool.run(parsed.data, context);
-      const capped = text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(truncated)` : text;
+      const capped =
+        text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(truncated)` : text;
       return { text: redactor.redact(capped), isError: false };
     } catch (error: unknown) {
       return { text: redactor.redact(error instanceof Error ? error.message : String(error)), isError: true };

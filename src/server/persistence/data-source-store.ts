@@ -80,9 +80,13 @@ export class DataSourceStore {
 
   credentialSavedAt(account: string): string | null {
     return (
-      this.db.get("SELECT updated_at FROM credential_status WHERE account = :account", z.object({ updated_at: z.string() }), {
-        account,
-      })?.updated_at ?? null
+      this.db.get(
+        "SELECT updated_at FROM credential_status WHERE account = :account",
+        z.object({ updated_at: z.string() }),
+        {
+          account,
+        },
+      )?.updated_at ?? null
     );
   }
 

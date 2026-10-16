@@ -1,0 +1,137 @@
+import { z } from "zod";
+import type { EnvironmentKind } from "../../../shared/constants.js";
+import {
+  DATA_SOURCE_LABELS,
+  type DataSourceConfig,
+  type DataSourceKind,
+  SECRET_FIELDS,
+} from "../../../shared/schemas/data-source.js";
+import type { StoredDataSource } from "../../persistence/data-source-store.js";
+import type { DataTool } from "../data-tools.js";
+import { PiiMasker } from "../pii-masker.js";
+import type { OpenConnection, RunConnections } from "../run-connections.js";
+
+export type SourceOf<K extends DataSourceKind> = StoredDataSource & {
+  readonly config: Extract<DataSourceConfig, { kind: K }>;
+};
+
+export interface ConnectionTestResult {
+  readonly ok: boolean;
+  /** One line about what was reached (version, user, database). */
+  readonly summary: string;
+  /** E.g. "this production user can write": read-only is still enforced, but a read-only user is safer. */
+  readonly warnings: readonly string[];
+}
+
+export interface ToolScope {
+  readonly environment: EnvironmentKind;
+}
+
+/** One read-only operation on one kind of source. Inputs never include hosts or credentials. */
+export interface SourceToolSpec<H> {
+  readonly name: string;
+  readonly description: string;
+  readonly input: z.ZodObject;
+  run(handle: H, args: Record<string, unknown>, scope: ToolScope): Promise<unknown>;
+}
+
+/** Declares one tool with full types from its handle (keeps every tool function explicitly typed). */
+export const sourceTool = <H>(spec: SourceToolSpec<H>): SourceToolSpec<H> => spec;
+
+/** Strategy per data source kind: how to connect, how to test, and which read-only tools it offers. */
+export interface Connector<K extends DataSourceKind, H> {
+  readonly kind: K;
+  open(
+    source: SourceOf<K>,
+    secrets: Readonly<Record<string, string>>,
+    scope: ToolScope,
+  ): Promise<OpenConnection<H>>;
+  test(handle: H, scope: ToolScope): Promise<ConnectionTestResult>;
+  readonly tools: readonly SourceToolSpec<H>[];
+}
+
+const isKind = <K extends DataSourceKind>(source: StoredDataSource, kind: K): source is SourceOf<K> =>
+  source.config.kind === kind;
+
+const settingsPii = (
+  config: DataSourceConfig,
+): { readonly maskPii: boolean; readonly piiFields: readonly string[] } | null =>
+  "maskPii" in config.settings ? config.settings : null;
+
+export const missingSecrets = (
+  source: StoredDataSource,
+  secrets: Readonly<Record<string, string>>,
+): boolean => {
+  const fields = SECRET_FIELDS[source.config.kind];
+  const required = fields.filter((f) => f.required);
+  return required.length > 0
+    ? required.some((f) => !secrets[f.field])
+    : !fields.some((f) => secrets[f.field]);
+};
+
+/**
+ * Turns a connector's tools into agent tools: the agent names a source; the wrapper finds it in this run's
+ * environment, reuses the run's connection, masks PII (always in production) and returns JSON.
+ */
+export const connectorTools = <K extends DataSourceKind, H>(
+  connector: Connector<K, H>,
+  connections: RunConnections,
+): DataTool[] =>
+  connector.tools.map((spec) => ({
+    name: spec.name,
+    description: spec.description,
+    input: spec.input.extend({
+      source: z
+        .string()
+        .min(1)
+        .describe(`Name of a ${DATA_SOURCE_LABELS[connector.kind]} source from data_sources_list`),
+    }),
+    run: async (raw, context) => {
+      const args = raw as Record<string, unknown> & { readonly source: string };
+      const source = context.sources.find((s) => s.id === args.source);
+      if (!source || !isKind(source, connector.kind)) {
+        throw new Error(
+          `No ${DATA_SOURCE_LABELS[connector.kind]} source named "${args.source}" in ${context.environment}. Use data_sources_list.`,
+        );
+      }
+      const secrets = await context.secretsFor(source);
+      if (missingSecrets(source, secrets)) throw new Error(`"${source.id}" has no saved credentials yet.`);
+      const scope: ToolScope = { environment: context.environment };
+      const handle = await connections.use(
+        context.runId,
+        `${source.projectId}|${source.environment}|${source.id}`,
+        () => connector.open(source, secrets, scope),
+      );
+      const value = await spec.run(handle, args, scope);
+      const pii = settingsPii(source.config);
+      const masked =
+        pii && (pii.maskPii || context.environment === "production")
+          ? new PiiMasker(pii.piiFields).mask(value)
+          : value;
+      return JSON.stringify(masked, null, 2);
+    },
+  }));
+
+/** A connector's "Test connection", with its types closed over, so testers of every kind fit in one list. */
+export interface SourceTester {
+  readonly kind: DataSourceKind;
+  test(
+    source: StoredDataSource,
+    secrets: Readonly<Record<string, string>>,
+    scope: ToolScope,
+  ): Promise<ConnectionTestResult>;
+}
+
+export const testerFor = <K extends DataSourceKind, H>(connector: Connector<K, H>): SourceTester => ({
+  kind: connector.kind,
+  test: async (source, secrets, scope) => {
+    if (!isKind(source, connector.kind))
+      throw new Error(`Not a ${DATA_SOURCE_LABELS[connector.kind]} source.`);
+    const opened = await connector.open(source, secrets, scope);
+    try {
+      return await connector.test(opened.handle, scope);
+    } finally {
+      await opened.close().catch(() => undefined);
+    }
+  },
+});

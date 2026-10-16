@@ -8,6 +8,12 @@ import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { DataToolService, dataSourcesListTool } from "./data/data-tools.js";
+import { connectorTools, testerFor } from "./data/connectors/connector.js";
+import { mongodbConnector } from "./data/connectors/mongodb.js";
+import { postgresConnector } from "./data/connectors/postgres.js";
+import { redisConnector } from "./data/connectors/redis.js";
+import { RunConnections } from "./data/run-connections.js";
+import { ConnectionTester } from "./data/connection-tester.js";
 import { DataSourceStore } from "./persistence/data-source-store.js";
 import { AuthService } from "./auth/auth-service.js";
 import { type PasskeyCeremonies, SimpleWebAuthnCeremonies } from "./auth/passkey-ceremonies.js";
@@ -186,7 +192,11 @@ export interface ServerContainer {
 /** The approval bridge runs as `node --import tsx <bridge>`; both paths are absolute so any cwd works. */
 const bridgeLaunch = (file: "approve-bridge.ts" | "data-bridge.ts"): BridgeLaunch => ({
   command: process.execPath,
-  args: ["--import", import.meta.resolve("tsx/esm"), fileURLToPath(new URL(`../mcp/${file}`, import.meta.url))],
+  args: [
+    "--import",
+    import.meta.resolve("tsx/esm"),
+    fileURLToPath(new URL(`../mcp/${file}`, import.meta.url)),
+  ],
 });
 
 /** Keychain service name for every credential (kept from the plan; the product name changed later). */
@@ -217,6 +227,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   const registry = new PermissionSessionRegistry();
   const workspaces = new RunWorkspaces();
+  // One database connection per source per run, closed when the run ends (see RunManager cleanups below).
+  const connections = new RunConnections(clock);
   const policy = new GuardedSessionPolicy(registry, workspaces, {
     bridge: bridgeLaunch("approve-bridge.ts"),
     dataBridge: bridgeLaunch("data-bridge.ts"),
@@ -242,6 +254,9 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       },
       (runId) => {
         lead?.forgetRun(runId);
+      },
+      (runId) => {
+        void connections.releaseRun(runId);
       },
     ],
     events,
@@ -276,7 +291,19 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     projects,
     clock,
   );
-  const dataTools = new DataToolService([dataSourcesListTool], dataSources);
+  const tester = new ConnectionTester(
+    [testerFor(postgresConnector), testerFor(mongodbConnector), testerFor(redisConnector)],
+    dataSources,
+  );
+  const dataTools = new DataToolService(
+    [
+      dataSourcesListTool,
+      ...connectorTools(postgresConnector, connections),
+      ...connectorTools(mongodbConnector, connections),
+      ...connectorTools(redisConnector, connections),
+    ],
+    dataSources,
+  );
   const facade = new DebugAgentFacade({
     commands,
     runs,
@@ -312,7 +339,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   const http = buildHttpApp({
     facade,
-    data: { sources: dataSources, tools: dataTools, sessions: registry, commands },
+    data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands },
     auth,
     canonicalOrigin: dashboard,
     allowedOrigins: [`http://127.0.0.1:${config.port}`, dashboard, devServer],

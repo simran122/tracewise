@@ -823,3 +823,66 @@ a.list-item:hover {
   justify-content: center;
   min-height: 100%;
 }
+
+// ---------- tag input ----------
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 37px;
+  padding: 5px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--sunken);
+
+  &:focus-within {
+    border-color: var(--run);
+  }
+
+  input {
+    flex: 1;
+    min-width: 140px;
+    padding: 3px 4px;
+    border: 0;
+    background: none;
+    outline: none;
+    font-size: 12.5px;
+  }
+}
+
+.tag-list {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 3px 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  font-size: 12px;
+
+  button {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--muted);
+
+    &:hover {
+      background: color-mix(in srgb, var(--fg) 10%, transparent);
+      color: var(--fg);
+    }
+  }
+}

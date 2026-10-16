@@ -13,6 +13,17 @@ export default defineConfig({
         },
       },
       {
+        // Real databases in Docker (testcontainers): `npm run test:databases`.
+        test: {
+          name: "databases",
+          include: ["test/databases/**/*.test.ts"],
+          environment: "node",
+          testTimeout: 60_000,
+          hookTimeout: 180_000,
+          restoreMocks: true,
+        },
+      },
+      {
         test: {
           name: "web",
           include: ["src/web/**/*.test.tsx", "src/web/**/*.test.ts"],

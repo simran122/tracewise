@@ -25,7 +25,13 @@ export class SaveCredentialCommand implements Command<DataSourceDto> {
   }
 
   execute(): Promise<DataSourceDto> {
-    return this.service.saveCredential(this.ref.projectId, this.ref.environment, this.ref.id, this.field, this.value);
+    return this.service.saveCredential(
+      this.ref.projectId,
+      this.ref.environment,
+      this.ref.id,
+      this.field,
+      this.value,
+    );
   }
 }
 

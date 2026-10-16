@@ -17,8 +17,16 @@ const setup = async () => {
     projects,
     new FixedClock(),
   );
-  const orders = service.create("shop", "staging", { name: "Orders DB", kind: "postgres", settings: {} });
-  service.create("shop", "production", { name: "Prod DB", kind: "postgres", settings: {} });
+  const orders = service.create("shop", "staging", {
+    name: "Orders DB",
+    kind: "postgres",
+    settings: { maskPii: true, piiFields: [] },
+  });
+  service.create("shop", "production", {
+    name: "Prod DB",
+    kind: "postgres",
+    settings: { maskPii: true, piiFields: [] },
+  });
   await service.saveCredential("shop", "staging", orders.id, "connectionString", SECRET);
   return service;
 };
