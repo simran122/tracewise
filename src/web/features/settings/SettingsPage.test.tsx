@@ -33,6 +33,9 @@ describe("SettingsPage", () => {
 
     await userEvent.click(sonnet);
     await expect.poll(() => saved).toEqual([{ ...SETTINGS, defaultModel: "sonnet" }]);
+    // Confirmation shows inline on the changed row, not as a pop-up.
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(screen.getAllByText("Saved")).toHaveLength(1);
     await userEvent.click(screen.getByRole("switch", { name: /sandbox/i }));
     await expect.poll(() => saved.length).toBe(2);
   });

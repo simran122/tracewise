@@ -16,7 +16,8 @@ let counter = 0;
 export const toast = (text: string, tone: Tone = "neutral"): void => {
   counter += 1;
   const id = counter;
-  toasts.set([...toasts.get(), { id, text, tone }]);
+  // The same message again replaces the one showing instead of stacking a copy.
+  toasts.set([...toasts.get().filter((item) => item.text !== text), { id, text, tone }]);
   setTimeout(() => {
     toasts.set(toasts.get().filter((item) => item.id !== id));
   }, TOAST_MS);
