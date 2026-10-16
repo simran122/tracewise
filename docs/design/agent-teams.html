@@ -1,0 +1,349 @@
+<title>Debug Agent Teams</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column with three figures; diagrams scale with the column. */
+:root {
+  --bg: #f6f7f9;
+  --paper: #ffffff;
+  --fg: #17181c;
+  --muted: #6c707b;
+  --line: #d9dce3;
+  --lead: #2f9e80;
+  --agent-a: #2f6fe0;
+  --agent-b: #6b4fd8;
+  --agent-c: #c9800f;
+  --you: #17181c;
+  --block: #d6463b;
+  --soft: #eef0f4;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1012; --paper: #1a1b1e; --fg: #ececee; --muted: #9a9ca5; --line: #34363c;
+    --lead: #6cc4a8; --agent-a: #6b9ef7; --agent-b: #9b82f2; --agent-c: #f2a33a; --you: #ececee; --block: #f0645a; --soft: #24252a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1012; --paper: #1a1b1e; --fg: #ececee; --muted: #9a9ca5; --line: #34363c;
+  --lead: #6cc4a8; --agent-a: #6b9ef7; --agent-b: #9b82f2; --agent-c: #f2a33a; --you: #ececee; --block: #f0645a; --soft: #24252a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+main { max-width: 1040px; margin: 0 auto; padding-block: 40px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 36px; }
+header h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -.015em; text-wrap: balance; }
+header p { margin: 0; color: var(--muted); max-width: 68ch; }
+section { display: flex; flex-direction: column; gap: 12px; }
+h2 { margin: 0; font-size: 17px; letter-spacing: -.005em; }
+.lede { margin: 0; color: var(--muted); max-width: 70ch; }
+figure { margin: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.scroll { overflow-x: auto; }
+svg { display: block; width: 100%; height: auto; min-width: 680px; color: var(--fg); }
+figcaption { color: var(--muted); font-size: 13.5px; max-width: 78ch; }
+.rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.rule { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+.rule b { display: block; margin-bottom: 2px; }
+code { font-family: var(--font-mono); font-size: .88em; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+/* SVG text styles via attributes only; classes below are for the HTML. */
+</style>
+
+<main>
+  <header>
+    <h1>How agents work across runs</h1>
+    <p>Every run is its own team: one Lead and the agents it sends into each affected repo on your Mac. Teams never share a conversation. Inside a team, agents only talk to their Lead.</p>
+  </header>
+
+  <section>
+    <h2>1 · Two runs at the same time</h2>
+    <p class="lede">Each run gets its own Lead, agents, shared brief and inboxes. The app in the middle is shared, but it keeps every run's data apart. The only thing a Lead reads from the past is memory of earlier RCAs, read-only.</p>
+    <figure>
+      <div class="scroll">
+      <svg viewBox="0 0 960 600" role="img" aria-label="Two runs side by side. Each run has a Lead connected to its own agents; the agents send risky actions to the app's permission gate, which asks you. No line connects the two runs; both Leads read past RCAs from memory.">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+          <marker id="arr-lead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--lead)"/></marker>
+        </defs>
+
+        <!-- You -->
+        <rect x="400" y="14" width="160" height="40" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="480" y="39" font-size="14" font-weight="600" text-anchor="middle" fill="currentColor">You</text>
+        <line x1="440" y1="54" x2="250" y2="96" stroke="currentColor" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="520" y1="54" x2="710" y2="96" stroke="currentColor" stroke-width="1.2" marker-end="url(#arr)"/>
+        <text x="318" y="70" font-size="12" fill="var(--muted)" text-anchor="middle">start run 1</text>
+        <text x="642" y="70" font-size="12" fill="var(--muted)" text-anchor="middle">start run 2</text>
+
+        <!-- Run 1 container -->
+        <rect x="20" y="96" width="440" height="300" rx="14" fill="none" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="6 5"/>
+        <text x="36" y="118" font-size="12.5" font-weight="600" fill="currentColor">Run 1 · Sample Shop · local</text>
+        <text x="444" y="118" font-size="12" fill="var(--muted)" text-anchor="end">own session · own brief</text>
+
+        <!-- Run 1 Lead + brief -->
+        <rect x="160" y="134" width="160" height="46" rx="10" fill="none" stroke="var(--lead)" stroke-width="2"/>
+        <text x="240" y="155" font-size="13.5" font-weight="600" text-anchor="middle" fill="var(--lead)">Lead</text>
+        <text x="240" y="171" font-size="11.5" text-anchor="middle" fill="var(--muted)">its own session</text>
+        <rect x="340" y="140" width="96" height="34" rx="6" fill="none" stroke="var(--lead)" stroke-width="1.2" stroke-dasharray="3 3"/>
+        <text x="388" y="161" font-size="11.5" text-anchor="middle" fill="var(--lead)">Run Brief</text>
+        <line x1="320" y1="157" x2="338" y2="157" stroke="var(--lead)" stroke-width="1.2" marker-end="url(#arr-lead)"/>
+
+        <!-- Run 1 agents -->
+        <rect x="44" y="262" width="170" height="54" rx="10" fill="none" stroke="var(--agent-a)" stroke-width="2"/>
+        <text x="129" y="285" font-size="13" font-weight="600" text-anchor="middle" fill="var(--agent-a)">Agent A</text>
+        <text x="129" y="302" font-size="11.5" text-anchor="middle" fill="var(--muted)">inside shop-web repo</text>
+        <rect x="266" y="262" width="170" height="54" rx="10" fill="none" stroke="var(--agent-b)" stroke-width="2"/>
+        <text x="351" y="285" font-size="13" font-weight="600" text-anchor="middle" fill="var(--agent-b)">Agent B</text>
+        <text x="351" y="302" font-size="11.5" text-anchor="middle" fill="var(--muted)">inside shop-api repo</text>
+
+        <!-- Lead <-> agents -->
+        <line x1="205" y1="182" x2="140" y2="258" stroke="var(--lead)" stroke-width="1.4" marker-end="url(#arr-lead)" marker-start="url(#arr-lead)"/>
+        <line x1="275" y1="182" x2="340" y2="258" stroke="var(--lead)" stroke-width="1.4" marker-end="url(#arr-lead)" marker-start="url(#arr-lead)"/>
+        <text x="132" y="218" font-size="11.5" fill="var(--muted)" text-anchor="end">brief · task · notes</text>
+        <text x="132" y="232" font-size="11.5" fill="var(--muted)" text-anchor="end">↑ findings · ask_lead</text>
+        <text x="350" y="218" font-size="11.5" fill="var(--muted)">brief · task · notes</text>
+        <text x="350" y="232" font-size="11.5" fill="var(--muted)">↑ findings · ask_lead</text>
+
+        <!-- A x B blocked -->
+        <line x1="216" y1="289" x2="264" y2="289" stroke="var(--block)" stroke-width="1.6" stroke-dasharray="4 3"/>
+        <circle cx="240" cy="289" r="9" fill="var(--paper)" stroke="var(--block)" stroke-width="1.6"/>
+        <path d="M235 284 L245 294 M245 284 L235 294" stroke="var(--block)" stroke-width="1.8"/>
+        <text x="240" y="340" font-size="11.5" text-anchor="middle" fill="var(--block)">agents never talk to each other</text>
+        <text x="240" y="380" font-size="11.5" text-anchor="middle" fill="var(--muted)">risky actions ↓</text>
+
+        <!-- Run 2 container -->
+        <rect x="500" y="96" width="440" height="300" rx="14" fill="none" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="6 5"/>
+        <text x="516" y="118" font-size="12.5" font-weight="600" fill="currentColor">Run 2 · Parallels · production</text>
+        <text x="924" y="118" font-size="12" fill="var(--muted)" text-anchor="end">read-only environment</text>
+
+        <rect x="640" y="134" width="160" height="46" rx="10" fill="none" stroke="var(--lead)" stroke-width="2"/>
+        <text x="720" y="155" font-size="13.5" font-weight="600" text-anchor="middle" fill="var(--lead)">Lead</text>
+        <text x="720" y="171" font-size="11.5" text-anchor="middle" fill="var(--muted)">a different session</text>
+        <rect x="820" y="140" width="96" height="34" rx="6" fill="none" stroke="var(--lead)" stroke-width="1.2" stroke-dasharray="3 3"/>
+        <text x="868" y="161" font-size="11.5" text-anchor="middle" fill="var(--lead)">Run Brief</text>
+        <line x1="800" y1="157" x2="818" y2="157" stroke="var(--lead)" stroke-width="1.2" marker-end="url(#arr-lead)"/>
+
+        <rect x="524" y="262" width="170" height="54" rx="10" fill="none" stroke="var(--agent-c)" stroke-width="2"/>
+        <text x="609" y="285" font-size="13" font-weight="600" text-anchor="middle" fill="var(--agent-c)">Error Detective</text>
+        <text x="609" y="302" font-size="11.5" text-anchor="middle" fill="var(--muted)">inside trigger-svc repo</text>
+        <rect x="746" y="262" width="170" height="54" rx="10" fill="none" stroke="var(--agent-a)" stroke-width="2"/>
+        <text x="831" y="285" font-size="13" font-weight="600" text-anchor="middle" fill="var(--agent-a)">Infra Debugger</text>
+        <text x="831" y="302" font-size="11.5" text-anchor="middle" fill="var(--muted)">servers · diagnose only</text>
+        <line x1="685" y1="182" x2="620" y2="258" stroke="var(--lead)" stroke-width="1.4" marker-end="url(#arr-lead)" marker-start="url(#arr-lead)"/>
+        <line x1="755" y1="182" x2="820" y2="258" stroke="var(--lead)" stroke-width="1.4" marker-end="url(#arr-lead)" marker-start="url(#arr-lead)"/>
+        <text x="720" y="380" font-size="11.5" text-anchor="middle" fill="var(--muted)">risky actions ↓</text>
+
+        <!-- No line between runs -->
+        <line x1="480" y1="150" x2="480" y2="330" stroke="var(--block)" stroke-width="1.6" stroke-dasharray="4 4"/>
+        <circle cx="480" cy="240" r="11" fill="var(--paper)" stroke="var(--block)" stroke-width="1.6"/>
+        <path d="M474 234 L486 246 M486 234 L474 246" stroke="var(--block)" stroke-width="1.8"/>
+
+        <!-- Shared app layer -->
+        <rect x="20" y="428" width="920" height="156" rx="14" fill="var(--soft)" stroke="var(--line)" stroke-width="1"/>
+        <text x="36" y="450" font-size="12.5" font-weight="600" fill="currentColor">Debug Agent app on your Mac · shared, but keyed by run</text>
+
+        <rect x="44" y="466" width="270" height="96" rx="10" fill="var(--paper)" stroke="currentColor" stroke-width="1.2"/>
+        <text x="179" y="490" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">Permission gate</text>
+        <text x="179" y="510" font-size="11.5" text-anchor="middle" fill="var(--muted)">11 checks per action</text>
+        <text x="179" y="527" font-size="11.5" text-anchor="middle" fill="var(--muted)">blocks secrets, SSH, Jira writes</text>
+        <text x="179" y="544" font-size="11.5" text-anchor="middle" fill="var(--muted)">asks you for the rest</text>
+
+        <rect x="345" y="466" width="270" height="96" rx="10" fill="var(--paper)" stroke="currentColor" stroke-width="1.2"/>
+        <text x="480" y="490" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">Run store + event log</text>
+        <text x="480" y="510" font-size="11.5" text-anchor="middle" fill="var(--muted)">one row per run, events by run id</text>
+        <text x="480" y="527" font-size="11.5" text-anchor="middle" fill="var(--muted)">one edit-capable run per repo</text>
+        <text x="480" y="544" font-size="11.5" text-anchor="middle" fill="var(--muted)">live timeline to your screen</text>
+
+        <rect x="646" y="466" width="270" height="96" rx="10" fill="var(--paper)" stroke="var(--lead)" stroke-width="1.2" stroke-dasharray="5 4"/>
+        <text x="781" y="490" font-size="13" font-weight="600" text-anchor="middle" fill="var(--lead)">Memory of past RCAs</text>
+        <text x="781" y="510" font-size="11.5" text-anchor="middle" fill="var(--muted)">read-only for every Lead</text>
+        <text x="781" y="527" font-size="11.5" text-anchor="middle" fill="var(--muted)">written only when a run ends</text>
+
+        <!-- arrows into shared layer -->
+        <line x1="129" y1="318" x2="150" y2="462" stroke="currentColor" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="351" y1="318" x2="230" y2="462" stroke="currentColor" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="609" y1="318" x2="280" y2="462" stroke="currentColor" stroke-width="1.2" marker-end="url(#arr)" opacity=".55"/>
+        <line x1="831" y1="318" x2="300" y2="466" stroke="currentColor" stroke-width="1.2" marker-end="url(#arr)" opacity=".55"/>
+        <path d="M44 514 C 4 514, 4 34, 396 34" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+        <text x="10" y="300" font-size="11.5" fill="var(--muted)" transform="rotate(-90 10 300)" text-anchor="middle">approve or deny → back to the asking agent</text>
+        <path d="M781 466 C 781 400, 820 300, 760 184" fill="none" stroke="var(--lead)" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#arr-lead)"/>
+        <path d="M720 470 C 600 420, 330 300, 270 184" fill="none" stroke="var(--lead)" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#arr-lead)" opacity=".7"/>
+      </svg>
+      </div>
+      <figcaption>Solid green lines are the only conversations allowed: Lead ↔ its own agents. Red marks show the two paths that don't exist: agent to agent, and run to run. Dashed green lines are read-only memory. Risky actions from every run pass the same permission gate, but each approval is tied to the run and agent that asked.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>2 · Inside one run, over time</h2>
+    <p class="lede">The Lead plans, sends agents into their repos in parallel, answers their questions, then cross-checks and writes the RCA. You only appear when something needs your approval.</p>
+    <figure>
+      <div class="scroll">
+      <svg viewBox="0 0 960 430" role="img" aria-label="Timeline with four lanes: Lead, Agent A, Agent B, and You. Triage by the Lead, then Agents A and B investigate in parallel; B asks the Lead a question and the Lead drops a note in A's inbox; B asks you to approve a command. Then a cross-check resumes each agent's own session, the Lead writes the RCA, and the fix runs with your approvals.">
+        <defs>
+          <marker id="t-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+          <marker id="t-lead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--lead)"/></marker>
+        </defs>
+        <!-- phase headers -->
+        <g font-size="12" fill="var(--muted)" text-anchor="middle">
+          <text x="200" y="22">1 · Triage</text>
+          <text x="405" y="22">2 · Investigate (parallel)</text>
+          <text x="625" y="22">3 · Cross-check</text>
+          <text x="740" y="22">4 · RCA</text>
+          <text x="865" y="22">5 · Fix</text>
+        </g>
+        <g stroke="var(--line)" stroke-width="1">
+          <line x1="270" y1="30" x2="270" y2="410"/>
+          <line x1="560" y1="30" x2="560" y2="410"/>
+          <line x1="690" y1="30" x2="690" y2="410"/>
+          <line x1="790" y1="30" x2="790" y2="410"/>
+        </g>
+
+        <!-- lanes -->
+        <g font-size="13" font-weight="600">
+          <text x="12" y="78" fill="var(--lead)">Lead</text>
+          <text x="12" y="168" fill="var(--agent-a)">Agent A</text>
+          <text x="12" y="184" font-size="11" font-weight="400" fill="var(--muted)">shop-web</text>
+          <text x="12" y="258" fill="var(--agent-b)">Agent B</text>
+          <text x="12" y="274" font-size="11" font-weight="400" fill="var(--muted)">shop-api</text>
+          <text x="12" y="358" fill="currentColor">You</text>
+        </g>
+        <g stroke="var(--line)" stroke-width="1" stroke-dasharray="2 4">
+          <line x1="110" y1="74" x2="950" y2="74"/>
+          <line x1="110" y1="164" x2="950" y2="164"/>
+          <line x1="110" y1="254" x2="950" y2="254"/>
+          <line x1="110" y1="354" x2="950" y2="354"/>
+        </g>
+
+        <!-- Lead bars -->
+        <rect x="130" y="60" width="132" height="28" rx="6" fill="var(--lead)" opacity=".18" stroke="var(--lead)"/>
+        <text x="196" y="79" font-size="11.5" text-anchor="middle" fill="currentColor">plan + Run Brief</text>
+        <rect x="410" y="60" width="78" height="28" rx="6" fill="var(--lead)" opacity=".18" stroke="var(--lead)"/>
+        <text x="449" y="79" font-size="11.5" text-anchor="middle" fill="currentColor">answers</text>
+        <rect x="566" y="60" width="118" height="28" rx="6" fill="var(--lead)" opacity=".18" stroke="var(--lead)"/>
+        <text x="625" y="79" font-size="11.5" text-anchor="middle" fill="currentColor">update brief</text>
+        <rect x="696" y="60" width="88" height="28" rx="6" fill="var(--lead)" opacity=".18" stroke="var(--lead)"/>
+        <text x="740" y="79" font-size="11.5" text-anchor="middle" fill="currentColor">write RCA</text>
+
+        <!-- Agent A -->
+        <rect x="280" y="150" width="270" height="28" rx="6" fill="var(--agent-a)" opacity=".16" stroke="var(--agent-a)"/>
+        <text x="330" y="169" font-size="11.5" text-anchor="middle" fill="currentColor">reads its repo</text>
+        <rect x="580" y="150" width="96" height="28" rx="6" fill="var(--agent-a)" opacity=".16" stroke="var(--agent-a)"/>
+        <text x="628" y="169" font-size="11.5" text-anchor="middle" fill="currentColor">re-checks</text>
+        <rect x="800" y="150" width="140" height="28" rx="6" fill="var(--agent-a)" opacity=".16" stroke="var(--agent-a)"/>
+        <text x="870" y="169" font-size="11.5" text-anchor="middle" fill="currentColor">edits + tests</text>
+
+        <!-- Agent B -->
+        <rect x="280" y="240" width="270" height="28" rx="6" fill="var(--agent-b)" opacity=".16" stroke="var(--agent-b)"/>
+        <text x="320" y="259" font-size="11.5" text-anchor="middle" fill="currentColor">reads its repo</text>
+        <rect x="580" y="240" width="96" height="28" rx="6" fill="var(--agent-b)" opacity=".16" stroke="var(--agent-b)"/>
+        <text x="628" y="259" font-size="11.5" text-anchor="middle" fill="currentColor">re-checks</text>
+
+        <!-- Triage -> agents -->
+        <path d="M262 82 C 280 110, 282 130, 284 146" fill="none" stroke="var(--lead)" stroke-width="1.3" marker-end="url(#t-lead)"/>
+        <path d="M262 84 C 300 150, 286 210, 284 236" fill="none" stroke="var(--lead)" stroke-width="1.3" marker-end="url(#t-lead)"/>
+        <text x="236" y="118" font-size="11" fill="var(--muted)" text-anchor="end">brief + task</text>
+
+        <!-- B asks Lead -->
+        <line x1="400" y1="240" x2="420" y2="92" stroke="var(--agent-b)" stroke-width="1.3" marker-end="url(#t-arr)" color="var(--agent-b)"/>
+        <text x="352" y="214" font-size="11" fill="var(--agent-b)" text-anchor="middle">ask_lead</text>
+        <line x1="470" y1="92" x2="476" y2="236" stroke="var(--lead)" stroke-width="1.3" marker-end="url(#t-lead)"/>
+        <text x="500" y="214" font-size="11" fill="var(--lead)">answer</text>
+        <!-- Lead note to A inbox -->
+        <path d="M444 92 C 440 120, 452 132, 456 146" fill="none" stroke="var(--lead)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#t-lead)"/>
+        <rect x="446" y="122" width="62" height="16" rx="4" fill="var(--paper)" stroke="var(--lead)" stroke-width=".8"/>
+        <text x="477" y="134" font-size="10.5" text-anchor="middle" fill="var(--lead)">A's inbox</text>
+        <text x="520" y="196" font-size="11" fill="var(--agent-a)" text-anchor="end">check_lead_messages</text>
+
+        <!-- B asks you -->
+        <line x1="380" y1="270" x2="380" y2="348" stroke="currentColor" stroke-width="1.3" marker-end="url(#t-arr)"/>
+        <line x1="400" y1="348" x2="400" y2="272" stroke="currentColor" stroke-width="1.3" marker-end="url(#t-arr)"/>
+        <text x="372" y="316" font-size="11" fill="var(--muted)" text-anchor="end">needs approval: node repro</text>
+        <text x="408" y="316" font-size="11" fill="var(--muted)">Approve</text>
+        <rect x="350" y="340" width="80" height="26" rx="6" fill="none" stroke="currentColor"/>
+        <text x="390" y="358" font-size="11.5" text-anchor="middle" fill="currentColor">approval card</text>
+
+        <!-- findings up to Lead before cross-check -->
+        <line x1="552" y1="150" x2="572" y2="92" stroke="var(--agent-a)" stroke-width="1.2" marker-end="url(#t-arr)" color="var(--agent-a)"/>
+        <line x1="552" y1="240" x2="574" y2="92" stroke="var(--agent-b)" stroke-width="1.2" marker-end="url(#t-arr)" color="var(--agent-b)"/>
+        <text x="556" y="122" font-size="10.5" fill="var(--muted)" text-anchor="end">findings</text>
+
+        <!-- resume own sessions -->
+        <text x="628" y="200" font-size="10.5" fill="var(--muted)" text-anchor="middle">same session, resumed</text>
+        <text x="628" y="290" font-size="10.5" fill="var(--muted)" text-anchor="middle">same session, resumed</text>
+
+        <!-- fix approvals -->
+        <line x1="840" y1="180" x2="840" y2="348" stroke="currentColor" stroke-width="1.3" marker-end="url(#t-arr)"/>
+        <line x1="860" y1="348" x2="860" y2="182" stroke="currentColor" stroke-width="1.3" marker-end="url(#t-arr)"/>
+        <rect x="810" y="340" width="80" height="26" rx="6" fill="none" stroke="currentColor"/>
+        <text x="850" y="358" font-size="11.5" text-anchor="middle" fill="currentColor">edit approvals</text>
+        <line x1="784" y1="84" x2="806" y2="148" stroke="var(--lead)" stroke-width="1.3" marker-end="url(#t-lead)"/>
+        <text x="760" y="124" font-size="10.5" fill="var(--lead)" text-anchor="end">"fix it"</text>
+      </svg>
+      </div>
+      <figcaption>Agents A and B run at the same time and never see each other. B asks the Lead a question; the Lead answers B and drops a note in A's inbox, which A reads when it checks. Risky actions pause only that agent until you decide. The cross-check and the fix resume each agent's own session, so nothing it learned is lost.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>3 · Who can talk to whom</h2>
+    <figure>
+      <div class="scroll">
+      <svg viewBox="0 0 960 200" role="img" aria-label="Allowed: agent to its Lead, Lead to its agent, Lead to past memory read-only, any agent to you through approvals. Blocked: agent to agent, run to run, agent to Jira writes.">
+        <defs>
+          <marker id="c-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--lead)"/></marker>
+        </defs>
+        <text x="20" y="26" font-size="13" font-weight="600" fill="var(--lead)">Allowed</text>
+        <g font-size="12.5" fill="currentColor">
+          <rect x="20" y="40" width="96" height="30" rx="8" fill="none" stroke="var(--agent-a)"/><text x="68" y="60" text-anchor="middle">Agent</text>
+          <line x1="118" y1="55" x2="190" y2="55" stroke="var(--lead)" stroke-width="1.5" marker-end="url(#c-ok)" marker-start="url(#c-ok)"/>
+          <rect x="192" y="40" width="96" height="30" rx="8" fill="none" stroke="var(--lead)"/><text x="240" y="60" text-anchor="middle">its Lead</text>
+
+          <rect x="20" y="90" width="96" height="30" rx="8" fill="none" stroke="var(--lead)"/><text x="68" y="110" text-anchor="middle">Lead</text>
+          <line x1="118" y1="105" x2="190" y2="105" stroke="var(--lead)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#c-ok)"/>
+          <rect x="192" y="90" width="96" height="30" rx="8" fill="none" stroke="var(--lead)" stroke-dasharray="4 3"/><text x="240" y="110" text-anchor="middle">past RCAs</text>
+          <text x="300" y="110" font-size="11.5" fill="var(--muted)">read-only</text>
+
+          <rect x="20" y="140" width="96" height="30" rx="8" fill="none" stroke="var(--agent-b)"/><text x="68" y="160" text-anchor="middle">Agent</text>
+          <line x1="118" y1="155" x2="190" y2="155" stroke="var(--lead)" stroke-width="1.5" marker-end="url(#c-ok)" marker-start="url(#c-ok)"/>
+          <rect x="192" y="140" width="96" height="30" rx="8" fill="none" stroke="currentColor"/><text x="240" y="160" text-anchor="middle">You</text>
+          <text x="300" y="160" font-size="11.5" fill="var(--muted)">through approval cards</text>
+        </g>
+
+        <text x="520" y="26" font-size="13" font-weight="600" fill="var(--block)">Blocked</text>
+        <g font-size="12.5" fill="currentColor">
+          <rect x="520" y="40" width="96" height="30" rx="8" fill="none" stroke="var(--agent-a)"/><text x="568" y="60" text-anchor="middle">Agent A</text>
+          <line x1="618" y1="55" x2="690" y2="55" stroke="var(--block)" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <circle cx="654" cy="55" r="8" fill="var(--paper)" stroke="var(--block)"/><path d="M650 51 L658 59 M658 51 L650 59" stroke="var(--block)" stroke-width="1.6"/>
+          <rect x="692" y="40" width="96" height="30" rx="8" fill="none" stroke="var(--agent-b)"/><text x="740" y="60" text-anchor="middle">Agent B</text>
+
+          <rect x="520" y="90" width="96" height="30" rx="8" fill="none" stroke="var(--lead)"/><text x="568" y="110" text-anchor="middle">Run 1</text>
+          <line x1="618" y1="105" x2="690" y2="105" stroke="var(--block)" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <circle cx="654" cy="105" r="8" fill="var(--paper)" stroke="var(--block)"/><path d="M650 101 L658 109 M658 101 L650 109" stroke="var(--block)" stroke-width="1.6"/>
+          <rect x="692" y="90" width="96" height="30" rx="8" fill="none" stroke="var(--lead)"/><text x="740" y="110" text-anchor="middle">Run 2</text>
+
+          <rect x="520" y="140" width="96" height="30" rx="8" fill="none" stroke="var(--agent-a)"/><text x="568" y="160" text-anchor="middle">Any agent</text>
+          <line x1="618" y1="155" x2="690" y2="155" stroke="var(--block)" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <circle cx="654" cy="155" r="8" fill="var(--paper)" stroke="var(--block)"/><path d="M650 151 L658 159 M658 151 L650 159" stroke="var(--block)" stroke-width="1.6"/>
+          <rect x="692" y="140" width="130" height="30" rx="8" fill="none" stroke="currentColor"/><text x="757" y="160" text-anchor="middle">Jira write · SSH</text>
+          <text x="832" y="160" font-size="11.5" fill="var(--muted)">never, any run</text>
+        </g>
+      </svg>
+      </div>
+      <figcaption>Every allowed path has the Lead or you on one end. Jira writes happen only after your Approve, and never from an agent directly.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>What keeps runs apart</h2>
+    <div class="rules">
+      <div class="rule"><b>Own sessions</b>Each Lead and agent is a separate Claude Code session. A run's sessions are never resumed by another run.</div>
+      <div class="rule"><b>Own tokens</b>Every session gets its own token, so the app knows exactly which run, agent and repo asked for approval or sent a message.</div>
+      <div class="rule"><b>Own brief and inboxes</b>The Run Brief and the Lead's notes live under the run's id and are dropped when the run ends.</div>
+      <div class="rule"><b>One editor per repo</b>Two runs that can edit cannot work in the same repo at once. Investigation-only runs can overlap.</div>
+    </div>
+  </section>
+</main>

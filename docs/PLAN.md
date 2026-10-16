@@ -1,0 +1,999 @@
+# Debug Agent — Plan
+
+> Status: **approved 2026-10-16**.
+>
+> Progress:
+> - ✅ **P0 spikes** (`docs/spikes.md`)
+> - ✅ **P2 safety + server**: typecheck + lint + **197 tests** green.
+>   - **Real-run acceptance (Opus, subscription):** agents paused for approval, approved `node` reproductions ran, everything else was denied, and the RCA came back with **high** confidence and the correct root cause.
+>   - **Leak check:** a planted secret appeared **0** times in stored events and approvals; the agent refused to read it.
+>   - **Added during P2:**
+>     - **Hub-and-spoke context:** Run Brief + one cross-check round (§8a-bis).
+>     - **Way A messaging:** `ask_lead` / `check_lead_messages`, a de-duplicated inbox, per-agent question limit, every message in the timeline.
+>     - **Cross-run safety:** two runs that may edit can't share a repo.
+>     - **Read-only shell commands** are scoped to repo paths.
+>   - **Permission chain:** 11 handlers.
+>   - **Approvals:** the broker (timeout, stop, first decision wins) and the MCP approval bridge with per-session tokens.
+>   - **Session policy:** guarded, with three layers: Claude Code deny rules + disallowed tools + our chain.
+>   - **Environment profiles:** an Abstract Factory per environment.
+>   - **Persistence:** SQLite with migrations, run/event/approval/audit stores.
+>   - **Application:** CommandBus, RunManager, Facade.
+>   - **HTTP:** Fastify API with token + origin guards, cookie session, SSE replay + live.
+>   - **Keychain:** a service using `security -i` over stdin.
+>   - **Design note:** projects are stored as one zod-validated JSON document per project for now; data sources and machines (P4) get their own tables then.
+> - ✅ **P1 foundation**: typecheck + lint + 65 tests green. Real end-to-end RCA on `test/fixtures/sample-shop` (Opus, subscription): triage → shop-web + shop-api investigated in parallel in their own `cwd` → schema-valid RCA with the correct root cause (`shop-web:src/api/quote.js:6`), contributing factors, and honest *medium* confidence (repro commands denied: approvals arrive in P2). Awaiting your review.
+>
+> Decisions:
+> - **Opus** for all agents (Haiku only for gateway lookups)
+> - Staging read-only by default
+> - Coroot: one instance or one per environment, both supported
+> - Read-only DB users recommended, not required
+> - SSH key and password both supported; `root` allowed, `dbg-logs` user recommended
+> - ~36 working days
+> - Time zone = your Mac's zone
+
+## 1. Context
+
+A **personal** debugging app that runs on your Mac and is organised **by project**. Every run produces a **complete Root Cause Analysis (RCA)**, built by Claude agents running **inside the affected repo(s) on your machine**. Each project has its own repos (frontend, backend, …), deployed applications, **MongoDB, PostgreSQL, and Redis**, and Coroot apps or servers, in **local, staging, and production** environments. You enter each environment's URLs, connection strings, and passwords once in the app. They're stored encrypted in the macOS Keychain and **used by the app without ever being shown to any agent**.
+
+For any bug, you pick a project and an environment and describe the bug, or start from a Jira ticket, a failed Bitbucket pipeline, or a Slack DM. A triage agent hands the bug to the right specialist out of 8. The specialists can:
+
+- read and fix code in your local repo
+- read **backend logs, errors, and traces from Coroot**, or, where a project doesn't use Coroot, **directly from its servers over SSH** (Docker, PM2, systemd/journalctl, log files) through fixed read-only commands; agents never get a shell
+- query **MongoDB, PostgreSQL, and Redis (always read-only)**
+- recall **similar past bugs and fixes** in the same project
+- reproduce **frontend bugs in your Chrome via Claude in Chrome**
+
+Everything runs on your **Claude Code subscription** (headless CLI, no API key). You control it from a local **web dashboard** and from **Slack**.
+
+**Pain today:** finding a bug means manually jumping between the Jira ticket, Bitbucket pipeline logs, Coroot logs, MongoDB, the browser console, and the code. Context gets copy-pasted, nothing is recorded, and Jira updates are manual.
+
+## 2. Goals
+
+| # | Goal | Measure |
+|---|------|---------|
+| G0 | **Proper RCA for every run** | Every finished run has a schema-validated RCA (all sections in §10a present), with evidence citing `file:line`, log lines, queries, or screenshots; specialists run with `cwd` = the affected repo on your machine |
+| G1 | Project-scoped runs | Every run is bound to one project + one environment and can span **all the project's repos**; agents only see that project's repos, URLs, data sources, and servers |
+| G2 | Four entry points | Dashboard, Jira ticket (assigned to you), failed Bitbucket pipeline, and Slack DM all produce the same run type; run starts < 3 s after the trigger is accepted |
+| G3 | Full-stack evidence | A run can combine code, logs (Coroot **or** server), traces, MongoDB/PostgreSQL reads, and the browser console/network in a single investigation; agents use **one logs tool** regardless of where logs come from |
+| G4 | Live visibility | Every message, tool call, specialist hand-off, and approval is streamed to the dashboard live |
+| G5 | Safety by construction | Production = read-only everywhere; MongoDB + PostgreSQL read-only everywhere; Coroot read-only by design; the browser is limited to the project's URLs; no edit or shell command outside the read-only allowlist without approval |
+| G5b | Secrets never visible to agents | Passwords and connection strings never appear in prompts, CLI args, env vars, config files, tool results, logs, SQLite, SSE, Slack, or Jira, and the API never returns them; verified by a leak test that searches all of those for planted secret values |
+| G6 | Only your work, only with your permission | Jira: only tickets assigned to you, and **zero Jira writes without your explicit Approve**; Slack: only your user ID |
+| G7 | Routing quality | Triage picks the right specialist on ≥ 7/8 fixture bugs |
+| G8 | Bounded usage | Turn cap + wall-clock timeout per run; subscription rate-limit status visible; **when the limit is hit, runs pause and resume automatically at reset** |
+| G9 | History & memory | Runs, events, approvals, RCAs, and audit persist in SQLite; follow-ups resume the same session; **past RCAs are searchable and the top matches are shown to triage** |
+| G9b | One clock | Every timestamp (Coroot, server logs, DB, Jira, browser) is normalised and shown in your time zone, so evidence lines up on one timeline |
+| G9c | Production data hygiene | Configured PII fields (email, phone, tokens, …) masked in production results **before** agents see them; raw run events auto-deleted after N days (RCAs kept) |
+| G9d | Always on | Server + Slack bot start at login and restart on crash (launchd) |
+| G10 | Code quality | Strict TS with zero `any`, OOP, DRY, SOLID, all patterns in §6 unit-tested; typecheck, lint, and tests all pass |
+
+## 3. Scope
+
+**In:** projects/environments management, 4 triggers, 3-phase RCA runs (triage → per-repo investigation → RCA synthesis), 9 agents (triage + 8 specialists), multi-repo runs, read-only connectors (Coroot, server logs over SSH, MongoDB, PostgreSQL, Redis), Claude in Chrome frontend debugging, approvals (dashboard + Slack), Jira read + approved writes, Bitbucket failed pipelines, Slack bot, past-fix memory, time-zone normalisation, PII masking, retention, pause-on-limit, launchd auto-start, history, audit.
+
+**Machines:** any Linux host, Docker/Compose, Kubernetes, and your Mac, for any runtime. Diagnose everywhere; **fix on local + staging with approval**; production read-only (§10d). **Code fixes** run inside the affected repo on your Mac and report back to the Lead.
+
+**Out (this horizon):** any change to production machines or data; deployments; multi-user / hosted mode; opening Bitbucket PRs; automatic fix branches / commits; writing to any database, Redis, Coroot, or server; automatic fixes in production; message queues and error trackers; non-Chromium browsers.
+
+## 4. Tech stack
+
+| Layer | Choice | Why |
+|-------|--------|-----|
+| Language | **TypeScript 6.0 (strict)** on **Node 26** | One language end to end. TS 7 isn't supported by `typescript-eslint` yet |
+| Agent engine | **Claude Code CLI, headless** (`claude -p --output-format stream-json --verbose`) on your **subscription** | Verified on your Mac: `apiKeySource: none`, streams typed events. Anthropic's docs require API-key auth for apps built on the Agent SDK, so we drive your own Claude Code instead |
+| Event types | `@anthropic-ai/claude-agent-sdk`, **type-only** | stream-json uses the SDK message schema |
+| Browser debugging | **Claude in Chrome** (`--chrome`) | Your Chrome + logins, console + network + DOM + screenshots. Needs a subscription login, which you have |
+| Data connector | **Own read-only `dbg-data` MCP server** (stdio, in this repo): **Coroot + MongoDB + PostgreSQL** tools in one process per run | One place enforces read-only and secret handling for every data source (DRY). No official Coroot MCP exists. Third-party DB MCP servers take credentials through env/args, which the agent could see with `ps eww` |
+| DB drivers | **`mongodb`** (official driver), **`pg`** (node-postgres), **`redis`** (node-redis) | Mature, typed; used only inside `dbg-data` |
+| Memory search | **SQLite FTS5** (built into `node:sqlite`) | Full-text search over past RCAs, with no extra service |
+| Time zones | **`Intl` / `Temporal`-free ISO handling** + IANA zone from Settings (default: your Mac's zone) | No date library needed; every `LogEntry` carries an absolute instant |
+| Auto-start | **launchd LaunchAgent** (`~/Library/LaunchAgents/…debug-agent.plist`) | Native macOS; `KeepAlive` restarts on crash |
+| SSH | **`ssh2`** (pure-JS SSH client), used only inside `dbg-data` | Connects with credentials held in memory: no `ssh` subprocess, no key paths or passwords in argv/env; host-key pinning built in |
+| Jira / Slack reads | **Your Claude Code MCP servers** (Atlassian, Slack) | Already authenticated |
+| Approval bridge | `@modelcontextprotocol/sdk` stdio server with one `approve` tool | Target of `--permission-prompt-tool` |
+| Slack bot | **`@slack/bolt`, Socket Mode** | Inbound DMs and buttons without a public URL |
+| Secrets | **macOS Keychain** (`security` CLI), read **only by the server process**, handed to `dbg-data` over a per-run Unix socket | Encrypted at rest by macOS; never in files, SQLite, env, or argv (§9.5) |
+| Server | **Fastify 5 + `fastify-type-provider-zod`** | Typed routes, boundary validation |
+| Validation | **zod 4** | Runtime validation + shared types |
+| Frontend | **React 19.3 + React Compiler 1.0 + Vite 8**, TanStack Router + Query + Virtual, react-hook-form, own from-scratch component library (see §4a) | Your choice; production-grade React practice |
+| Styling | **SCSS** (`sass-embedded`, Vite built-in support); design tokens as CSS custom properties in one `tokens.scss` (light + dark); SCSS partials/mixins for layout and breakpoints; flat hyphenated class names (no BEM `__`); CSS Modules (`*.module.scss`) per component | Your choice; one token file is the single source of truth for colours and spacing |
+| Storage | **SQLite, built-in `node:sqlite`** (WAL) | Your choice; verified on your Node 26 |
+| Quality | **Vitest**, **ESLint** (`typescript-eslint` strict-type-checked), **Prettier** | |
+
+## 4a. Frontend: production-grade React 19
+
+**UI quality bar: best-in-class.** P3 starts with a dedicated design pass before any screen is built:
+- **Design system:** type scale, colour tokens in light and dark, spacing, elevation, motion.
+- **Component specs.**
+- **High-fidelity layouts** for chat, timeline, RCA, approvals, and projects.
+
+It must feel as polished as the best developer tools: dense but calm, keyboard-first (command palette, shortcuts), with clear status, smooth streaming, and no layout shift.
+
+**It is an application, not a chat app.** Chat is one tab inside a run.
+- **Shell:** a left navigation rail with **Overview, Runs, Approvals, My work, Projects, Machines, Integrations, Skills, Memory, Settings**, plus a project switcher and the theme switch. No integration chips or usage meter in the rail (removed at your request); they live on Overview and Integrations.
+- **Run page:** tabs **Conversation** (the chat) · **RCA** · **Evidence** · **Changes**.
+- **Projects → Environments & credentials:** per environment (Local / Staging / Production):
+  - app URLs
+  - data sources (MongoDB / PostgreSQL / Redis / Coroot) and machines (Linux SSH / Docker / Kubernetes / this Mac), each with **write-only credential fields** ("Saved ✓ · updated …", Replace / Clear / Test connection) that go to the Keychain
+  - log source choice
+- **Integrations page:** Claude, Atlassian (MCP server choice + Reconnect), Slack (MCP + bot tokens + your user ID), Chrome, Bitbucket.
+- The prototype is in `docs/design/chat-prototype.html`.
+
+**Themes:** light and dark, user-switchable (System / Light / Dark in the rail), all from one token file.
+
+**Brand logos:** official logos from **Simple Icons** (CC0, package `simple-icons`, rendered as SVG files) wherever a technology appears: MongoDB, PostgreSQL, Redis, Docker, Kubernetes, Linux, Apple, Node, React, TypeScript, Python, Nginx, PM2, Jira, Bitbucket, Atlassian, Chrome, Claude, GitHub. Very dark or very light brand colours follow the text colour so they stay visible in both themes. Slack and Coroot aren't in Simple Icons, so they get neutral line icons (no imitation logos).
+
+**No empty pages.** For example, Projects opens on an overview: environment cards (data, machines, health), repo cards, and recent runs; plain forms live under Settings.
+
+**Visual direction (your reference, 2026-10-16): chat styling for the Conversation tab.**
+- **Sidebar:**
+  - Search, a `+` for a new run, and the project switcher at the top.
+  - One row per run (chat): avatar of the lead agent, run title, last message preview, time, and status dot (running / needs approval / done / failed).
+- **Agent avatars: classic role icons, no background, no faces.** Just a thin line icon in the agent's colour on a transparent background (Lucide SVG files rendered as `<img>`), with a status dot at the corner in the sidebar. Filled tiles were rejected too.
+
+  | Agent | Icon |
+  |-------|------|
+  | Lead | compass |
+  | Infra Debugger | server |
+  | Error Detective | bug |
+  | API | plug |
+  | Frontend | app window |
+  | Database | database |
+  | Performance | gauge |
+  | Test | flask |
+  | Build | wrench |
+  | Generalist | magnifier |
+
+  Face avatars (varied blobs, then uniform circles) were tried and **rejected by you**.
+- **Sidebar rows** show one avatar (the lead agent) with a status dot, never overlapping group avatars.
+- **Chat pane:**
+  - **Header:** avatar + run title; project · environment chips; status; usage meter; stop.
+  - **Agent bubbles** (dark grey, rounded) on the left. **Your messages** are light bubbles on the right, with reactions.
+  - **Progress summaries** as checklist bubbles: `✓ Read → quote.js`, `✓ Coroot → 12 errors in 15 min`, `⏸ Bash git log → needs your approval`. Each line expands to show the raw tool call and result.
+  - **Hand-offs** as a centred divider: "Messages from 🟣 API Debugger and 🔵 Frontend Debugger". Inline coloured agent mentions in text.
+  - **Rich cards** inline: browser screenshots, log excerpts, DB query results, approval cards (Approve / Deny), the sandbox question (Yes / No), and the RCA card (opens the full RCA).
+- **Composer:** text input with slash commands (`/stop`, `/rca`, `/approve`…).
+- Tokens (colours, radii, spacing, type) are taken from the reference into `tokens.scss`. A light theme is derived from the same tokens.
+
+| Concern | Choice | Rule |
+|---------|--------|------|
+| Core | **React 19.3** (latest) + **React Compiler 1.0** (stable Babel preset via `@vitejs/plugin-react` `reactCompilerPreset`) | Automatic memoization: no hand-written `useMemo`/`useCallback`/`memo` unless the compiler bails out (reported by `logDiagnostics` in dev). Not the experimental Rust compiler |
+| Routing | **TanStack Router** (file-based, type-safe) | Every route param and search param is zod-validated; route-level code splitting (`lazy`); per-route error + pending components |
+| Server state | **TanStack Query v5** | All API data goes through query/mutation hooks; no `useEffect` fetching; SSE events are written into the query cache by a single `RunStreamObserver` (Observer), so the UI re-renders from one source of truth |
+| Local state | `useState` / `useReducer` / React 19 `useOptimistic` (approvals, chat send) | No global store library; nothing global beyond Query cache + router state |
+| Forms | **react-hook-form + `@hookform/resolvers/zod`** with the **shared zod schemas** from `src/shared` | Same validation on client and server (DRY); secret fields are write-only components that never hold a value after submit |
+| Lists | **TanStack Virtual** | Timeline, history, logs, and evidence lists virtualised (> 50 rows) |
+| Components | **Own component library, built from scratch by default** in `src/web/shared/ui`: Select, Combobox, Menu, Popover, Dialog, Tabs, SegmentedControl, Switch, Checkbox, Radio, Tooltip, Toast, SecretField, CodeBlock, BrandLogo, AgentIcon. **No native browser controls** (`<select>`, native checkbox/radio/date/range/color/file pickers, `type="search"`). The only native elements are `<input>`/`<textarea>` for typing, fully styled | Your rule: never use built-in dropdowns or controls |
+| Library fallback | **Use a library only when a from-scratch version can't be made properly.** Criteria (any one): correctness is hard and well solved elsewhere (positioning near viewport edges, virtualisation, syntax highlighting, Markdown sanitising, diffing); accessibility can't be matched with reasonable effort; or it would be a maintenance burden out of proportion to its value. **Prefer headless libraries** (no imposed styles) so the look stays ours. Each library is recorded in the decision log with its reason. Expected now: **Floating UI** (popover/menu positioning, collision handling), **TanStack Virtual** (long lists), **react-markdown + rehype-sanitize** (agent/RCA text), **Shiki** (code + diff highlighting) | Your rule: "if we can't make it properly, use a library" |
+| Accessibility | Every component follows the **WAI-ARIA Authoring Practices** pattern (e.g. listbox for Select: ↑ ↓ Home End Enter Space Esc, type-ahead, `aria-activedescendant`); `eslint-plugin-jsx-a11y`; **axe checks in component tests** | Keyboard and screen-reader correct; visible focus; WCAG AA contrast in both themes |
+| Styling | **SCSS** + CSS custom properties (`tokens.scss`), CSS Modules | No hardcoded hex outside tokens; flat hyphenated class names; every layout component sets its own `display` |
+| Errors & loading | Route `errorComponent` + `<Suspense>` boundaries; toast on mutation failure | No blank screens; every failure shows what happened and a retry |
+| Rendering untrusted text | Agent output / RCA Markdown via `react-markdown` + `rehype-sanitize`; **no `dangerouslySetInnerHTML`** | Agent and log text is untrusted |
+| Security | Boot token held in memory (taken from the launch URL fragment once, then stripped); strict CSP + `X-Frame-Options` from Fastify; same-origin API | Drive-by and XSS protections |
+| Lint | `eslint-plugin-react-hooks` 7 (incl. compiler rules), `jsx-a11y`, `typescript-eslint` strict-type-checked | Zero warnings in CI |
+| Testing | **Vitest + React Testing Library + MSW 2** (component/integration); **Playwright** (E2E: chat run, approve/deny, sandbox choice, secret field never re-displayed) | Tests by user-visible behaviour, not implementation |
+| Performance | Budgets: LCP < 2.5 s, CLS < 0.1, INP < 200 ms; route chunks < 150 kB gzip; images with explicit size | Checked in CI with a bundle-size check |
+| Structure | `src/web/app` (providers, router), `src/web/features/{projects,runs,chat,approvals,memory,settings}`, `src/web/shared/{ui,api,hooks,lib,styles}` | Feature folders own their routes, hooks, and components; `shared/ui` is presentation-only (no API calls) |
+
+## 5. Engineering standards (enforced by tooling)
+
+| Rule | Enforcement |
+|------|-------------|
+| **No `any`** | `strict`, `noImplicitAny`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`; ESLint `no-explicit-any` and all `no-unsafe-*` = **error**. External data enters as `unknown` and is narrowed with zod |
+| **OOP + SOLID** | Domain logic in classes behind interfaces; constructor injection; one responsibility per class; new behaviour = new class, not new `switch` cases |
+| **DRY** | One command pipeline for all entry points; one `Approval` model for tool calls *and* Jira writes; one event model rendered by visitors; zod schemas shared by server + UI; one constants module |
+| **DI** | One **composition root** (`server/container.ts`) is the only place that instantiates collaborators. Every collaborator has an interface → tests use fakes |
+| **Lookup maps over branching** | `Map<Key, Handler>` registries instead of `if/else`/`switch` with 3+ cases |
+| **Errors & logs** | Typed `DomainError` subclasses; nothing swallowed; structured logs carrying `runId` / `projectId` |
+| **Done** | typecheck + lint + tests green; docs updated |
+
+## 6. Design patterns map
+
+### Creational
+
+| Pattern | Component | Why here |
+|---------|-----------|----------|
+| **Factory Method** | `abstract class RunTrigger { abstract createRunRequest(): Promise<RunRequest> }` → `DashboardTrigger`, `JiraTicketTrigger`, `PipelineTrigger`, `SlackTrigger` | Each entry point builds a request differently; everything downstream sees one `RunRequest` |
+| **Factory Method** (2nd use) | `DataSourceConnector.create(kind)` via a registry `Map<DataSourceKind, ConnectorFactory>` → `MongoConnector`, `PostgresConnector`, `CorootConnector`, `ServerConnector` | Adding a new data source kind (e.g. Redis) = one class + one registry entry |
+| **Abstract Factory** | `EnvironmentFactory` → `LocalEnvironmentFactory`, `StagingEnvironmentFactory`, `ProductionEnvironmentFactory`, each creating a consistent family: `DataAccessPolicy`, `BrowserPolicy`, `PermissionProfile`, `QueryLimits` | Production must get read-only data + read-only browser + strict permissions **together**; a factory can't produce a mismatched set |
+| **Builder** | `ClaudeCommandBuilder` (CLI argv), `McpConfigBuilder` (per-run `--mcp-config` JSON), `RunRequestBuilder`, `RemoteLogCommandBuilder` (safely quoted, length-capped server log commands) | Many optional parts; validation and construction in one place |
+| **Singleton** | `Database`, `Logger`, `AppConfig`, `EventBus`, `Keychain` — one instance each, created only in the composition root, injected via interfaces | Shared resources; tests swap in fakes |
+
+### Structural
+
+| Pattern | Component | Why here |
+|---------|-----------|----------|
+| **Adapter** | `StreamJsonAdapter` (CLI messages → `RunEvent`); **`LogSource` interface** with `CorootLogSource` and `ServerLogSource` adapting both to one domain `LogEntry` (so agents use one `logs_query` tool everywhere); `CorootApiAdapter` (→ `TraceSummary`, `AppHealth`); `McpGatewayAdapter` (→ `Ticket`, `FailedPipeline`) | The domain stays independent of external formats; Coroot vs server is invisible to agents |
+| **Decorator** | `TimeoutRunner`, `TurnLimitRunner`, `LoggingRunner` around `Runner`; `RetryingNotifier` around `Notifier`; `CachingCorootClient` around `CorootClient`; around every `DataSourceConnector`: **`RedactingConnector`** (secrets, hosts, credentials), **`PiiMaskingConnector`** (configured + detected PII, production and optionally staging), **`TimezoneNormalizingConnector`** (all timestamps → absolute instants) | Stackable behaviours without editing the connectors |
+| **Facade** | `DebugAgentFacade`: `startRun`, `decideApproval`, `stop`, `followUp`, `listMyTickets`, `listMyFailedPipelines`, project CRUD | HTTP routes and the Slack bot share one simple API (DRY across UIs) |
+| **Proxy** | `AssignedToMeTicketProxy` (protection + 60 s cache) in front of `TicketService`; `PermissionGateProxy` in front of tool execution; **`ReadOnlyQueryProxy`** in front of each DB driver (rejects writes, multi-statements, `$out`/`$merge`; applies timeouts + row limits) | Ownership and read-only rules enforced in code |
+
+### Behavioral
+
+| Pattern | Component | Why here |
+|---------|-----------|----------|
+| **Observer** (health) | `IntegrationHealthMonitor` publishes `IntegrationStatusChanged` → status bar (SSE), `SlackNotifier`, `RunQueue` (pause/resume), `JiraActionQueue` | Logouts are handled in one place |
+| **Observer** | `EventBus<RunEvent>` → `SseBroadcaster`, `RunEventStore`, `SlackNotifier`, `JiraDraftObserver`, **`FixMemoryIndexer`** (indexes each finished RCA), **`UsageLimitWatcher`** (pauses runs on `rate_limit_event` rejection) | New reactions to events without touching the runner |
+| **Strategy** | `PermissionModeStrategy` (Investigate / ApproveEach / AutoEdits); `WorkspaceStrategy` (InPlace / GitWorktree); **`LogReadStrategy`** registry → `DockerLogStrategy`, `Pm2LogStrategy`, `JournalLogStrategy`, `FileLogStrategy` | Selected per run or per log target, with no scattered conditionals |
+| **Command** | `StartRunCommand`, `ChooseSandboxCommand`, `SendChatMessageCommand`, `DecideApprovalCommand`, `StopRunCommand`, `RegenerateRcaCommand`, `ExecuteJiraActionCommand`, `SaveProjectCommand`, executed by `CommandBus` (audited); chat slash-commands are parsed into these same commands | Dashboard and Slack issue identical commands; every action is audited |
+| **State** | `RunState`: `Queued` → **`AwaitingSandboxChoice`** → `Triage` → `RepoInvestigation` → `RcaSynthesis` → `RcaReady` → (on "fix it") **`Fixing`** → **`Verifying`** → `Succeeded`; side states `AwaitingApproval`, **`AwaitingUserReply`** (chat), **`PausedForUsageLimit`**, `Failed`, `Stopped`, `TimedOut` | The RCA phases and pause/resume become explicit; illegal transitions impossible |
+| **Chain of Responsibility** | Permission chain (§9.2); HTTP guard chain `TokenGuard → OriginGuard → SchemaGuard`; Slack guard chain `UserIdGuard → DmOnlyGuard` | Each rule is a small, testable class |
+| **Visitor** | `RunEventVisitor<T>` → `TimelineDtoVisitor`, `MarkdownReportVisitor`, `SlackBlocksVisitor`, `JiraAdfVisitor`; `RcaSectionVisitor<T>` renders the RCA to Markdown / Slack summary / Jira ADF | One model, many renderings, no type-switches |
+
+## 7. Domain model
+
+```mermaid
+classDiagram
+    class Project {
+      id; name; jiraProjectKey; bitbucketWorkspace
+    }
+    class Repo {
+      id; name; role: frontend|backend|worker|shared
+      stack: angular|react|node|python|go; localPath; bitbucketSlug
+    }
+    class Environment {
+      id; kind: local|staging|production
+      access: readWrite|readOnly
+    }
+    class DataSource {
+      id; name; kind: mongodb|postgres|coroot|server
+      config (non-secret: database, coroot project, host/port/user, pinned host key)
+      secretRef (Keychain pointer only)
+      secretStatus: set|missing; secretUpdatedAt
+    }
+    class LogTarget {
+      id; name; type: docker|pm2|journal|file
+      ref: container|pm2 app|systemd unit|path glob
+    }
+    class Deployment {
+      url; corootAppId
+    }
+    class Run {
+      id; trigger; problem; mode; model
+      state: RunState; triageSessionId
+    }
+    class RepoInvestigation {
+      id; repo; specialist; cwd: repo.localPath
+      sessionId; status; findings
+    }
+    class RcaReport {
+      summary; impact; timeline; reproduction; evidence
+      rootCause; contributingFactors; fix; prevention
+      related; ruledOut; confidence; openQuestions
+    }
+    class Approval {
+      id; kind: tool|jiraComment|jiraTransition
+      payload; status: pending|approved|denied|expired
+      decidedVia: dashboard|slack
+    }
+    Project "1" --> "*" Repo
+    Project "1" --> "*" Environment
+    Environment "1" --> "*" DataSource
+    Environment "1" --> "*" Deployment
+    DataSource "*" --> "*" Repo : used by
+    DataSource "1" --> "*" LogTarget : server only
+    LogTarget "*" --> "1" Repo : logs of
+    Repo "1" --> "*" Deployment
+    Run "*" --> "1" Project
+    Run "*" --> "1" Environment
+    Run "1" --> "*" Approval
+    Run "1" --> "*" RepoInvestigation
+    Run "1" --> "0..1" RcaReport
+    RepoInvestigation "*" --> "1" Repo
+```
+
+- **Deployment** = a repo deployed in an environment: its URL (frontend app URL or backend base URL) and its Coroot app ID.
+- **DataSource** = one database, Coroot instance, or **server** in an environment (e.g. staging `orders` Postgres, staging `campaigns` MongoDB, prod `api-1` server). A project can have several per environment. Only non-secret config is stored in SQLite; the credential is a Keychain pointer.
+- **LogTarget** = one log stream on a server (a Docker container, PM2 app, systemd unit, or log-file glob), linked to the repo whose logs it holds. Each environment picks its log source: Coroot, server(s), or both.
+- **Environment** is about **data sources** (logs, DB, URLs). **Code fixes always happen in your local repo or a worktree**, never on a server.
+- Production is always `readOnly`; local is `readWrite`; staging defaults to `readOnly` (configurable).
+
+## 8. Architecture
+
+```mermaid
+flowchart TD
+    subgraph Entry["Entry points"]
+        WEB["React dashboard<br/>projects · runs · approvals · my tickets · failed pipelines<br/>store: none"]
+        SLK["Slack DMs<br/>start · approve buttons · notifications<br/>store: Slack"]
+    end
+
+    subgraph App["Debug Agent server (127.0.0.1)"]
+        HTTP["Fastify API + SSE<br/>Token → Origin → Schema guards<br/>store: —"]
+        BOLT["Slack bot (Socket Mode)<br/>UserId → DmOnly guards<br/>store: Keychain tokens"]
+        FAC["DebugAgentFacade<br/>store: —"]
+        CMD["CommandBus<br/>store: SQLite audit_log"]
+        TRIG["RunTrigger factories<br/>store: —"]
+        ENVF["EnvironmentFactory<br/>Local / Staging / Production families<br/>store: —"]
+        RUN["Runner + decorators<br/>RunState machine<br/>store: memory"]
+        BLD["ClaudeCommandBuilder + McpConfigBuilder<br/>store: temp mcp-config file per run"]
+        ADP["StreamJsonAdapter<br/>store: —"]
+        BUS["EventBus<br/>store: —"]
+        PERM["Permission chain + mode strategy<br/>store: SQLite approvals"]
+        JIRA["JiraActionExecutor<br/>runs ONLY approved Jira writes<br/>store: —"]
+        GW["McpGateway + AssignedToMe proxy<br/>store: memory cache"]
+        VIS["Visitors: timeline · markdown · Slack · Jira ADF<br/>store: —"]
+        DB[("SQLite runs.db")]
+        KC[("macOS Keychain")]
+    end
+
+    subgraph Child["Per-run child processes (your subscription)"]
+        CLI["claude -p stream-json [--chrome]<br/>triage + 8 specialists<br/>store: ~/.claude/projects"]
+        BR["approve bridge MCP<br/>store: —"]
+        DATA["dbg-data MCP (ours, read-only)<br/>Coroot · Server logs (SSH) · MongoDB · PostgreSQL<br/>store: secrets in memory only"]
+        UMCP["Your MCPs: Atlassian · Slack<br/>store: —"]
+        CHROME["Claude in Chrome<br/>your Chrome window<br/>store: —"]
+    end
+
+    REPO[("Local repo / worktree")]
+    COROOT[("Coroot")]
+    SRV[("Servers (SSH)<br/>Docker · PM2 · journald · files")]
+    MONGO[("MongoDB + PostgreSQL<br/>local/staging/prod")]
+    SB["SecretBroker<br/>per-run Unix socket, one-time token<br/>store: —"]
+    APPS[("Project app URLs")]
+    SaaS[("Jira · Bitbucket · Slack")]
+
+    WEB -- "HTTP" --> HTTP
+    HTTP -. "SSE" .-> WEB
+    SLK <-. "Socket Mode" .-> BOLT
+    HTTP --> FAC
+    BOLT --> FAC
+    FAC --> CMD
+    FAC --> GW
+    CMD --> TRIG --> RUN
+    RUN --> ENVF
+    ENVF --> BLD
+    RUN -- "spawn" --> CLI
+    CLI -- "stdout" --> ADP --> BUS
+    BUS -. "notify" .-> HTTP
+    BUS -. "notify" .-> DB
+    BUS -. "notify" .-> VIS
+    VIS -. "DM" .-> BOLT
+    VIS -. "draft Jira action" .-> PERM
+    CLI -- "permission prompt" --> BR
+    BR -- "POST /internal/approvals (waits)" --> PERM
+    PERM -. "approval request" .-> BUS
+    PERM -- "approved Jira action" --> JIRA
+    JIRA -- "claude -p, 1 write tool" --> UMCP
+    KC --> SB
+    SB -. "secrets over Unix socket (never via the CLI)" .-> DATA
+    CLI -- "MCP tool calls (no secrets)" --> DATA
+    DATA --> COROOT
+    DATA -- "fixed read-only commands" --> SRV
+    DATA --> MONGO
+    CLI --> UMCP --> SaaS
+    CLI --> CHROME --> APPS
+    CLI -- "Read/Edit/Bash" --> REPO
+    GW -- "claude -p --json-schema (haiku)" --> UMCP
+```
+
+**One flow for everything:** trigger → `createRunRequest()` → `StartRunCommand` → `EnvironmentFactory` builds the MCP config and permission profile → the 3-phase RCA run (§8a) → events → observers.
+
+### 8a. RCA run: 3 phases, agents run in the specific repo
+
+```mermaid
+sequenceDiagram
+    participant U as You (dashboard / Slack / Jira / pipeline)
+    participant O as RunOrchestrator
+    participant T as Triage (claude -p, cwd = project workspace, --add-dir all repos, read-only)
+    participant M as Fix memory (FTS5)
+    participant F as Specialist in frontend repo (claude -p, cwd = ~/work/app-frontend)
+    participant B as Specialist in backend repo (claude -p, cwd = ~/work/app-backend)
+    participant S as RCA synthesis (claude -p --resume triage, --json-schema RcaReport)
+
+    U->>O: StartRunCommand(project, env, problem)
+    O->>M: search similar past RCAs
+    O->>T: problem + env + top past matches
+    T-->>O: TriagePlan {repos[], specialist per repo, hypotheses, time window}
+    par each affected repo
+        O->>F: dbg-frontend-debugger, its CLAUDE.md + .claude rules apply
+        O->>B: dbg-api-debugger / dbg-database-debugger …
+    end
+    F-->>O: RepoFindings (evidence, file:line, proposed fix)
+    B-->>O: RepoFindings
+    O->>S: all findings + evidence
+    S-->>O: RcaReport (schema-validated)
+    O-->>U: RCA + proposed fixes (edits only with your approval)
+```
+
+- **Phase 1 — Triage** (read-only, whole project):
+  - Reads the symptom, ticket, pipeline log, or Slack thread.
+  - Gets the **top 3 similar past RCAs** from memory.
+  - Quickly checks logs, the browser, and data.
+  - Returns a typed `TriagePlan` (`--json-schema`): which repo(s), which specialist per repo, initial hypotheses, and the evidence time window.
+- **Phase 2 — Repo investigation:** one `claude -p` **per affected repo**, with **`cwd` = that repo's local path**.
+  - That repo's own `CLAUDE.md`, `.claude/` rules, and settings load, exactly as when you run Claude Code there yourself. Other project repos are read-only via `--add-dir` for cross-repo tracing.
+  - Frontend and backend investigations run **in parallel**.
+  - Each returns typed `RepoFindings`.
+- **Phase 3 — RCA synthesis:** resumes the triage session with all findings and produces the `RcaReport` via `--json-schema`. A missing section → automatic re-ask (max 2), then marked incomplete.
+- **Fixes:**
+  - The RCA always contains the proposed fix (diff + verification steps).
+  - In *approve* mode, applying it means approving each edit in the owning repo's session; in *investigate* mode, nothing is edited.
+  - Verification evidence (tests run, before/after) is added to the RCA.
+
+### 8a-bis. Agent isolation and shared context (hub-and-spoke)
+
+**Rule (your direction, 2026-10-16): agents are isolated; context is shared only through the Lead.**
+
+- **Isolation:**
+  - Each agent runs in its own Claude Code session and its own repo folder.
+  - No agent can read another agent's conversation, tool output, or raw findings.
+  - Agents have no tool to message, spawn, or resume another agent (no `Agent`/`Task` tool).
+  - No shared scratch files.
+- **Run Brief (blackboard, curated by the Lead):** a small, schema-validated document per run, persisted with the run and shown in the UI. It holds:
+  - the problem and environment constraints
+  - the triage summary
+  - hypotheses (open / supported / refuted)
+  - **facts**: a statement, its evidence reference (`repo:path:line`, log, query), the agent and repo that established it, and a confidence
+  - open questions
+
+  It is size-capped and de-duplicated, so it stays small and cheap.
+- **Flow:**
+  1. Triage creates the brief.
+  2. Specialists receive the brief, never each other's output.
+  3. The Lead absorbs their findings into the brief.
+  4. **Cross-check round (at most 1):** if findings disagree (root causes point to different places) or leave open questions, each specialist's **own** session is resumed with the updated brief to re-examine its repo.
+  5. Synthesis uses the brief plus all findings.
+- **Continuity:** each agent keeps its own context by resuming its own session (triage → RCA synthesis; investigation → cross-check → fix).
+- **Messaging (way A, your choice):**
+  - **Agent → Lead mid-task:** `ask_lead(question)` (bridge tool). The question is fenced as data; the Lead answers from its own resumed session and the brief. The Lead answers one question at a time per run, and each agent can ask at most 3 times.
+  - **Lead → agent mid-task:** the Lead can forward notes to other agents of the same run. They land in that agent's inbox, read with `check_lead_messages`, and are never repeated.
+  - **Lead → agent after the task:** resume that agent's own session (cross-check, follow-up, fix).
+  - Every message appears in the run's timeline. Every message has the Lead on one side; agents never message each other.
+- **Runs are separate teams:** each run has its own Lead, agents, brief, inboxes, approvals, and tokens; nothing crosses between runs except the read-only memory of past RCAs. Two runs that may edit cannot share a repo at the same time; investigation-only runs can run side by side.
+- **Why:** prevents context pollution and cross-agent prompt injection (one compromised or confused agent can't steer the others directly). Every shared fact carries evidence, so the RCA stays traceable.
+
+### 8b. RCA template (schema-enforced)
+
+| Section | Content |
+|---------|---------|
+| Summary | 2–3 sentences: what broke, why, fixed or not |
+| Impact | Environment, users/features affected, since when, severity |
+| Timeline | First occurrence → detection → each investigation step, **in your time zone** |
+| Reproduction | Exact steps / request / URL; screenshot if from the browser |
+| Evidence | Log lines (source + time), traces, DB/Redis query + masked result, console/network entries, code refs `repo:file:line` |
+| Root cause | The defect at its origin: `repo:file:line` + mechanism |
+| Contributing factors | Why it wasn't caught (missing test, validation, alert, config drift…) |
+| Fix | Proposed/applied diff per repo + verification evidence |
+| Prevention | Tests, validation, monitoring/alerts, guardrails to add |
+| Related | Similar past RCAs (memory), sibling defects, Jira/pipeline links |
+| Evidence gaps | Sources that were unavailable (logged-out integration, unreachable server, missing credential) and what that leaves unverified |
+| Ruled out | Hypotheses disproved and how |
+| Confidence & open questions | High / Medium / Low + what's still unknown |
+
+## 9. Safety model
+
+### 9.1 Permission matrix by environment
+
+| Capability | Local | Staging | Production |
+|-----------|-------|---------|------------|
+| Read code, grep, git log/diff | ✅ auto | ✅ auto | ✅ auto |
+| Edit code in local repo / worktree | approve (or auto-edits mode) | approve (or auto-edits) | approve (or auto-edits) |
+| Shell: read-only commands (allowlist) | ✅ auto | ✅ auto | ✅ auto |
+| Shell: other commands | approve | approve | approve; **non-GET requests to prod hosts denied** |
+| Coroot logs / errors / traces / health | ✅ auto (read-only tool) | ✅ auto | ✅ auto |
+| Server logs (Docker / PM2 / journald / files) via `dbg-data` | ✅ auto (fixed read commands) | ✅ auto | ✅ auto |
+| Shell on a server / arbitrary remote command | ❌ no such tool | ❌ | ❌ |
+| Machine diagnostics catalog (Linux, Docker, Kubernetes, local, runtimes) | ✅ auto | ✅ auto | ✅ auto |
+| Attach-to-process diagnostics (`py-spy`, `jcmd`) | approve | approve | approve (rate-limited) |
+| Machine fix actions (restart, free disk, stop process, config edit, k8s rollout restart/undo, …) | approve | approve | ❌ not available |
+| Custom fix command | approve (exact command shown) | approve (exact command shown) | ❌ not available |
+| Deploy / delete data / delete volumes / change prod anything | ❌ | ❌ | ❌ |
+| `ssh` / `scp` / `sftp` / `rsync` from your Mac, reading `~/.ssh` | ❌ denied | ❌ denied | ❌ denied |
+| MongoDB find / aggregate / count / explain / indexes | ✅ auto | ✅ auto | ✅ auto |
+| PostgreSQL `SELECT` / `EXPLAIN` / schema introspection | ✅ auto | ✅ auto | ✅ auto |
+| Redis `GET` / `TTL` / `TYPE` / `SCAN` / `HGETALL` / `LRANGE` / `INFO` (limited) | ✅ auto | ✅ auto | ✅ auto |
+| PII in DB / Redis / log results | shown | masked (configurable) | **masked** |
+| Any DB / Redis write (insert/update/delete/DDL, `$out`/`$merge`, `SET`/`DEL`/`FLUSH*`/`EVAL`) | ❌ impossible (no such tool + read-only proxy + read-only transaction / command allowlist) | ❌ | ❌ |
+| See passwords / connection strings | ❌ never | ❌ never | ❌ never |
+| **WebSearch** (generic error text, library names/versions) | ✅ auto, query-guarded | ✅ auto, query-guarded | ✅ auto, query-guarded |
+| **WebFetch** on trusted docs domains (GitHub, npm, MDN, Stack Overflow, official framework docs + your list) | ✅ auto | ✅ auto | ✅ auto |
+| WebFetch on any other domain | approve | approve | approve |
+| Browser: navigate, read page, console, network, screenshot | ✅ project URLs only | ✅ project URLs only | ✅ project URLs only |
+| Browser: click, type, fill forms, run JS | approve | approve | **❌ denied** |
+| Browser: any non-project domain | ❌ denied | ❌ denied | ❌ denied |
+| Jira read (your tickets) | ✅ | ✅ | ✅ |
+| **Jira write** (comment / transition) | **only after your Approve** | **only after your Approve** | **only after your Approve** |
+| Slack read thread | ✅ | ✅ | ✅ |
+
+### 9.2 Permission chain (Chain of Responsibility, first match wins)
+
+1. `SecretAccessHandler`: deny anything that could reveal secrets — `security` CLI, Keychain files, `~/.debug-agent/**`, `~/.ssh/**`, the broker socket, env/process dumps (`env`, `printenv`, `ps e…`, `/proc`), debuggers (`lldb`, `dtrace`) → **deny**
+1. `RemoteAccessHandler`: deny `ssh`, `scp`, `sftp`, `rsync` (remote), `mosh`, `telnet`, `nc` to servers, `kubectl exec` — your Mac's SSH keys give root on servers, so agents must only reach servers through `dbg-data` → **deny**
+1. `JiraWriteBlockHandler`: any Jira write tool from a run → **deny** (writes only via approved `JiraActionExecutor`)
+2. `ProductionGuardHandler`: in production, deny browser interaction tools and non-GET network commands to prod hosts
+3. `BrowserScopeHandler`: browser navigation outside the project's Deployment URLs → deny
+4. `PathScopeHandler`: file access outside the project's repos/worktree → deny
+5a. `WebQueryGuardHandler`: WebSearch queries containing known secret values, PII (emails, phone numbers, tokens), internal hostnames, or project URLs → **deny**, with a message telling the agent to search generic terms
+5b. `WebFetchDomainHandler`: WebFetch to a trusted documentation domain → allow; any other domain → human approval; URLs carrying query data that looks like secrets/PII → deny
+5. `DangerousCommandHandler`: `rm -rf`, `git push --force`, `git reset --hard`, `DROP`, `kill -9`, package publish… → deny
+6. `ReadOnlyAllowlistHandler`: read tools, read-only shell, Coroot/Mongo read tools → allow
+7. `ModePolicyHandler`: delegates to the run's `PermissionModeStrategy`
+8. `HumanApprovalHandler`: creates an `Approval`, waits for dashboard/Slack (timeout → deny)
+
+Read-only shell commands only run without asking when every absolute path they name is inside the project's repos (added after a real run showed agents reading parent folders). Reading anywhere else on your Mac asks first.
+
+Defence in depth: rules 1–3 are also expressed as `--disallowedTools` so the CLI blocks them before the chain is even asked.
+
+### 9.3 Jira hard rule
+
+Agents only ever have **read** Jira tools. Writes are drafted as `Approval(kind=jiraComment|jiraTransition)` with the exact payload shown to you. Only after **Approve** does `JiraActionExecutor` run one isolated `claude -p` allowed exactly one write tool with exactly that payload. Deny / timeout → nothing written. **No auto-approve setting exists.**
+
+### 9.4 Other guards
+
+- Server binds `127.0.0.1`, requires a per-boot token, and checks `Origin`.
+- Slack events are accepted only from your user ID, in DMs only.
+- `ANTHROPIC_API_KEY` is stripped from every child process, so runs can't fall back to API billing.
+- The global MongoDB plugin's tools are disallowed in runs, so the agent only uses the project/env-scoped `dbg-data` connectors.
+
+### 9.5 Secrets: "the app uses them, the agents never see them"
+
+**How you enter them:** Projects → Environment → Data sources. Each credential field is a password input (connection string, username, password).
+- On save, the value goes straight to Keychain (service `debug-agent`, account `<projectId>/<env>/<dataSourceId>`).
+- The UI then shows only **"Saved ✓ · updated 16 Oct"**, with **Replace**, **Clear**, and **Test connection**.
+- No API returns a secret, not even to the dashboard. You never paste secrets into a chat with Claude.
+
+**How a run uses them without the agent seeing them:**
+
+1. At run start, the server creates a **per-run Unix socket** (`0600`, in a private temp dir) and a **one-time token**.
+2. `--mcp-config` contains only: the `dbg-data` command, the socket path, the token, and **data source IDs**. No secret is in argv, env, or any file.
+3. `dbg-data` starts, connects to the socket, presents the token, and receives credentials **into memory**. The token is consumed and the socket is closed and deleted immediately.
+4. Agents call tools by **data source name** (e.g. `pg_query(source: "orders", sql: …)`) and never handle a host, user, or password.
+5. Every connector is wrapped by `RedactingConnector`, so results and errors are scrubbed of hosts, usernames, passwords, and URIs before they reach the agent.
+6. `SecretAccessHandler` (chain step 1) and `--disallowedTools` block the agent's other routes to secrets: Keychain CLI, env/process dumps, the socket, and app files.
+7. A `SecretRedactor` observer scrubs any known secret value from events before SQLite / SSE / Slack / Jira (defence in depth).
+8. The run ends → `dbg-data` exits → credentials are gone from memory.
+
+**Strongest guarantee:** use **read-only database users** for staging and production. The app enforces read-only anyway (no write tools, `ReadOnlyQueryProxy`, `BEGIN READ ONLY` for Postgres), but a read-only DB role makes a write impossible even if every app check failed. The Test connection button warns if a production credential has write privileges.
+
+**Web-app logins:** Claude in Chrome uses the sessions already logged in in your Chrome. Agents never type passwords into login forms; if a login page appears, the run pauses and asks you to log in yourself.
+
+## 10. Integrations
+
+### `dbg-data` MCP server (ours: `src/mcp/data`): one process per run, read-only, secrets via broker
+Agents only see the run's environment's data sources, listed by name via `data_sources_list`.
+
+**Coroot**
+- **Tools:** `coroot_list_apps`, `coroot_app_health`, `coroot_app_logs(app, from, to, severity?, search?, limit)`, `coroot_app_errors(app, from, to)`, `coroot_traces(app, from, to, status=error, limit)`, `coroot_trace(traceId)`
+- **Auth:** Coroot login from the broker → session cookie, refreshed on expiry. Only GET endpoints are implemented.
+- **Window:** defaults to the last 30 min, or the ticket/pipeline timestamp ±15 min. Results are truncated and summarised.
+
+**MongoDB** (official `mongodb` driver)
+- **Tools:** `mongo_list_collections`, `mongo_find(filter, projection, sort, limit≤100)`, `mongo_aggregate(pipeline)`, `mongo_count`, `mongo_explain`, `mongo_indexes`, `mongo_sample_schema`
+- **Read-only:** `ReadOnlyQueryProxy` rejects `$out`/`$merge` and any write op; `maxTimeMS` applies; `readPreference: secondaryPreferred` on staging/prod.
+
+**PostgreSQL** (`pg`)
+- **Tools:** `pg_list_schemas`, `pg_list_tables`, `pg_describe_table`, `pg_query(sql, limit≤100)`, `pg_explain(sql, analyze=false)`, `pg_indexes`
+- **Read-only:**
+  - Every query runs as `BEGIN READ ONLY; SET LOCAL statement_timeout; … ROLLBACK`.
+  - Single statement only (extended protocol). A parser rejects anything other than `SELECT`/`WITH`/`EXPLAIN`.
+  - `EXPLAIN ANALYZE` is off on production.
+
+**Redis** (`redis`)
+- **Tools:** `redis_get`, `redis_ttl`, `redis_type`, `redis_scan(pattern, count≤1000)`, `redis_hgetall`, `redis_lrange`, `redis_smembers`, `redis_zrange` (all size-capped), `redis_info(section)`, `redis_memory_usage(key)`
+- **Read-only:** `ReadOnlyQueryProxy` command allowlist; no `KEYS *`, no `MONITOR`, no writes, no `EVAL`.
+
+**Fix memory**
+- **Tool:** `memory_search(query, limit≤5)`, scoped to the run's project. Returns past RCA summaries, root causes, `repo:file:line`, and fix descriptions.
+- Indexed automatically by `FixMemoryIndexer` when an RCA is saved. Triage also receives the top 3 matches up front.
+
+**Time zones**
+- Your zone comes from Settings (default: your Mac's zone, e.g. `Asia/Kolkata`).
+- Query windows are converted to UTC for Coroot and servers:
+  - `docker logs --timestamps` (RFC 3339)
+  - `journalctl -o short-iso`
+  - each server's zone is detected at Test connection (`date +%z`) for plain log files without zone info
+- Every `LogEntry` / event carries an absolute instant and is displayed in your zone.
+
+**PII masking**
+- Per data source: a list of field names / JSON paths (e.g. `email`, `phone`, `user.address`) plus built-in detectors (emails, phone numbers, card numbers, JWTs/Bearer tokens, API keys).
+- Applied by `PiiMaskingConnector` **before** results reach the agent. Always on in production, optional in staging.
+
+**Server logs over SSH** (`ssh2`, for environments without Coroot)
+- **Setup per server:** host/IP, port, user (e.g. `root`).
+  - **Auth:** a private key (pasted, or chosen from `~/.ssh`, then imported into Keychain; passphrase optional) or a password. Both go to Keychain.
+  - **Host-key pinning:** on the first Test connection you confirm the server's fingerprint. A changed key afterwards blocks the connection.
+- **Log targets:** Test connection **discovers** them: `docker ps` names, `pm2 jlist` apps, systemd services, and common log paths. You tick which ones belong to which repo.
+- **Agent tools:**
+  - `logs_targets()`
+  - `logs_query(target, from, to, contains?, level?, lines≤500)`, the **same tool used for Coroot logs**
+  - `logs_tail(target, lines≤200)`
+- **Commands are built by the app, never by the agent.** `RemoteLogCommandBuilder` + `LogReadStrategy`:
+
+  | Type | Command |
+  |------|---------|
+  | Docker | `docker logs --since … --until … --tail N <container>` |
+  | PM2 | `tail -n N ~/.pm2/logs/<app>-{out,error}.log` |
+  | systemd | `journalctl -u <unit> --since … --until … -n N --no-pager -o short-iso` |
+  | Files | `tail -n N` / `zcat -f` on the configured glob |
+
+  - `contains` is passed only as a single-quoted fixed string (`grep -F`).
+  - Target names must match configured targets.
+  - There is no tool that runs anything else.
+- **Limits:** command timeout, output cap (lines + bytes), and one SSH connection reused per run. Log output is scrubbed of tokens, passwords, and connection strings before agents see it.
+- **Recommendation:** a dedicated `dbg-logs` user on each server (in the `adm` / `systemd-journal` groups + PM2 log read access) instead of `root`. The app works with `root`, but no agent can ever reach that shell.
+
+**P0 spike:** Coroot API paths on your version; confirm the broker handshake works for a stdio MCP server spawned by `claude`; SSH to one of your servers with `ssh2` and run each of the 4 log strategies.
+
+### Frontend debugging (Claude in Chrome)
+- Runs whose project has a frontend repo get `--chrome`. A visible tab group opens in your Chrome and uses your logins.
+- `frontend-debugger` reproduces the bug at the environment's Deployment URL and reads console, network, and DOM; screenshots are attached to the run.
+- **Full-stack flow:** failing network call in the browser → request ID / timestamp → Coroot logs for the backend app → MongoDB state → code.
+- **P0 spike:** confirm `--chrome` works in `-p` mode and that browser permission prompts reach `--permission-prompt-tool`. **Fallback if not:** Playwright MCP (headless, isolated profile) for the same tools.
+
+### Jira (your Atlassian MCP)
+- **My tickets:** `assignee = currentUser() AND statusCategory != Done`, through the gateway (Haiku, `--json-schema`, zod-validated, cached 60 s).
+- **Start from ticket:** the project is resolved from the ticket's Jira project key; ownership is re-checked by the proxy; the request includes summary, description, comments, and attachment names.
+- **Writes:** see §9.3. Default status mapping: run started → *In Progress*, run succeeded → *In Review* (editable).
+
+### Bitbucket
+- **My failed pipelines** for the project's repos; **start from pipeline** → failing step log + commit → `GitWorktreeWorkspace` at that commit → triage (usually `build-debugger` / `test-debugger`).
+- **P0 spike:** does your Atlassian MCP expose Bitbucket Pipelines? If not, add a Bitbucket MCP server to your Claude Code. The code only depends on the `PipelineGateway` interface.
+
+### Slack (Bolt bot + your Slack MCP)
+- **Notify:** DM on run started / approval needed / finished (`SlackBlocksVisitor`).
+- **Start:** DM text, a Jira key, or a thread link → `SlackTrigger`. The project is taken from the Jira key, or `project:<name>`, or your default project.
+- **Approve:** buttons → `DecideApprovalCommand`; the first decision (Slack or dashboard) wins.
+- **Thread as input:** the agent reads the thread through your Slack MCP.
+
+## 10b. Integration health & re-login (when Atlassian / Slack / Claude log out)
+
+Logouts will happen (expired OAuth, password change, a new Mac). The app **detects them, keeps working where it can, tells you, and reconnects with one click**. Nothing is lost.
+
+**Detect** (`IntegrationHealthMonitor`)
+- On startup, **every 5 minutes**, and **before every run**, it runs:
+  - `claude auth status`: JSON with `loggedIn` + `authMethod: "claude.ai"` (your subscription)
+  - `claude mcp list`: per-server status, e.g. `! Needs authentication`, parsed by `McpListAdapter`
+
+  Neither makes a model call, so they cost no subscription usage.
+- During runs it also reads `system/init.mcp_servers[].status` from every run (Observer) to catch a logout mid-run immediately.
+- Each integration has a `State`: `Connected` → `NeedsAuth` / `Failed` / `NotConfigured`.
+
+**Pick one server per integration:** you currently have 3 Atlassian and 2 Slack MCP servers. Settings → Integrations lets you choose which server provides Jira, Slack threads, and (optionally) Coroot. Runs only get that server's tools; the duplicates are blocked.
+
+**Notify**
+- A status bar in the dashboard shows chips: `Claude ✓ · Atlassian ⚠ · Slack ✓ · Chrome ✓`.
+- A banner shows on affected pages.
+- The Slack bot DMs you, e.g. "Atlassian logged out. Reconnect: <link>". The bot uses its own tokens, so it still works when the Slack MCP is logged out.
+
+**Reconnect (one click)**
+- **Reconnect** runs `claude mcp login <server>` (or `claude auth login` for your subscription), which opens the normal browser login.
+- After you approve, the monitor re-checks within seconds and the chip turns green.
+- If the browser can't open, it falls back to `--no-browser`: the login URL is shown in the dashboard.
+
+**Keep working while logged out**
+
+| Logged out | Still works | Paused / degraded | When reconnected |
+|------------|-------------|-------------------|------------------|
+| **Atlassian** | Normal runs, RCA, logs, DBs, Chrome, Slack | My tickets + start-from-ticket show "Reconnect Atlassian"; Jira drafts stay pending; **already-approved Jira writes are queued and are NOT sent automatically** | You get "2 queued Jira updates — Send now?"; you confirm once more (Jira hard rule), then they're sent |
+| **Slack MCP** | Bot notifications, start by DM, approval buttons | "Slack thread as input" disabled | Re-enabled automatically |
+| **Claude subscription** | Dashboard, history, RCAs, settings | New runs queue as `Queued (Claude logged out)`; running runs pause | Queued runs start automatically |
+| **Coroot MCP** (if official) | Everything else | Logs fall back to server logs if configured; otherwise the RCA lists **"Evidence gaps: Coroot unavailable"** | Re-enabled automatically |
+| **Chrome extension** | Non-frontend runs | Frontend runs ask: reconnect Chrome, or fall back to Playwright | Re-enabled automatically |
+
+**Never silent:** any source unavailable during a run is recorded in the RCA under *Evidence gaps*, so an incomplete RCA is never mistaken for a complete one.
+
+## 10c. Debugging skills from online (review → approve → pin)
+
+Agents can get better at debugging with **skills** (`SKILL.md` instructions, sometimes with scripts) from online sources. A skill is effectively code plus instructions that agents will follow, so **nothing from the internet reaches a run without your review**.
+
+**Sources:** trusted skill sources configured in Settings, e.g.
+- `anthropics/skills`
+- `obra/superpowers` (systematic-debugging, root-cause tracing, …)
+- GitHub repos or marketplaces you add
+
+`SkillSourceAdapter` per source (Adapter) → one domain `SkillCandidate`.
+
+**Discover**
+- **Skills page:** search and browse candidates (name, description, source, stars, last update).
+- **During a run:** an agent that hits a gap (e.g. an unfamiliar framework) can call `skill_suggest(query, reason)`. This creates an **approval card** ("Install *angular-debugging* from X?"). Agents can never install anything themselves.
+
+**Review & approve**
+- The card shows the full `SKILL.md`, every bundled file, and a warning if it contains scripts.
+- Approving runs `InstallSkillCommand` (Command, audited), which pins the skill to the **exact commit SHA** and stores it in `~/.debug-agent/skills/<name>@<sha>/`.
+
+**Use**
+- Approved skills are packaged as one app-managed local plugin, loaded into runs with **`--plugin-dir`**.
+- You assign skills per agent: all agents, or specific specialists. This maps to `AgentDefinition.skills`.
+- Scripts inside skills still go through the permission chain like any other Bash command.
+
+**Update:** a daily check for new commits shows a **diff** to approve; until you approve, runs keep using the pinned version. You can disable or remove a skill at any time.
+
+**In the RCA:** the skills used in a run are listed under *Related*, for traceability.
+
+## 10d. Machines: diagnose everywhere, fix on local + staging
+
+The app debugs **and fixes** any kind of machine and application: Linux servers (VM / EC2), Docker / Compose, Kubernetes, your Mac, and any runtime (Node/TypeScript, Python, Go, Java, PHP, and others), plus frontends via Claude in Chrome.
+
+**Rules (your decision, 2026-10-16):**
+- **Diagnose:** everywhere, read-only, automatic.
+- **Fix machines:** **local (your Mac) and staging only**, every action with your **Approve**. You see the exact command, the target, the expected impact, and how to roll it back.
+- **Production:** **read-only**, no machine fix actions exist there (the tool refuses, the chain denies). Fixes for production are proposed in the RCA for you to apply.
+
+### Targets (configured per project × environment, credentials in Keychain)
+
+| Target kind | Connection | Discovered automatically |
+|-------------|-----------|--------------------------|
+| `linuxHost` | SSH (`ssh2`, in memory, host key pinned) | systemd services, PM2 apps, listening ports, Docker if present |
+| `dockerHost` | SSH to the host, or the local Docker socket on your Mac | containers, Compose projects, networks, volumes |
+| `kubernetes` | kubeconfig held **in memory** by `@kubernetes/client-node` (never written to disk); a read-only `view` RBAC role is recommended | namespaces, deployments, pods, services, ingresses |
+| `localMachine` | your Mac, run directly by `dbg-data` | processes, ports, Docker Desktop containers, local dev servers |
+
+**Workloads** (the generalisation of log targets): a container, pod/deployment, systemd unit, PM2 app, process, or log file. Each is linked to the repo it runs and its **runtime** (node, python, go, java, php, other), which selects the runtime checks below.
+
+### Diagnostic catalog (Command + Strategy: agents pick a check by name, the app builds the command)
+
+Agent tools: `machines_list()`, `workloads_list(machine)`, `diagnose(target, check, args)`, `logs_query(…)` (unchanged). Each check is a `DiagnosticCommand` with validated args, a per-target-kind `DiagnosticStrategy`, an output cap, and redaction. **There is no raw-shell tool.**
+
+| Area | Checks (read-only) |
+|------|--------------------|
+| System | overview (OS, kernel, uptime, load), CPU, memory + swap, disk + inodes, top processes (args redacted), open file descriptors, ulimits, clock / NTP drift |
+| Kernel / OS | `dmesg` tail (OOM kills, segfaults), systemd unit status + recent restarts, failed units, cron last runs |
+| Network | listening ports + owning process, connection states, DNS resolution, reachability of a configured host:port, TLS certificate expiry for configured domains, local HTTP health check (**GET only**, to 127.0.0.1 or configured health URLs) |
+| Docker | ps (incl. exited), inspect (**env values redacted**), stats snapshot, logs, events since T, health-check history, restart count + exit codes / OOMKilled, image + tag drift between environments, networks, compose ps |
+| Kubernetes | pods + status, events, describe-equivalent (no Secrets), logs (incl. `--previous` for crash loops), rollout history, resource requests/limits vs usage (metrics API), probe failures, evictions, HPA status. **Never reads `Secret` objects; ConfigMaps redacted** |
+| Runtime: Node | PM2 describe/metrics, heap and event-loop stats from an existing metrics or health endpoint (GET), unhandled-rejection / crash patterns in logs |
+| Runtime: Python | gunicorn/uvicorn worker status, tracebacks in logs; **`py-spy dump` stack snapshot: approval required** (it briefly attaches to the process) |
+| Runtime: Go | goroutine/heap profile via an existing `/debug/pprof` endpoint (GET, localhost only), panic patterns |
+| Runtime: Java | **`jcmd Thread.print` / `GC.heap_info`: approval required** (attaches to the JVM), GC log tail |
+| Runtime: PHP / web servers | PHP-FPM status page + slow log, Nginx/Apache error log and config test (`nginx -t` is read-only) |
+
+**Approval tiers:**
+- **Auto:** every read-only check above, in every environment.
+- **Approve:** checks that attach to a live process (`py-spy`, `jcmd`), with a warning that the process may pause for milliseconds. In production they need approval each time and are rate-limited.
+- **Approve, local + staging only:** remediation actions (below).
+- **Not available in production:** anything that changes a machine.
+
+### Remediation catalog (fix actions: local + staging, each approved)
+
+Agent tool: `remediate(target, action, args)`. Each action is a `RemediationCommand` with:
+- **preview:** exact command, target, environment, impact
+- **pre-check:** the diagnostic that justifies it
+- **backup / rollback**, where applicable
+- **post-check:** the diagnostic re-run automatically to prove the fix worked
+
+| Target | Actions |
+|--------|---------|
+| Docker / Compose | restart / start a container, recreate a Compose service (`compose up -d <svc>`), prune stopped containers, dangling images and build cache (shows reclaimable space first), truncate an oversized container log |
+| Linux host | restart / reload a systemd service, PM2 restart/reload, stop a runaway process (SIGTERM, then SIGKILL only on a second approval), free disk (`journalctl --vacuum-time`, rotate logs, clear configured temp paths), fix ownership/permissions on a configured path, **edit a config file** (diff preview, backup copy first, service reload) |
+| Your Mac | the same for local processes, Docker Desktop, launchd services, and local dev servers; install a missing dev dependency (brew/npm/pip) with approval |
+| Kubernetes (staging) | `rollout restart`, `rollout undo`, delete a crash-looping pod (its controller recreates it), scale a deployment (original replica count recorded for rollback) |
+| **Custom command** | local + staging only, when no catalog action fits. You see the exact command with a risk note, and it runs only after Approve. Never in production |
+
+Every action is written to `audit_log` (who approved, command, output, post-check result) and included in the RCA's fix section.
+
+### Code fixes: the agent runs in that repo on your Mac
+
+Code is always fixed **inside the project's repo on your Mac** (`cwd` = repo path), so that repo's `CLAUDE.md`, `.claude/` rules, and conventions apply exactly as when you run Claude Code there yourself.
+
+1. After the RCA (or when you say "fix it" in chat), the **Lead** hands each affected repo's fix to that repo's specialist. It resumes the same investigation session, so it keeps the full context.
+2. The fix agent edits code (each edit approved, or auto-accepted in auto-edits mode), runs the repo's own tests, lint, and build, and for UI bugs re-checks the page in Chrome (console, network, screenshot before/after).
+3. Machine-level fixes go through the remediation catalog above.
+4. The fix agent returns a typed **`FixReport`** to the Lead:
+   - repo and files changed, with the diff
+   - every command run, with exit code and summary
+   - test / lint / build results
+   - UI verification (URL, console errors before/after, screenshots)
+   - machine actions taken
+   - rollback steps and remaining risks
+5. The Lead merges the reports, updates the RCA (`fix.status: applied`, verification evidence), and tells you in chat what changed and how it was verified.
+
+### Redaction specific to machines
+- Process arguments, container env values, k8s env/ConfigMap values, and command lines are scrubbed for secrets (`KEY=…`, `password`, tokens, connection strings) before agents see them.
+- Kubernetes `Secret` objects are never read.
+
+### New specialist: `dbg-infra-debugger` (icon: server)
+Covers:
+- resource exhaustion (CPU, memory, disk, inodes, file descriptors)
+- OOM kills, crash loops, and restart policies
+- port conflicts, DNS, TLS expiry, clock skew
+- image/tag and config drift between environments
+- k8s probes, limits, and evictions
+
+Triage assigns it alongside code specialists when the evidence points below the application (e.g. "500s since 11:02" + "container restarted 14 times, OOMKilled").
+
+## 11. Agent catalog
+
+All agents share one debugging protocol (reproduce → evidence → trace to origin → one hypothesis at a time → fix at origin → regression test → verify → report). Names are prefixed `dbg-` to avoid clashing with your `~/.claude/agents`.
+
+| Agent | Role | Main tools |
+|-------|------|------------|
+| `dbg-triage` (phase 1 + 3) | Classify the symptom, check memory + quick evidence, produce the `TriagePlan`; later synthesise the `RcaReport` | Read, Grep, `memory_search`, `logs_*`, read-only data tools, Chrome (read) |
+| `dbg-error-detective` | Logs/traces: first failure, error groups, timeline | `logs_*` (Coroot or server), Coroot traces, Read, Grep |
+| `dbg-api-debugger` | HTTP status/body, auth, CORS, contracts | Read/Edit/Bash (curl), Coroot, MongoDB, PostgreSQL |
+| `dbg-frontend-debugger` | Angular/React rendering, state, console, network | Claude in Chrome, Read/Edit |
+| `dbg-database-debugger` | Wrong data, slow queries, indexes, locks, cache inconsistency | MongoDB + PostgreSQL + Redis (read-only), Read |
+| `dbg-performance-debugger` | Latency, memory, N+1, bundle size, Web Vitals | Coroot traces, Chrome performance, Bash profilers |
+| `dbg-test-debugger` | Failing/flaky tests | Read/Edit/Bash (test runners) |
+| `dbg-build-debugger` | Compile, dependency, Docker, CI | Read/Edit/Bash, pipeline log |
+| `dbg-infra-debugger` | Machines and containers: resources, OOM, crash loops, ports, DNS, TLS, drift, k8s | `diagnose`, `logs_*`, Read |
+| `dbg-debugger` | Fallback generalist when the area is unclear | All in-scope tools |
+
+**Model:** Opus for all agents by default; per-agent override in Settings (open question 1). The gateway uses Haiku.
+
+## 12. Persistence (SQLite `~/.debug-agent/runs.db`)
+
+| Table | Columns |
+|-------|---------|
+| `projects` | id, name, jira_project_key, bitbucket_workspace, created_at, updated_at |
+| `repos` | id, project_id, name, role, stack, local_path, bitbucket_slug |
+| `environments` | id, project_id, kind, access |
+| `data_sources` | id, environment_id, name, kind (mongodb/postgres/coroot), config_json (non-secret: database, coroot project/base URL), secret_ref, secret_updated_at |
+| `data_source_repos` | data_source_id, repo_id |
+| `log_targets` | id, data_source_id (server), name, type (docker/pm2/journal/file), ref, repo_id |
+| `deployments` | id, environment_id, repo_id, url, coroot_app_id |
+| `runs` | id, project_id, environment_id, trigger_kind, trigger_ref, problem, mode, model, status, triage_session_id, paused_until, num_turns, started_at, ended_at, error |
+| `repo_investigations` | id, run_id, repo_id, specialist, cwd, session_id, status, findings_json, started_at, ended_at |
+| `rca_reports` | run_id, schema_version, report_json, confidence, complete, created_at |
+| `fix_memory` (FTS5) | project_id, run_id, title, symptoms, root_cause, files, fix, tags |
+| `run_events` | run_id, seq, type, payload_json, created_at — PK (run_id, seq) |
+| `approvals` | id, run_id, kind, tool_name, payload_json, status, decided_via, reason, created_at, decided_at |
+| `audit_log` | id, at, actor, command, payload_json, outcome |
+| `settings` | key, value_json (time zone, retention days, PII defaults, model per agent, Slack user ID, Jira status map, run concurrency) |
+
+**Retention:** a daily in-process job deletes `run_events` older than N days (default 30) and runs `VACUUM`. `runs`, `rca_reports`, `fix_memory`, and `audit_log` are kept.
+
+Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>/<dataSourceId>` and `slack/<bot|app>`. SQLite stores only the reference and the "updated at" time, never a value.
+
+## 13. API (all `/api/*` require the boot token)
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/health` | Preflight: `claude` version, login, Chrome extension, Keychain, Slack |
+| GET | `/api/integrations` | Status of Claude login + each integration (+ SSE `integration_status` events) |
+| PUT | `/api/integrations/:kind/server` | Choose which MCP server provides Jira / Slack / Coroot |
+| POST | `/api/integrations/:kind/reconnect` | Start `claude mcp login` / `claude auth login`; returns the login URL in `--no-browser` fallback |
+| POST | `/api/jira/queued/send` | Confirm sending Jira writes queued during a logout |
+| GET/POST | `/api/projects` | List / create projects |
+| GET/PUT/DELETE | `/api/projects/:id` | Project with repos, environments, deployments |
+| GET/POST | `/api/projects/:id/environments/:env/data-sources` | List / add data sources (non-secret fields + `secretStatus` only) |
+| PUT/DELETE | `/api/data-sources/:id` | Edit / remove a data source |
+| PUT | `/api/data-sources/:id/secret` | Write the credential to Keychain. **Write-only: the response is `{ status: "set", updatedAt }`** |
+| DELETE | `/api/data-sources/:id/secret` | Clear the credential |
+| POST | `/api/data-sources/:id/test` | Test connection (+ warn if a prod credential can write); for servers, returns the host fingerprint to confirm + discovered log targets; secrets redacted |
+| POST | `/api/data-sources/:id/host-key` | Confirm / pin the server host-key fingerprint |
+| GET/PUT | `/api/data-sources/:id/log-targets` | List / save the server's log targets and their repo links |
+| POST | `/api/projects/:id/environments/:env/test` | Test all data sources + URL reachability |
+| GET | `/api/runs?projectId&status` | Run history |
+| POST | `/api/runs` | Start a run (dashboard trigger) |
+| GET | `/api/runs/:id` | Run detail |
+| GET | `/api/runs/:id/events` | **SSE**: replay stored events, then live |
+| POST | `/api/runs/:id/stop` | Stop |
+| POST | `/api/runs/:id/messages` | Follow-up (`--resume`) |
+| GET | `/api/runs/:id/diff` | Git diff per repo |
+| GET | `/api/runs/:id/rca` | RCA (`?format=json|markdown`) |
+| GET | `/api/runs/:id/investigations` | Per-repo investigations + findings |
+| GET | `/api/memory/search?projectId&q` | Search past RCAs |
+| GET | `/api/approvals?status=pending` | Pending approvals (tool + Jira) |
+| POST | `/api/approvals/:id/decision` | Approve / deny (+ reason) |
+| GET | `/api/jira/my-tickets?projectId` | Your open tickets |
+| POST | `/api/jira/tickets/:key/runs` | Start a run from a ticket |
+| GET | `/api/bitbucket/failed-pipelines?projectId` | Your failed pipelines |
+| POST | `/api/bitbucket/pipelines/:uuid/runs` | Start a run from a pipeline |
+| GET/PUT | `/api/settings` | Defaults, Slack user ID, Jira status map, model overrides |
+| GET | `/api/audit` | Audit log |
+| POST | `/internal/approvals` | Bridge only (per-run secret, not browser-reachable) |
+
+## 14. UI screens
+
+1. **Projects:** list; editor tabs:
+   - *General:* name, Jira key, Bitbucket workspace
+   - *Repos:* role, stack, local path, slug
+   - *Environments:* Local / Staging / Production. For each:
+     - **Domains/URLs** (frontend, backend API)
+     - **Data sources** (MongoDB / PostgreSQL / Coroot / **Server**: name, database or host/port/user, password-type credential fields shown as **"Saved ✓ · updated …"** with Replace / Clear / **Test connection**)
+     - For servers: confirm the host fingerprint, then tick the discovered log targets (Docker / PM2 / systemd / files) and link each to a repo
+     - **Log source** for the environment: Coroot, Servers, or both
+     - Repo ↔ data source links
+   - *Deployments:* URL + Coroot app per repo × env
+2. **New run:** project → environment → entry (describe / Jira ticket / failed pipeline) → specialist (Auto) → mode → workspace → model.
+3. **Run = chat thread.** You talk to the run's agent like Claude Code in the terminal.
+   - You type the bug or instructions; the agent replies, asks questions, and acts on your commands. Tool calls, approvals, and findings appear inline as cards.
+   - Each message you send resumes the same session (`--resume`). While the agent waits for your answer, the run is in `AwaitingUserReply`.
+   - **Sandbox question:** at the start of every run, the agent asks **"Run with Claude Code's sandbox?"** with Yes / No buttons, your last choice for that project pre-selected, and a one-line recommendation. On = `--settings {"sandbox":{"enabled":true}}`, off = `false`. The app's permission chain, approvals, and read-only connectors apply either way.
+   - **Chat commands:** `/stop`, `/rca` (regenerate the RCA), `/approve` · `/deny <reason>` (latest pending approval), `/sandbox on|off` (applies to the next turn), `/status`. The same chat continues in the Slack DM thread.
+   - Header: project · env · phase (Triage → Repos → RCA) · status · rate limit / paused-until · Stop
+   - Tabs:
+     - **RCA** (the default once ready; copy as Markdown, draft to Jira → approval)
+     - *Timeline* (one lane per repo investigation; messages, collapsible tool calls, screenshots; times in your zone)
+     - *Evidence* (all logs, queries, and browser captures)
+     - *Approvals*
+     - *Changes* (git diff per repo)
+   - Follow-up input
+3b. **Memory:** search past RCAs per project; open the original run.
+4. **Approvals inbox:** all pending items across runs (tool calls and Jira drafts, with the exact payload).
+5. **My work:** your Jira tickets and failed pipelines per project, with **Debug this**.
+6. **History:** filter by project, environment, status, and trigger.
+7. **Settings:** defaults, **time zone**, **retention days**, **PII defaults**, run concurrency, Slack setup + user ID, Jira status map, model per agent, **auto-start at login** toggle, preflight status.
+
+## 15. Testing strategy
+
+| Level | What | How |
+|-------|------|-----|
+| Unit | Every pattern class: each permission handler, strategies, state transitions, builders, visitors, proxy, decorators | Vitest + fakes from interfaces |
+| Contract | `StreamJsonAdapter`, `CorootApiAdapter`, `McpGatewayAdapter` | Recorded real outputs (P0) as fixtures |
+| Integration | Runner + chain + approvals end to end | A **fake `claude` binary** that replays recorded stream-json and calls the bridge, so tests are deterministic and use no subscription |
+| API | Routes + guards | Fastify `inject` |
+| Security (remote) | Command-injection tests on `RemoteLogCommandBuilder` (quotes, `;`, `$()`, backticks, newlines in `contains` and target names); a host-key change blocks the connection; `RemoteAccessHandler` denies every `ssh`/`scp` variant | Vitest + a local SSH container (Docker + PM2 + log files) |
+| Security | **Secret leak test:** plant canary secrets → run full flows → search argv, env of every child, mcp-config, SQLite, logs, SSE, Slack/Jira payloads, and tool results for the canaries (must be 0 hits). Read-only tests: every write attempt against Mongo/Postgres test containers must fail | Vitest + local Mongo/Postgres containers |
+| RCA quality | Every fixture run's RCA validates against the schema; evidence entries resolve to real `file:line` / log lines; a full-stack fixture produces one RCA spanning frontend + backend repos | Vitest over recorded runs + manual review |
+| Web guards | WebSearch queries with canary secrets / emails / internal hosts are denied; WebFetch to trusted vs untrusted domains; prompt-injection page fixture does not change agent behaviour | Vitest + recorded fixtures |
+| Resilience | Simulated logouts (recorded `claude mcp list` / `auth status` outputs + init events): status flips, runs queue / pause / resume, Jira writes queue and require reconfirmation, RCA lists evidence gaps | Vitest with fake CLI outputs |
+| Data hygiene | PII masking (field list + detectors) on Mongo/Postgres/Redis/log samples; time-zone conversion across UTC/IST/server-local inputs; retention job deletes only expired events; pause → resume after a simulated `rate_limit_event` | Vitest |
+| E2E (manual checklist) | Fixture project (frontend + backend repos) with 9 planted bugs (frontend, API, Mongo, Postgres, Redis, logs, perf, test, build) | Run each; G7 routing score |
+
+## 16. Delivery phases (working days)
+
+> The scope now exceeds the default 30 days: **~47 working days** (code + machine fixing adds ~4 days) (web research + online skills +2 days; machine diagnostics for Linux / Docker / Kubernetes / local + runtimes +5 days, all in P4). If you need 30, the candidates to move later are Bitbucket (P5) and Slack approval buttons (P6).
+
+| Phase | Days | Scope | Acceptance criteria | Gate |
+|-------|------|-------|---------------------|------|
+| **P0 Spikes** | 1–2 | ✅ stream-json recorded · approval bridge round-trip · `--chrome` in `-p` · Coroot API paths · secret-broker handshake with a `claude`-spawned MCP server · Atlassian/Bitbucket tool inventory · Slack app | `docs/spikes.md` with findings and fallbacks chosen | You review |
+| **P1 Foundation** | 3–8 | Tooling, core singletons, domain (Project, Run + phase State, RepoInvestigation, RcaReport schema, Approval), events + visitors, builders, StreamJsonAdapter, Runner + decorators, agents, **RunOrchestrator (3 phases, per-repo `cwd`, parallel)** | Smoke RCA run on the fixture project via CLI entry, with frontend + backend repos investigated in their own `cwd`; RCA validates; 0 `any`; tests green | Domain + prompts + RCA template review |
+| **P2 Safety + server** | 9–13 | EnvironmentFactory families, permission chain + strategies + bridge, CommandBus, Facade, Fastify + guards, SSE, SQLite, Keychain | curl: start → approve/deny → stop; prod-guard and Jira-block unit tests pass | Security review |
+| **P3 Dashboard** | 14–19 | Projects editor, new run, run view (RCA tab, per-repo lanes, evidence), approvals inbox, memory search, history, settings | End-to-end RCA run from the browser on the fixture project | UX review |
+| **P4 Data sources** | 20–26 | SecretBroker, `dbg-data` server (Coroot, **server logs over SSH**, MongoDB, PostgreSQL, **Redis** connectors + read-only proxies + redaction + **PII masking** + **time-zone normalisation**), unified `logs_*` tools, **fix memory** (FTS5 + indexer + `memory_search`), Claude in Chrome runs, full-stack flow | Fixture bugs found using browser + logs (Coroot **and** SSH) + Mongo + Postgres + Redis evidence on one timeline; PII masked in prod; **secret leak test 0 hits**; every write and injection attempt rejected | Security review |
+| **P5 Jira + Bitbucket** | 27–30 | Gateway, ticket proxy, My work, triggers, Jira drafts → approve → execute, pipelines + worktree | Ticket run → approved comment lands; a ticket that isn't yours is rejected; denied draft writes nothing | Review |
+| **P6 Slack** | 31–33 | Bot, guards, notifier, Slack trigger, approval buttons | Start by DM, approve in Slack, finish DM; DMs from another user ignored | Review |
+| **P7 Ops + hardening** | 34–36 | **launchd auto-start**, **pause-on-usage-limit + auto-resume**, **retention job**, fixture routing test, failure modes (CLI missing, logged out, Chrome off, Coroot down, SSH unreachable), README + Slack manifest | Survives reboot; simulated limit → pause → resume; G7 ≥ 7/8; all checks green | Final sign-off |
+
+## 17. Risk matrix
+
+| Risk | L | I | Mitigation |
+|------|---|---|------------|
+| Destructive action on real code or data | Med | High | Chain + env factories + read-only DB/Coroot + prod guard; worktrees; no bypass mode |
+| Agent browses unrelated sites with your logins | Med | High | BrowserScopeHandler: project URLs only; prod read-only; visible tab group |
+| `--chrome` unsupported in `-p` | Med | Med | P0 spike; Playwright MCP fallback behind the same `BrowserPolicy` |
+| Coroot API differs by version / session expiry | Med | Med | P0 path check; adapter isolates; auto re-login; contract tests |
+| Prod data exposure in run logs | Med | Med | Result truncation; row limits; history stays local on your Mac |
+| Agent obtains a DB password / connection string | Low | High | Secrets only in Keychain → broker → `dbg-data` memory; never in argv/env/files/results; `SecretAccessHandler`; redaction; canary leak test in CI; read-only DB users recommended |
+| A DB credential with write rights is used on prod | Med | High | Test connection warns on write privileges; app-level read-only (no write tools, proxy, `BEGIN READ ONLY`) |
+| Malicious or changed online skill injects instructions/scripts | Med | High | Review full content before install; pin to commit SHA; updates need diff + re-approval; trusted sources only; skill scripts still pass the permission chain; agents can only suggest, never install |
+| Web research leaks data or injects instructions | Med | High | Query guard (secrets/PII/internal hosts), WebFetch limited to trusted docs domains (others need approval), web content treated as untrusted data, `curl`/`wget` always blocked so the web is only reachable through the guarded tools |
+| A machine fix makes things worse | Med | High | Local + staging only; exact command preview + approval; backups before config edits; recorded rollback (e.g. original replicas); automatic post-check; audit log |
+| A diagnostic leaks secrets (process args, container env, ConfigMaps) | Med | High | Machine-specific redaction before agents see output; k8s Secrets never read; canary leak test extended to every diagnostic |
+| Attaching a profiler pauses a production process | Low | Med | Attach checks need approval with a warning; rate-limited in production; read-only checks never attach |
+| Kubernetes credentials with write access | Med | High | Read-only `view` RBAC recommended (Test connection warns otherwise); the app exposes no write verbs; kubeconfig only in memory |
+| Agent gets root on a server (via your SSH keys or command injection) | Low | **Critical** | `RemoteAccessHandler` blocks `ssh`/`scp`/… and `~/.ssh`; `dbg-data` exposes no shell tool, only app-built commands; strict quoting + injection tests; recommended non-root `dbg-logs` user |
+| Server logs contain tokens / PII | Med | Med | Log redaction (Bearer/JWT/passwords/URIs) + PII masking; output caps; retention; history stays local |
+| Shallow or hallucinated RCA | Med | High | Schema-enforced sections; evidence must cite real `file:line` / log lines (checked); specialists run inside the repo with its own rules; confidence + open questions are mandatory |
+| Parallel repo investigations exhaust usage faster | Med | Med | Concurrency setting (default 2 investigations); pause-on-limit with auto-resume; Haiku for gateway lookups |
+| Wrong time window from mixed time zones | Med | Med | `TimezoneNormalizingConnector`; server zone detected at setup; tests across UTC/IST/server-local |
+| Server host key changes (MITM or rebuild) | Low | High | Pinned fingerprint; mismatch blocks the connection until you re-confirm in Settings |
+| Unwanted Jira write | Low | High | Agents hold no write tools; approval-only executor; audit; writes queued during a logout need a second confirmation |
+| Atlassian / Slack / Coroot / Claude logs out | **High** | Med | Health monitor (5 min + before every run + run init events), status chips + Slack DM, one-click `claude mcp login` / `claude auth login`, graceful degradation table (§10b), *Evidence gaps* section in the RCA |
+| Wrong one of the duplicate MCP servers used | Med | Med | One server per integration chosen in Settings; the others are disallowed in runs |
+| Someone else drives your Mac via Slack | Low | High | User ID + DM-only guard chain |
+| Subscription limits drained | Med | Med | Turn cap, timeout, Haiku gateway, cache, one concurrent run, rate-limit display |
+| Claude Code update changes formats / tool names | Med | Med | Adapters, recorded fixtures, tested version pinned in README |
+| Over-abstraction slows delivery | Med | Med | Every pattern tied to a need in §6; nothing speculative |
+
+## 18. Backlog
+
+Sizing: S ≤ ½ day · M ≈ 1 day · L ≈ 2 days.
+
+- **E0 Spikes:** 1 stream-json ✅ (S) · 2 approval bridge (S) · 3 `--chrome` in `-p` (S) · 4 Coroot API (S) · 5 Mongo read-only (S) · 6 Atlassian/Bitbucket tools (S) · 7 Slack app (S)
+- **E1 Foundation:** 8 tooling (S) · 9 core singletons + container + errors (M) · 10 Project/Repo/Environment/Deployment domain (M) · 11 Run + State + RunRequest builder (M) · 12 RunEvent + visitors (M) · 13 agents + protocol (M) · 14 ClaudeCommandBuilder + McpConfigBuilder (M) · 15 StreamJsonAdapter (M) · 16 Runner + decorators + workspaces (M)
+- **E2 Safety & server:** 17 EnvironmentFactory ×3 (M) · 18 permission handlers ×10 (incl. web query + web fetch domain guards) + strategies ×3 (L) · 18a trusted docs domain list in Settings (S) · 19 approve bridge (M) · 20 CommandBus + commands (M) · 21 Facade (S) · 22 Fastify + guards + routes + SSE (L) · 23 SQLite schema + stores (M) · 24 Keychain service (S)
+- **E3 Dashboard:** 25 projects editor (L) · 26 new run (M) · 27 run view timeline (L) · 28 approvals inbox (M) · 29 changes + report (M) · 30 history (S) · 31 settings + preflight (M)
+- **E4 Data sources:** 32 SecretBroker + Keychain write-only endpoints (M) · 33 `dbg-data` server skeleton + connector registry + redaction decorator (M) · 34 Coroot connector (L) · 35 MongoDB connector + read-only proxy (M) · 36 PostgreSQL connector + read-only proxy + SQL guard (M) · 36a Server connector: ssh2 + host-key pinning + discovery (M) · 36b LogReadStrategy ×4 + RemoteLogCommandBuilder + injection tests (M) · 36c unified `LogSource` adapter + `logs_*` tools (S) · 37 Chrome run wiring + browser handlers (M) · 38 secret leak + read-only tests (M)
+- **E5 Jira & Bitbucket:** 35 gateway (M) · 36 ticket proxy + My work (M) · 37 Jira drafts + executor (M) · 38 pipelines + worktree trigger (M)
+- **E6 Slack:** 39 bot + guards + Keychain (M) · 40 notifier + visitor (S) · 41 trigger (M) · 42 approval buttons (M)
+- **E1+ RCA orchestration:** 16a RcaReport + TriagePlan + RepoFindings zod schemas (M) · 16b RunOrchestrator: 3 phases, per-repo `cwd`, `--add-dir`, parallel investigations (L) · 16c RCA re-ask on missing sections (S)
+- **E4+ Data extras:** 38a Redis connector + allowlist (M) · 38b PII masking decorator + detectors (M) · 38c time-zone decorator + server zone detection (M) · 38d fix memory FTS5 + indexer + `memory_search` (M)
+- **E4+ Fixing:** 38q `FixReport` schema + fix phase (resume the repo session, edits per mode, tests/lint/build) (M) · 38r UI fix verification in Chrome (before/after) (M) · 38s RemediationCommand catalog + preview/backup/post-check, local + staging only, prod hard-denied (L) · 38t custom fix command with approval (S) · 38u RCA merge of fix reports (S)
+- **E4+ Machines:** 38j Target + Workload domain, discovery (M) · 38k DiagnosticCommand catalog + strategies for linuxHost / dockerHost / localMachine (L) · 38l Kubernetes target via `@kubernetes/client-node` in memory (M) · 38m runtime checks Node / Python / Go / Java / PHP + attach-approval tier (M) · 38n machine redaction + leak tests (M) · 38o `dbg-infra-debugger` agent + triage routing (S) · 38p test rigs: Docker + kind (local k8s) fixtures with planted OOM / crash-loop / disk-full bugs (M)
+- **E4+ Skills:** 38e spike: `--plugin-dir` skills + `AgentDefinition.skills` in `-p` mode (S) · 38f SkillSourceAdapter (GitHub) + search (M) · 38g review/approve/pin flow + `InstallSkillCommand` + `skill_suggest` tool (M) · 38h per-agent assignment + plugin packaging (S) · 38i update check + diff approval (S)
+- **E7 Ops:** 45a IntegrationHealthMonitor + `McpListAdapter` + auth-status adapter + integration State (M) · 45b status chips + banner + Settings → Integrations (server choice, Reconnect) (M) · 45c reconnect commands + `--no-browser` fallback (S) · 45d queued Jira actions + "send now?" confirmation (S) · 46a launchd install/uninstall scripts + Settings toggle (S) · 46b UsageLimitWatcher + PausedForUsageLimit + auto-resume (M) · 46c retention job (S)
+- **E7 Hardening:** 43 fixture project ×8 bugs (M) · 44 fake-`claude` integration tests (M) · 45 failure modes (M) · 46 README + Slack manifest (S)
+
+## Open questions
+
+1. **Model per agent:** Opus for all (default), or Sonnet for read-only agents to save subscription usage?
+2. **Staging access:** read-only by default (like prod), or read-write like local?
+3. **Coroot:** one Coroot instance for all environments, or a separate one per environment? (The data model supports both.)
+4. **Read-only DB users:** can you create read-only MongoDB/PostgreSQL users for staging and production? This is the strongest protection, and the app works either way.
+5. **Server user:** can you create a non-root `dbg-logs` user on servers (log read access only)? Otherwise the app uses `root`, but only for its fixed read-only log commands.
+6. **SSH auth for servers:** private key (from `~/.ssh` or pasted) or password, or both depending on the server?
+7. **Timeline:** accept ~36 working days, or trim to 30 by moving Bitbucket and Slack buttons later?
+8. **Your time zone:** use your Mac's zone (likely `Asia/Kolkata`)?
