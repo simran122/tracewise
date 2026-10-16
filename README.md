@@ -1,6 +1,6 @@
 # ai-debugger
 
-A personal debugging app that runs a team of Claude Code agents on your own projects and returns a full **Root Cause Analysis (RCA)** for every run.
+**Tracewise** is a personal debugging app that runs a team of Claude Code agents on your own projects and returns a full **Root Cause Analysis (RCA)** for every run.
 
 - **One Lead per run** plans the investigation and writes the RCA.
 - **Specialist agents** (API, frontend, database, infra, tests, build, …) each work **inside one repo on your Mac**, so that repo's `CLAUDE.md` and rules apply.
@@ -29,29 +29,31 @@ Full plan: [`docs/PLAN.md`](docs/PLAN.md) · spike findings: [`docs/spikes.md`](
 ```bash
 npm install
 npm run check        # typecheck (server + web) + lint + tests + bundle budget
-npm run e2e          # browser tests (Playwright; fake Claude CLI, no subscription use)
+npm run e2e          # browser tests (Playwright; fake Claude CLI and a virtual Touch ID, no subscription use)
 ```
 
 ## Run
 
-**Dashboard + server** (local only):
+**Keep it running in the background** (recommended): starts at login, restarts if it stops, survives closing the lid and reboots.
 
 ```bash
-npm run build        # builds the dashboard into dist/web
-npm run server       # prints http://127.0.0.1:4317/#token=…  (open it once; the token becomes a cookie)
+npm run service:install    # builds the dashboard and installs a macOS LaunchAgent
+npm run service:status     # is it running? where are the logs?
+npm run service:restart    # after pulling new code
+npm run service:uninstall  # back to starting it yourself
 ```
 
-For UI work, `npm run dev` runs the server and Vite. Open `http://localhost:5173/#token=…` with the token the server printed; API calls are proxied to the server.
+Then open **http://localhost:4317**. The first visit asks you to create your account (username + password, then Touch ID). After that you sign in with **Touch ID**, or your password as the backup, and stay signed in for 30 days. Forgot the password? `npm run account:reset` removes the sign-in (projects and runs stay) so you can create it again.
 
-**API** (same token):
+**Or run it in a terminal:** `npm run build && npm run server`. For UI work, `npm run dev` runs the server and Vite at http://localhost:5173 (API proxied).
+
+**API** (sign in once, keep the session cookie):
 
 ```bash
-TOKEN=<printed token>
-curl -X PUT -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
-  --data @project.json http://127.0.0.1:4317/api/projects/<project-id>
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
-  http://127.0.0.1:4317/api/runs \
-  -d '{"projectId":"<project-id>","environment":"local","problem":"Describe the bug"}'
+curl -c jar -H "content-type: application/json" http://localhost:4317/api/auth/login \
+  -d '{"username":"<you>","password":"<password>"}'
+curl -b jar -X POST -H "content-type: application/json" http://localhost:4317/api/runs \
+  -d '{"projectId":"<project-id>","environment":"local","problem":"Describe the bug","sandbox":false}'
 ```
 
 Pending approvals: `GET /api/approvals?status=pending`, decide with `POST /api/approvals/<id>/decision {"approve":true}`. Live events: `GET /api/runs/<id>/events` (SSE).
@@ -68,6 +70,7 @@ npm run cli -- --project test/fixtures/sample-shop/project.json "Cart page crash
 - No SSH, Keychain, environment dumps, raw network tools, or Jira writes from agents.
 - Production is read-only.
 - Every decision is written to an audit log.
+- The dashboard is local only and needs sign-in: Touch ID (passkey) or password (salted scrypt), 30-day sessions stored only as hashes, sign-in locks after repeated failures.
 
 ## Development
 

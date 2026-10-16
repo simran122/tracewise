@@ -1,4 +1,6 @@
-# Debug Agent — Plan
+# Tracewise — Plan
+
+> The app was called "Debug Agent" until 2026-10-16; internal names (`~/.debug-agent`, `DEBUG_AGENT_*`, the service label) keep the old name.
 
 > Status: **approved 2026-10-16**.
 >
@@ -13,6 +15,8 @@
 >   - **Accessibility:** axe in component tests, and in the browser on every page in light and dark **including colour contrast**; light and dark tones retuned to WCAG AA.
 >   - **Bundle:** main chunk 123 kB gzip (budget 150 kB, checked by `npm run size`); the New run form and the palette load on demand.
 >   - **Projects:** ids are generated from names (unique, never typed; saved ids stay fixed); General holds the project and its repos. **App URLs belong to the project's environment**, each with a generic label ("Web app", "Admin panel", "API"), as many as needed; migration 3 converted the old per-repo URLs.
+>   - **Sign-in (replaces the boot token):** first visit creates the one local account (username + password), then offers Touch ID; afterwards "Sign in with Touch ID" or the password. 30-day sessions survive restarts; Settings → Account adds/removes Touch ID, changes the password (signs out other browsers), signs out; `npm run account:reset` for a forgotten password. Migration 4 adds `account`, `passkeys`, `sessions`.
+>   - **Background service (P7 item pulled forward):** `npm run service:install` installs a LaunchAgent (start at login, restart on exit, logs in `~/.debug-agent/logs`), so the server never needs a terminal; closing the lid only pauses it.
 >   - **Deviations:** global SCSS partials with flat hyphenated class names instead of CSS Modules; code-based routes.
 >   - **Moved:** Memory search to P4 (it needs the FTS5 index built there). Message reactions not built (no server concept for them yet).
 > - ✅ **P2 safety + server**: typecheck + lint + **197 tests** green.
@@ -35,6 +39,7 @@
 > - ✅ **P1 foundation**: typecheck + lint + 65 tests green. Real end-to-end RCA on `test/fixtures/sample-shop` (Opus, subscription): triage → shop-web + shop-api investigated in parallel in their own `cwd` → schema-valid RCA with the correct root cause (`shop-web:src/api/quote.js:6`), contributing factors, and honest *medium* confidence (repro commands denied: approvals arrive in P2). Awaiting your review.
 >
 > Decisions:
+> - **Runs on your Mac** (primary platform); Docker is an optional later packaging (§19)
 > - **Opus** for all agents (Haiku only for gateway lookups)
 > - Staging read-only by default
 > - Coroot: one instance or one per environment, both supported
@@ -181,7 +186,7 @@ It must feel as polished as the best developer tools: dense but calm, keyboard-f
 | Styling | **SCSS** + CSS custom properties (`tokens.scss`), CSS Modules | No hardcoded hex outside tokens; flat hyphenated class names; every layout component sets its own `display` |
 | Errors & loading | Route `errorComponent` + `<Suspense>` boundaries; toast on mutation failure | No blank screens; every failure shows what happened and a retry |
 | Rendering untrusted text | Agent output / RCA Markdown via `react-markdown` + `rehype-sanitize`; **no `dangerouslySetInnerHTML`** | Agent and log text is untrusted |
-| Security | Boot token held in memory (taken from the launch URL fragment once, then stripped); strict CSP + `X-Frame-Options` from Fastify; same-origin API | Drive-by and XSS protections |
+| Security | **Sign-in:** Touch ID passkey (WebAuthn via SimpleWebAuthn, RP ID `localhost`) with a password backup (salted scrypt); random 256-bit session in an HttpOnly, SameSite=Strict cookie for 30 days, stored only as SHA-256; sign-in locks after 5 failures (1 min, doubling to 15); strict CSP + `X-Frame-Options`; same-origin API | Drive-by, XSS and guessing protections |
 | Lint | `eslint-plugin-react-hooks` 7 (incl. compiler rules), `jsx-a11y`, `typescript-eslint` strict-type-checked | Zero warnings in CI |
 | Testing | **Vitest + React Testing Library + MSW 2** (component/integration); **Playwright** (E2E: chat run, approve/deny, sandbox choice, secret field never re-displayed) | Tests by user-visible behaviour, not implementation |
 | Performance | Budgets: LCP < 2.5 s, CLS < 0.1, INP < 200 ms; route chunks < 150 kB gzip; images with explicit size | Checked in CI with a bundle-size check |
@@ -309,7 +314,7 @@ flowchart TD
         SLK["Slack DMs<br/>start · approve buttons · notifications<br/>store: Slack"]
     end
 
-    subgraph App["Debug Agent server (127.0.0.1)"]
+    subgraph App["Tracewise server (127.0.0.1)"]
         HTTP["Fastify API + SSE<br/>Token → Origin → Schema guards<br/>store: —"]
         BOLT["Slack bot (Socket Mode)<br/>UserId → DmOnly guards<br/>store: Keychain tokens"]
         FAC["DebugAgentFacade<br/>store: —"]
@@ -532,7 +537,7 @@ Agents only ever have **read** Jira tools. Writes are drafted as `Approval(kind=
 
 ### 9.4 Other guards
 
-- Server binds `127.0.0.1`, requires a per-boot token, and checks `Origin`.
+- Server binds `127.0.0.1`, requires a signed-in session (Touch ID or password), and checks `Origin`. Pages opened on 127.0.0.1 redirect to `localhost` (passkeys need a host name).
 - Slack events are accepted only from your user ID, in DMs only.
 - `ANTHROPIC_API_KEY` is stripped from every child process, so runs can't fall back to API billing.
 - The global MongoDB plugin's tools are disallowed in runs, so the agent only uses the project/env-scoped `dbg-data` connectors.
@@ -846,7 +851,7 @@ All agents share one debugging protocol (reproduce → evidence → trace to ori
 
 Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>/<dataSourceId>` and `slack/<bot|app>`. SQLite stores only the reference and the "updated at" time, never a value.
 
-## 13. API (all `/api/*` require the boot token)
+## 13. API (all `/api/*` except sign-in require a signed-in session)
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -947,6 +952,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 | **P5 Jira + Bitbucket** | 27–30 | Gateway, ticket proxy, My work, triggers, Jira drafts → approve → execute, pipelines + worktree | Ticket run → approved comment lands; a ticket that isn't yours is rejected; denied draft writes nothing | Review |
 | **P6 Slack** | 31–33 | Bot, guards, notifier, Slack trigger, approval buttons | Start by DM, approve in Slack, finish DM; DMs from another user ignored | Review |
 | **P7 Ops + hardening** | 34–36 | **launchd auto-start**, **pause-on-usage-limit + auto-resume**, **retention job**, fixture routing test, failure modes (CLI missing, logged out, Chrome off, Coroot down, SSH unreachable), README + Slack manifest | Survives reboot; simulated limit → pause → resume; G7 ≥ 7/8; all checks green | Final sign-off |
+| **P8 Docker** (optional; Mac is primary) | after P7, only if needed | Image + compose, `DEBUG_AGENT_HOST`, container `SecretStore`, headless browser, repo mount checks (§19) | `docker compose up` → dashboard → RCA run on a mounted fixture repo; secret leak test 0 hits | Review |
 
 ## 17. Risk matrix
 
@@ -957,6 +963,9 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 | `--chrome` unsupported in `-p` | Med | Med | P0 spike; Playwright MCP fallback behind the same `BrowserPolicy` |
 | Coroot API differs by version / session expiry | Med | Med | P0 path check; adapter isolates; auto re-login; contract tests |
 | Prod data exposure in run logs | Med | Med | Result truncation; row limits; history stays local on your Mac |
+| Docker: dashboard port exposed beyond the host | Low | High | Publish as `127.0.0.1:4317:4317` only; sign-in + origin guards unchanged (§19) |
+| Docker: Claude login or secrets baked into the image | Low | High | Login and secrets live only in volumes / Docker secrets; image stays stateless; leak test runs in the container |
+| Docker: repo paths differ from the Mac | Med | Med | Mount at the same absolute paths or store container paths per project; mount check before a run starts |
 | Agent obtains a DB password / connection string | Low | High | Secrets only in Keychain → broker → `dbg-data` memory; never in argv/env/files/results; `SecretAccessHandler`; redaction; canary leak test in CI; read-only DB users recommended |
 | A DB credential with write rights is used on prod | Med | High | Test connection warns on write privileges; app-level read-only (no write tools, proxy, `BEGIN READ ONLY`) |
 | Malicious or changed online skill injects instructions/scripts | Med | High | Review full content before install; pin to commit SHA; updates need diff + re-approval; trusted sources only; skill scripts still pass the permission chain; agents can only suggest, never install |
@@ -997,6 +1006,53 @@ Sizing: S ≤ ½ day · M ≈ 1 day · L ≈ 2 days.
 - **E4+ Skills:** 38e spike: `--plugin-dir` skills + `AgentDefinition.skills` in `-p` mode (S) · 38f SkillSourceAdapter (GitHub) + search (M) · 38g review/approve/pin flow + `InstallSkillCommand` + `skill_suggest` tool (M) · 38h per-agent assignment + plugin packaging (S) · 38i update check + diff approval (S)
 - **E7 Ops:** 45a IntegrationHealthMonitor + `McpListAdapter` + auth-status adapter + integration State (M) · 45b status chips + banner + Settings → Integrations (server choice, Reconnect) (M) · 45c reconnect commands + `--no-browser` fallback (S) · 45d queued Jira actions + "send now?" confirmation (S) · 46a launchd install/uninstall scripts + Settings toggle (S) · 46b UsageLimitWatcher + PausedForUsageLimit + auto-resume (M) · 46c retention job (S)
 - **E7 Hardening:** 43 fixture project ×8 bugs (M) · 44 fake-`claude` integration tests (M) · 45 failure modes (M) · 46 README + Slack manifest (S)
+- **E8 Docker (future, §19):** 47a `DEBUG_AGENT_HOST` + bind (S) · 47b Dockerfile + compose + non-root user (M) · 47c Claude login volume + `claude login` flow (S) · 47d `SecretStore` for Docker secrets / encrypted file (M) · 47e headless Playwright browser default in Docker (M) · 47f repo mount checks in editor + run start (S) · 47g README "Run with Docker" (S)
+
+## 19. Running in Docker (future)
+
+> Status: **optional, not built.** **Decision (2026-10-16): the Mac is the primary platform.** It has your repos, your Chrome (Claude in Chrome), the Keychain and your Claude login, which makes it the simplest and most capable setup for personal debugging. Docker is only for a later need: an always-on server, a Linux machine, or sharing with a teammate. Nothing changes for agents or runs; only how the app is packaged and where its pieces live.
+
+| | Mac (primary) | Docker (optional, P8) |
+|---|---|---|
+| Best for | You, debugging your projects on your own machine | Always-on server, Linux box, teammates |
+| Frontend debugging | Claude in Chrome (your real browser and logins) | Headless Chromium (no browser logins) |
+| Repos | Used in place | Mounted into the container |
+| Secrets | macOS Keychain | Docker secrets / encrypted file |
+| Setup | `npm run server` | `docker compose up` + volumes and mounts |
+
+### What changes, piece by piece
+
+| Today (on the Mac) | In Docker | Notes |
+|---|---|---|
+| `npm run server`, auto-start with **launchd** | One image (`node` + built dashboard + Claude Code CLI); `docker compose up -d` with `restart: unless-stopped` | launchd stays for the Mac install; compose replaces it in Docker |
+| Server binds `127.0.0.1:4317` (hard-coded in `src/server/main.ts`) | Binds `0.0.0.0` **inside** the container (new `DEBUG_AGENT_HOST`), published only as `127.0.0.1:4317:4317` on the host | Never published on a public interface; the boot-token + origin guards stay |
+| Data in `~/.debug-agent` (SQLite `runs.db`, run workspaces) | Named volume mounted at `DEBUG_AGENT_HOME=/data` | Back up the volume like any database |
+| **Claude Code CLI** logged in with your subscription on the Mac | CLI installed in the image; login once with `docker compose run app claude login` (credentials kept in a volume, e.g. `/home/app/.claude`) | Still subscription auth, no API key. The login volume is a secret: never baked into the image |
+| Secrets in the **macOS Keychain** (`security -i`) | Another `SecretStore` implementation: Docker secrets (`/run/secrets/*`) or an encrypted file in the data volume keyed by a master secret | `SecretStore` is already an interface (`src/server/core/keychain.ts`); the secret broker and "agents never see secrets" rule are unchanged |
+| Repos are folders on the Mac; each specialist runs with `cwd` = repo path | Repos bind-mounted into the container **at the same absolute paths** (or mapped paths stored per project) | Project `localPath` must point at the path inside the container; the editor shows a warning when a path isn't mounted |
+| Frontend debugging with **Claude in Chrome** on your desktop | Headless Chromium in the container via the **Playwright MCP** fallback (already planned behind `BrowserPolicy`) | Claude in Chrome needs your desktop browser, so it stays a Mac-only option |
+| SSH to servers using your keys | Keys come from `SecretStore` (not a mounted `~/.ssh`); host-key pinning unchanged | Agents still never get a shell or `ssh` |
+| Your Claude Code **MCP servers** (Atlassian, Slack) | Configured inside the container's Claude config volume; re-login via the Integrations page (§10b) | Same health checks and re-login flow |
+| Approvals, Slack bot, dashboard | Unchanged | Slack Socket Mode works from inside a container (outbound only) |
+
+### Rules to follow now so the move stays easy
+
+- **No new Mac-only calls outside an interface.** Keychain, launchd, `open`, and Claude in Chrome stay behind `SecretStore`, an `AutoStart` service, and `BrowserPolicy`; each gets a Docker implementation later.
+- **Every path and host comes from config** (`DEBUG_AGENT_HOME`, `DEBUG_AGENT_PORT`, and the new `DEBUG_AGENT_HOST`), never from `os.homedir()` or literals elsewhere.
+- **Repo paths are data.** Agents always use the project's `localPath`; nothing assumes `/Users/...`.
+- **Stateless image.** All state lives in the data volume and the Claude login volume, so the container can be replaced at any time.
+- **Same safety model.** Production stays read-only, the permission chain and approvals apply, and secrets never reach agents, in Docker exactly as on the Mac.
+
+### Delivery (P8, after P7)
+
+| Step | Acceptance |
+|---|---|
+| `DEBUG_AGENT_HOST` config + bind change | Server reachable from the host via the published port only |
+| `Dockerfile` (multi-stage: build web + server, runtime with Node and the Claude Code CLI, non-root user) and `compose.yaml` (ports, data volume, Claude login volume, repo mounts, secrets) | `docker compose up` serves the dashboard; `claude login` inside the container works on the subscription |
+| `FileSecretStore` / `DockerSecretStore` behind `SecretStore`, chosen by config | Secret leak test (§15) passes in the container with 0 hits |
+| Playwright MCP browser in the image as the default browser in Docker | A frontend fixture bug is reproduced headlessly |
+| Mount checks: warn when a project's `localPath` isn't present in the container | Project editor and run start show a clear message instead of a failed run |
+| Docs: "Run with Docker" in README | A fresh machine goes from clone to first RCA by following it |
 
 ## Open questions
 
