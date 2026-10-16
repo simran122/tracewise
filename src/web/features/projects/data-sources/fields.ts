@@ -14,7 +14,7 @@ export const SETTING_FIELDS: Readonly<Record<DataSourceKind, readonly SettingFie
   redis: [],
   coroot: [
     { key: "url", label: "Coroot URL", placeholder: "https://coroot.example.com" },
-    { key: "project", label: "Coroot project", placeholder: "production" },
+    { key: "project", label: "Coroot project", placeholder: "Project name or id" },
   ],
   server: [
     { key: "host", label: "Host or IP", placeholder: "10.0.0.5" },
@@ -38,4 +38,4 @@ export const summary = (config: DataSourceConfig): string =>
   (SUMMARIES[config.kind] as (settings: DataSourceConfig["settings"]) => string)(config.settings);
 
 /** Kinds whose results can contain personal data and get PII masking settings. */
-export const PII_KINDS: ReadonlySet<DataSourceKind> = new Set(["postgres", "mongodb", "redis"]);
+export const PII_KINDS: ReadonlySet<DataSourceKind> = new Set(["postgres", "mongodb", "redis", "coroot"]);

@@ -14,6 +14,10 @@ const luhn = (digits: string): boolean => {
   return sum % 10 === 0;
 };
 
+/** Digit groups that look like phone numbers but are dates/times (2026-10-16 12, 16.10.2026) or IPv4 addresses. */
+const NOT_A_PHONE =
+  /^\d{4}[-./]\d{1,2}[-./]\d{1,2}(?:\D|$)|^\d{1,2}[-./]\d{1,2}[-./]\d{4}(?:\D|$)|^\d{1,3}(?:\.\d{1,3}){3}$/;
+
 type Detector = (text: string) => string;
 
 /** Built-in detectors (PLAN §10), most specific first. */
@@ -37,10 +41,15 @@ const DETECTORS: readonly Detector[] = [
   // Phone numbers: +country or separated digit groups (e.g. +91 98765 43210, (020) 2612-3456), 9–15 digits.
   // A bare digit run without "+" or separators is an id or a timestamp, not a phone number.
   (t) =>
-    t.replace(/(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,5}\)[\s.-]?)?\d{2,5}(?:[\s.-]\d{2,5}){1,4}|\+\d{9,15}\b/g, (match) => {
-      const digits = match.replace(/\D/g, "").length;
-      return digits >= 9 && digits <= 15 && /^\+|[\s.()-]/.test(match) ? MASK : match;
-    }),
+    t.replace(
+      /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,5}\)[\s.-]?)?\d{2,5}(?:[\s.-]\d{2,5}){1,4}|\+\d{9,15}\b/g,
+      (match) => {
+        const digits = match.replace(/\D/g, "").length;
+        return digits >= 9 && digits <= 15 && /^\+|[\s.()-]/.test(match) && !NOT_A_PHONE.test(match)
+          ? MASK
+          : match;
+      },
+    ),
 ];
 
 /**

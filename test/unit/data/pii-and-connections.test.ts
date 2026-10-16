@@ -21,8 +21,16 @@ describe("PiiMasker", () => {
       order: "ORD-12345",
     });
     expect(masker.mask("ref 1234567890123456")).toBe("ref 1234567890123456"); // fails Luhn
-    expect(masker.mask("released 2026-10-16 at 10:30, build 4.12.3")).toBe("released 2026-10-16 at 10:30, build 4.12.3");
+    expect(masker.mask("released 2026-10-16 at 10:30, build 4.12.3")).toBe(
+      "released 2026-10-16 at 10:30, build 4.12.3",
+    );
     expect(masker.mask("call (020) 2612-3456")).toBe("call [pii]");
+  });
+
+  it("leaves log timestamps and IP addresses alone", () => {
+    const line = "2026-10-16 12:00:01.123 ERROR upstream 192.168.10.155:5432 timed out (16.10.2026 12:00)";
+    expect(masker.mask(line)).toBe(line);
+    expect(masker.mask("2026/10/16 09:15:42 call +91 98765 43210")).toBe("2026/10/16 09:15:42 call [pii]");
   });
 
   it("masks listed fields and dotted paths whole, in nested objects and arrays", () => {

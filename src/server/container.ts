@@ -9,6 +9,7 @@ import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { DataToolService, dataSourcesListTool } from "./data/data-tools.js";
 import { connectorTools, testerFor } from "./data/connectors/connector.js";
+import { corootConnector } from "./data/connectors/coroot.js";
 import { mongodbConnector } from "./data/connectors/mongodb.js";
 import { postgresConnector } from "./data/connectors/postgres.js";
 import { redisConnector } from "./data/connectors/redis.js";
@@ -292,7 +293,12 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     clock,
   );
   const tester = new ConnectionTester(
-    [testerFor(postgresConnector), testerFor(mongodbConnector), testerFor(redisConnector)],
+    [
+      testerFor(postgresConnector),
+      testerFor(mongodbConnector),
+      testerFor(redisConnector),
+      testerFor(corootConnector),
+    ],
     dataSources,
   );
   const dataTools = new DataToolService(
@@ -301,6 +307,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       ...connectorTools(postgresConnector, connections),
       ...connectorTools(mongodbConnector, connections),
       ...connectorTools(redisConnector, connections),
+      ...connectorTools(corootConnector, connections),
     ],
     dataSources,
   );

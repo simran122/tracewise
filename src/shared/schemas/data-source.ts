@@ -29,14 +29,16 @@ export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("postgres"), settings: piiSettingsSchema }),
   z.strictObject({
     kind: z.literal("mongodb"),
-    settings: piiSettingsSchema.extend({ database: z.string().trim().min(1, "Enter the database name").max(64) }),
+    settings: piiSettingsSchema.extend({
+      database: z.string().trim().min(1, "Enter the database name").max(64),
+    }),
   }),
   z.strictObject({ kind: z.literal("redis"), settings: piiSettingsSchema }),
   z.strictObject({
     kind: z.literal("coroot"),
-    settings: z.strictObject({
+    settings: piiSettingsSchema.extend({
       url: z.url("Enter Coroot's address, e.g. https://coroot.example.com"),
-      project: z.string().trim().min(1, "Enter the Coroot project id").max(100),
+      project: z.string().trim().min(1, "Enter the Coroot project name or id").max(100),
     }),
   }),
   z.strictObject({
@@ -84,9 +86,9 @@ export const SECRET_FIELDS: Readonly<Record<DataSourceKind, readonly SecretField
     },
   ],
   redis: [{ field: "url", label: "Redis URL", placeholder: "redis://:password@host:6379/0", required: true }],
+  // A service account's API key (Coroot 1.27+: Organization → Add user → Service account). Viewer role is enough.
   coroot: [
-    { field: "email", label: "Coroot email", placeholder: "you@example.com", required: true },
-    { field: "password", label: "Coroot password", placeholder: "••••••••", required: true },
+    { field: "apiKey", label: "Service account API key", placeholder: "Coroot API key", required: true },
   ],
   server: [
     {
@@ -101,11 +103,13 @@ export const SECRET_FIELDS: Readonly<Record<DataSourceKind, readonly SecretField
 };
 
 /** Defaults for a new source of each kind, so the form starts valid where it can. */
-export const DEFAULT_SETTINGS: { readonly [K in DataSourceKind]: Extract<DataSourceConfig, { kind: K }>["settings"] } = {
+export const DEFAULT_SETTINGS: {
+  readonly [K in DataSourceKind]: Extract<DataSourceConfig, { kind: K }>["settings"];
+} = {
   postgres: { maskPii: true, piiFields: [] },
   mongodb: { database: "", maskPii: true, piiFields: [] },
   redis: { maskPii: true, piiFields: [] },
-  coroot: { url: "", project: "" },
+  coroot: { url: "", project: "", maskPii: true, piiFields: [] },
   server: { host: "", port: 22, username: "root" },
 };
 
@@ -122,7 +126,10 @@ export const saveDataSourceRequestSchema = z
   .object({ name: z.string().trim().min(1, "Give it a name").max(60) })
   .and(dataSourceConfigSchema);
 
-export const credentialStatusSchema = z.strictObject({ saved: z.boolean(), updatedAt: z.string().nullable() });
+export const credentialStatusSchema = z.strictObject({
+  saved: z.boolean(),
+  updatedAt: z.string().nullable(),
+});
 
 export const dataSourceDtoSchema = z
   .object({

@@ -21,8 +21,8 @@ import { SecretField } from "../../../shared/ui/SecretField.js";
 import { DataSourceDialog } from "./DataSourceDialog.js";
 import { summary } from "./fields.js";
 
-/** Kinds with a Test connection (Coroot and servers arrive with log support). */
-const TESTABLE: ReadonlySet<string> = new Set(["postgres", "mongodb", "redis"]);
+/** Kinds with a Test connection (servers arrive with SSH log support). */
+const TESTABLE: ReadonlySet<string> = new Set(["postgres", "mongodb", "redis", "coroot"]);
 
 const SourceCard = ({
   projectId,
