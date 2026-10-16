@@ -15,12 +15,19 @@ import { RUN_STATUS } from "../../shared/lib/status.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { EmptyState } from "../../shared/ui/Panel.js";
 import { SegmentedControl, type SegmentOption } from "../../shared/ui/SegmentedControl.js";
-import { toast } from "../../shared/ui/Toast.js";
 import { VirtualList } from "../../shared/ui/VirtualList.js";
 import { ChatRow, TypingRow } from "./ChatRow.js";
 import type { CommandActions } from "./commands.js";
 import { Composer } from "./Composer.js";
-import { type ChatItem, EVERY_LANE, LEAD_LANE, buildConversation } from "./conversation.js";
+import {
+  type ChatItem,
+  EVERY_LANE,
+  LEAD_LANE,
+  type LocalNote,
+  type NoticeTone,
+  buildConversation,
+  withNotes,
+} from "./conversation.js";
 
 const SANDBOX_ANSWERS: Readonly<Record<string, boolean>> = { on: true, yes: true, off: false, no: false };
 
@@ -43,7 +50,19 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const chooseSandbox = useChooseSandbox(run.id);
   const navigate = useNavigate();
   const [lane, setLane] = useState(ALL_LANES);
-  const items = buildConversation(events);
+  const [notes, setNotes] = useState<readonly LocalNote[]>([]);
+  const built = buildConversation(events);
+  const items = withNotes(built, notes);
+  /** Answers and failures go into the chat where they happened, not into a pop-up. */
+  const say = (text: string, tone: NoticeTone = "run"): void => {
+    setNotes((current) => [
+      ...current,
+      { id: `note-${crypto.randomUUID()}`, after: built.length, tone, text },
+    ]);
+  };
+  const fail = (error: unknown): void => {
+    say(errorText(error), "err");
+  };
   const inLane =
     lane === ALL_LANES ? items : items.filter((item) => item.lane === lane || item.lane === EVERY_LANE);
   const rows = send.isPending ? [...inLane, TYPING] : inLane;
@@ -59,26 +78,19 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
 
   const decideLatest = (approve: boolean, note?: string): void => {
     if (latestPending?.kind !== "approval") {
-      toast("Nothing is waiting for approval.");
+      say("Nothing is waiting for approval.");
       return;
     }
     decide.mutate(
       { id: latestPending.approvalId, decision: note ? { approve, note } : { approve } },
-      {
-        onError: (error) => {
-          toast(errorText(error), "err");
-        },
-      },
+      { onError: fail },
     );
   };
 
   const actions: CommandActions = {
     stop: () => {
-      stop.mutate(run.id, {
-        onSuccess: () => {
-          toast("Stopping the run…");
-        },
-      });
+      // The chat shows "You stopped this run." when it has stopped.
+      stop.mutate(run.id, { onError: fail });
     },
     approve: () => {
       decideLatest(true);
@@ -92,17 +104,16 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
     sandbox: (answer) => {
       const enabled = SANDBOX_ANSWERS[answer.toLowerCase()];
       if (enabled === undefined) {
-        toast("Use /sandbox on or /sandbox off.", "err");
+        say("Use /sandbox on or /sandbox off.", "err");
         return;
       }
-      chooseSandbox.mutate(enabled, {
-        onError: (error) => {
-          toast(errorText(error), "err");
-        },
-      });
+      chooseSandbox.mutate(enabled, { onError: fail });
     },
     status: () => {
-      toast(`${RUN_STATUS[run.status].label} · ${run.investigations.length} repo investigation(s)`);
+      const count = run.investigations.length;
+      say(
+        `${RUN_STATUS[run.status].label} · ${count} repo ${count === 1 ? "investigation" : "investigations"}`,
+      );
     },
   };
 
@@ -144,18 +155,16 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
       <Composer
         busy={send.isPending}
         placeholder={
-          RUN_STATUS[run.status].active ? "Ask the Lead while it works…" : "Ask the Lead about this run…"
+          RUN_STATUS[run.status].active
+            ? "Ask the Lead while it works… (/ for commands)"
+            : "Ask the Lead about this run… (/ for commands)"
         }
         actions={actions}
         onSend={(text) => {
-          send.mutate(text, {
-            onError: (error) => {
-              toast(errorText(error), "err");
-            },
-          });
+          send.mutate(text, { onError: fail });
         }}
         onUnknownCommand={(name) => {
-          toast(`Unknown command /${name}`, "err");
+          say(`Unknown command /${name}. Type / to see the commands.`, "err");
         }}
       />
     </div>

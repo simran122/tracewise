@@ -10,7 +10,8 @@ export interface CommandActions {
 
 export interface ChatCommand {
   readonly name: string;
-  readonly usage: string;
+  /** What follows the name, e.g. `<reason>`; null when the command takes none (picking it runs it right away). */
+  readonly argument: string | null;
   readonly help: string;
   readonly run: (actions: CommandActions, argument: string) => void;
 }
@@ -18,7 +19,7 @@ export interface ChatCommand {
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
     name: "sandbox",
-    usage: "/sandbox on|off",
+    argument: "on|off",
     help: "Answer the sandbox question",
     run: (a: CommandActions, answer: string): void => {
       a.sandbox(answer);
@@ -26,7 +27,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: "stop",
-    usage: "/stop",
+    argument: null,
     help: "Stop this run",
     run: (a: CommandActions): void => {
       a.stop();
@@ -34,7 +35,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: "approve",
-    usage: "/approve",
+    argument: null,
     help: "Approve the latest pending action",
     run: (a: CommandActions): void => {
       a.approve();
@@ -42,7 +43,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: "deny",
-    usage: "/deny <reason>",
+    argument: "<reason>",
     help: "Deny the latest pending action",
     run: (a: CommandActions, reason: string): void => {
       a.deny(reason);
@@ -50,7 +51,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: "rca",
-    usage: "/rca",
+    argument: null,
     help: "Open the RCA",
     run: (a: CommandActions): void => {
       a.openRca();
@@ -58,7 +59,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: "status",
-    usage: "/status",
+    argument: null,
     help: "Show where the run is",
     run: (a: CommandActions): void => {
       a.status();
@@ -84,4 +85,12 @@ export const parseInput = (raw: string): ParsedInput => {
   return command
     ? { kind: "command", command, argument: (match[2] ?? "").trim() }
     : { kind: "unknown", name };
+};
+
+/** Commands for the `/` menu while the command name is being typed (`/`, `/st`); none once a space follows. */
+export const slashOptions = (raw: string): readonly ChatCommand[] => {
+  const match = /^\/(\S*)$/.exec(raw);
+  if (!match) return [];
+  const typed = (match[1] ?? "").toLowerCase();
+  return CHAT_COMMANDS.filter((command) => command.name.startsWith(typed));
 };

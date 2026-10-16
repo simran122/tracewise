@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunEventDto, StoredRunEvent } from "../../../shared/schemas/events.js";
-import { buildConversation } from "./conversation.js";
+import { buildConversation, withNotes } from "./conversation.js";
 
 const AT = "2026-10-16T10:00:00.000Z";
 /** Omit distributed over the union, so each event type keeps its own fields. */
@@ -71,6 +71,20 @@ describe("buildConversation", () => {
     });
   });
 
+  it("hides the CLI's StructuredOutput plumbing; the RCA shows as a compact card", () => {
+    const items = buildConversation([
+      ev({
+        type: "toolCall",
+        phase: "rcaSynthesis",
+        toolUseId: "so",
+        toolName: "StructuredOutput",
+        input: { title: "x" },
+      }),
+      ev({ type: "toolResult", phase: "rcaSynthesis", toolUseId: "so", isError: false, summary: "ok" }),
+    ]);
+    expect(items).toEqual([]);
+  });
+
   it("shows approvals as pending until resolved, and your messages as yours", () => {
     const items = buildConversation([
       ev({
@@ -122,5 +136,27 @@ describe("buildConversation", () => {
     ]);
     expect(items[0]).toMatchObject({ kind: "sandbox", preselected: true, chosen: false, lane: "lead" });
     expect(items.map((item) => item.lane)).toEqual(["lead", "*", "shop-api", "lead"]);
+  });
+});
+
+describe("withNotes", () => {
+  it("puts each local note right after the items that existed when it was added", () => {
+    const items = buildConversation([
+      ev({ type: "agentText", phase: "triage", text: "one" }),
+      ev({ type: "agentText", phase: "triage", text: "two" }),
+    ]);
+    const merged = withNotes(items, [
+      { id: "n-a", after: 1, tone: "run", text: "Triage · 0 repo investigations" },
+      { id: "n-b", after: 2, tone: "err", text: "Unknown command /x" },
+      { id: "n-c", after: 9, tone: "run", text: "later than the list" },
+    ]);
+    expect(merged.map((item) => (item.kind === "message" ? item.text : item.id))).toEqual([
+      "one",
+      "n-a",
+      "two",
+      "n-b",
+      "n-c",
+    ]);
+    expect(merged[1]).toMatchObject({ kind: "notice", tone: "run", lane: "*" });
   });
 });

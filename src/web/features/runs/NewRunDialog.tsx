@@ -8,6 +8,7 @@ import type { ProjectDto } from "../../../shared/schemas/project.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
 import { ALL_PROJECTS, closeNewRun, newRunDialog, projectFilter } from "../../app/ui-state.js";
 import { errorText } from "../../shared/api/http.js";
+import { InlineNote } from "../../shared/ui/InlineNote.js";
 import { useProjects, useSettings, useStartRun } from "../../shared/api/queries.js";
 import { specialistOptions } from "../../shared/lib/agents.js";
 import { useStore } from "../../shared/lib/store.js";
@@ -18,7 +19,6 @@ import { Dialog } from "../../shared/ui/Dialog.js";
 import { FieldFrame, TextArea } from "../../shared/ui/Field.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
 import { Select } from "../../shared/ui/Select.js";
-import { toast } from "../../shared/ui/Toast.js";
 
 const AUTO = "auto";
 
@@ -71,11 +71,7 @@ const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFor
     start.mutate(values, {
       onSuccess: (run) => {
         closeNewRun();
-        toast("Run started. The Lead is triaging.", "ok");
         void navigate({ to: "/runs/$runId", params: { runId: run.id }, search: { tab: "conversation" } });
-      },
-      onError: (error) => {
-        toast(errorText(error), "err");
       },
     });
   });
@@ -198,6 +194,7 @@ const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFor
         />
       </form>
       <footer className="dialog-foot dialog-foot-inline">
+        <InlineNote note={start.error ? { tone: "err", text: errorText(start.error) } : null} />
         <Button variant="quiet" onClick={closeNewRun}>
           Cancel
         </Button>

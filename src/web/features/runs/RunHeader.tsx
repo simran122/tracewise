@@ -9,7 +9,6 @@ import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Pill, StatusPill } from "../../shared/ui/Pill.js";
 import { runTitle } from "./run-title.js";
-import { UsageMeter } from "./UsageMeter.js";
 
 const ENV_TONE = { local: "neutral", staging: "run", production: "err" } as const;
 
@@ -51,7 +50,6 @@ export const RunHeader = ({ run }: { readonly run: RunDetail }): ReactElement =>
           </li>
         ))}
       </ol>
-      <UsageMeter runId={run.id} />
       <StatusPill status={run.status} />
       {isLive(run.status) ? (
         <Button

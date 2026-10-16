@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseInput } from "./commands.js";
+import { parseInput, slashOptions } from "./commands.js";
 
 describe("parseInput", () => {
   it("treats plain text as a message to the Lead", () => {
@@ -17,5 +17,21 @@ describe("parseInput", () => {
 
   it("reports unknown commands instead of sending them", () => {
     expect(parseInput("/nope")).toEqual({ kind: "unknown", name: "nope" });
+  });
+});
+
+describe("slashOptions", () => {
+  const names = (text: string): string[] => slashOptions(text).map((c) => c.name);
+
+  it("lists every command for a bare slash and narrows by prefix while the name is typed", () => {
+    expect(names("/")).toEqual(["sandbox", "stop", "approve", "deny", "rca", "status"]);
+    expect(names("/st")).toEqual(["stop", "status"]);
+    expect(names("/DE")).toEqual(["deny"]);
+  });
+
+  it("closes once a space follows, for plain text, and when nothing matches", () => {
+    expect(names("/deny ")).toEqual([]);
+    expect(names("why /st")).toEqual([]);
+    expect(names("/zzz")).toEqual([]);
   });
 });

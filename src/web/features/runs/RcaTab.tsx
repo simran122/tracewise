@@ -2,7 +2,7 @@ import { type ReactElement, type ReactNode, useState } from "react";
 import { errorText, requestText } from "../../shared/api/http.js";
 import { copyFetchedText } from "../../shared/lib/clipboard.js";
 import { Button } from "../../shared/ui/Button.js";
-import { toast } from "../../shared/ui/Toast.js";
+import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import type { RunDetail } from "../../../shared/schemas/api.js";
 import type { RcaReport } from "../../../shared/schemas/rca.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
@@ -65,23 +65,27 @@ const Investigations = ({ run }: { readonly run: RunDetail }): ReactElement => (
 
 const CopyMarkdown = ({ runId }: { readonly runId: string }): ReactElement => {
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useNote();
   const copy = (): void => {
     setBusy(true);
     copyFetchedText(() => requestText(`/api/runs/${encodeURIComponent(runId)}/rca.md`))
       .then(() => {
-        toast("RCA copied as Markdown.", "ok");
+        setNote({ tone: "ok", text: "Copied" });
       })
       .catch((error: unknown) => {
-        toast(`Couldn't copy: ${errorText(error)}`, "err");
+        setNote({ tone: "err", text: `Couldn't copy: ${errorText(error)}` });
       })
       .finally(() => {
         setBusy(false);
       });
   };
   return (
-    <Button size="sm" variant="quiet" icon="copy" busy={busy} onClick={copy}>
-      Copy as Markdown
-    </Button>
+    <span className="row">
+      <InlineNote note={note} />
+      <Button size="sm" variant="quiet" icon="copy" busy={busy} onClick={copy}>
+        Copy as Markdown
+      </Button>
+    </span>
   );
 };
 

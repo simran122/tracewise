@@ -7,7 +7,7 @@ import { Button } from "../../shared/ui/Button.js";
 import { CodeBlock } from "../../shared/ui/CodeBlock.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { Pill } from "../../shared/ui/Pill.js";
-import { toast } from "../../shared/ui/Toast.js";
+import { InlineNote } from "../../shared/ui/InlineNote.js";
 import { toolLabel, toolTarget } from "../runs/conversation.js";
 
 export type ApprovalState = ApprovalDecisionDto | "pending";
@@ -49,15 +49,7 @@ export const ApprovalCard = ({
     decide.mutate(
       { id: approvalId, decision: trimmed ? { approve, note: trimmed } : { approve } },
       {
-        onSuccess: () => {
-          toast(
-            approve ? "Approved — the agent continues." : "Denied — the agent was told why.",
-            approve ? "ok" : "neutral",
-          );
-        },
-        onError: (error) => {
-          toast(errorText(error), "err");
-        },
+        // Success shows in the card itself: its pill turns Approved / Denied from the live event.
       },
     );
   };
@@ -127,6 +119,7 @@ export const ApprovalCard = ({
                 Deny…
               </Button>
             )}
+            <InlineNote note={decide.error ? { tone: "err", text: errorText(decide.error) } : null} />
           </div>
         </div>
       ) : null}

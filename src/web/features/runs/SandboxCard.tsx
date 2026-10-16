@@ -4,7 +4,7 @@ import { useChooseSandbox } from "../../shared/api/queries.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { Pill } from "../../shared/ui/Pill.js";
-import { toast } from "../../shared/ui/Toast.js";
+import { InlineNote } from "../../shared/ui/InlineNote.js";
 import type { ChatItem } from "./conversation.js";
 
 type SandboxItem = Extract<ChatItem, { kind: "sandbox" }>;
@@ -24,11 +24,7 @@ export const SandboxCard = ({
 }): ReactElement => {
   const choose = useChooseSandbox(runId);
   const answer = (enabled: boolean): void => {
-    choose.mutate(enabled, {
-      onError: (error) => {
-        toast(errorText(error), "err");
-      },
-    });
+    choose.mutate(enabled);
   };
   return (
     <article className="card sandbox-card" aria-label="Sandbox question">
@@ -62,6 +58,7 @@ export const SandboxCard = ({
             </Button>
           ))}
           <span className="muted">Pre-selected: your last answer for this project.</span>
+          <InlineNote note={choose.error ? { tone: "err", text: errorText(choose.error) } : null} />
         </div>
       ) : null}
     </article>

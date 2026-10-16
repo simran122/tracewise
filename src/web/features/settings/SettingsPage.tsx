@@ -1,5 +1,6 @@
-import { type ReactElement, useEffect, useState } from "react";
-import { SAVED_VISIBLE_MS, type SaveStatus, Setting } from "./Setting.js";
+import type { ReactElement } from "react";
+import { Setting } from "./Setting.js";
+import { useNote } from "../../shared/ui/InlineNote.js";
 import { AccountPanel } from "./AccountPanel.js";
 import { RUN_MODES } from "../../../shared/constants.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
@@ -34,19 +35,8 @@ export const SettingsPage = (): ReactElement => {
   const { data: settings } = useSettings();
   const save = useSaveSettings();
   const theme = useStore(themeStore);
-  const [status, setStatus] = useState<SaveStatus | null>(null);
-  const statusOf = (key: keyof AppSettings): SaveStatus | undefined =>
-    status?.key === key ? status : undefined;
-
-  useEffect(() => {
-    if (!status?.ok) return;
-    const timer = setTimeout(() => {
-      setStatus(null);
-    }, SAVED_VISIBLE_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [status]);
+  const [note, setNote] = useNote();
+  const noteFor = (key: keyof AppSettings) => (note?.key === key ? note : null);
 
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]): void => {
     if (!settings) return;
@@ -54,10 +44,10 @@ export const SettingsPage = (): ReactElement => {
       { ...settings, [key]: value },
       {
         onSuccess: () => {
-          setStatus({ key, ok: true });
+          setNote({ key, tone: "ok", text: "Saved" });
         },
         onError: (error) => {
-          setStatus({ key, ok: false, error: errorText(error) });
+          setNote({ key, tone: "err", text: errorText(error) });
         },
       },
     );
@@ -78,7 +68,7 @@ export const SettingsPage = (): ReactElement => {
                 <Setting
                   title="Default model"
                   help="Opus gives the deepest analysis; Sonnet is faster."
-                  status={statusOf("defaultModel")}
+                  note={noteFor("defaultModel")}
                 >
                   {(labelId) => (
                     <SegmentedControl
@@ -96,7 +86,7 @@ export const SettingsPage = (): ReactElement => {
                 </Setting>
                 <Setting
                   title="Default mode"
-                  status={statusOf("defaultMode")}
+                  note={noteFor("defaultMode")}
                   help="Ask first: anything outside the read-only list waits for your approval."
                 >
                   {(labelId) => (
@@ -112,7 +102,7 @@ export const SettingsPage = (): ReactElement => {
                 </Setting>
                 <Setting
                   title="Sandbox answer for new projects"
-                  status={statusOf("sandboxByDefault")}
+                  note={noteFor("sandboxByDefault")}
                   help="Each run asks in its chat. This is the pre-selected answer until a project has a run; after that, your last answer for that project is used."
                 >
                   {() => (
@@ -147,7 +137,7 @@ export const SettingsPage = (): ReactElement => {
             </Setting>
             <Setting
               title="Time zone"
-              status={statusOf("timeZone")}
+              note={noteFor("timeZone")}
               help="Times in conversations and RCAs are shown in this zone. Type to jump."
             >
               {() =>

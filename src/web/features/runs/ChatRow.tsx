@@ -8,7 +8,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import type { IconName } from "../../shared/ui/icons.js";
 import { Markdown } from "../../shared/ui/Markdown.js";
 import { ApprovalCard } from "../approvals/ApprovalCard.js";
-import type { ChatItem, StepStatus, ToolStep } from "./conversation.js";
+import type { ChatItem, NoticeTone, StepStatus, ToolStep } from "./conversation.js";
 import { toolLabel } from "./conversation.js";
 import { SandboxCard } from "./SandboxCard.js";
 
@@ -138,11 +138,13 @@ const ApprovalRow = ({ item }: { readonly item: Item<"approval"> }): ReactElemen
 const RcaRow = ({ item, ctx }: { readonly item: Item<"rca">; readonly ctx: RowContext }): ReactElement => (
   <div className="chat-group">
     <Sender agent="lead" />
-    <article className="card rca-card">
-      <span className="label">Root cause analysis</span>
-      <h2>{item.title}</h2>
-      <p className="muted">{item.summary}</p>
-      <div className="row">
+    <article className="card rca-card" aria-label="RCA ready">
+      <span className="rca-card-head">
+        <Icon name="circle-check" size={16} />
+        <span className="grow">
+          <span className="label">RCA ready</span>
+          <b className="rca-card-title">{item.title}</b>
+        </span>
         <Link
           to="/runs/$runId"
           params={{ runId: ctx.runId }}
@@ -151,7 +153,7 @@ const RcaRow = ({ item, ctx }: { readonly item: Item<"rca">; readonly ctx: RowCo
         >
           Open the RCA
         </Link>
-      </div>
+      </span>
     </article>
   </div>
 );
@@ -169,9 +171,15 @@ const SandboxRow = ({
   </div>
 );
 
+const NOTICE_ICONS: Readonly<Record<NoticeTone, IconName>> = {
+  err: "triangle-alert",
+  neutral: "circle-pause",
+  run: "info",
+};
+
 const NoticeRow = ({ item }: { readonly item: Item<"notice"> }): ReactElement => (
   <div className={cx("notice", `tone-${item.tone}`)} role="note">
-    <Icon name={item.tone === "err" ? "triangle-alert" : "circle-pause"} size={15} />
+    <Icon name={NOTICE_ICONS[item.tone]} size={15} />
     {item.text}
   </div>
 );

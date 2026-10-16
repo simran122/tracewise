@@ -32,7 +32,7 @@ import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
 import { Select } from "../../shared/ui/Select.js";
 import { Switch } from "../../shared/ui/Switch.js";
 import { Tabs } from "../../shared/ui/Tabs.js";
-import { toast } from "../../shared/ui/Toast.js";
+import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import { DataSourcesSection } from "./data-sources/DataSourcesSection.js";
 import { ACCESS_LOCKED, ENV_ACCESS_LABEL, ENV_LABEL, ENV_TONE } from "./environments.js";
 
@@ -471,6 +471,7 @@ export const ProjectEditorPage = (): ReactElement => {
   const navigate = useNavigate();
   const { data: projects, isPending } = useProjects();
   const isNew = projectId === NEW_PROJECT_ID;
+  const [note, setNote] = useNote();
   const update = useSaveProject();
   const create = useCreateProject();
   const existing = projects?.find((p) => p.id === projectId);
@@ -499,20 +500,20 @@ export const ProjectEditorPage = (): ReactElement => {
       // New projects are created (never replacing another); existing ones are updated.
       (isNew ? create.mutate : update.mutate)(project, {
         onSuccess: () => {
-          toast("Project saved.", "ok");
+          setNote({ tone: "ok", text: "Saved" });
           form.reset(project);
           if (isNew)
             void navigate({ to: "/projects/$projectId", params: { projectId: project.id }, search: { tab } });
         },
         onError: (error) => {
-          toast(errorText(error), "err");
+          setNote({ tone: "err", text: errorText(error) });
         },
       });
     },
     (errors) => {
       const first = (Object.keys(errors) as (keyof ProjectInput)[])[0];
       if (first) goTo(TAB_OF_FIELD[first]);
-      toast("Some fields need attention.", "err");
+      setNote({ tone: "err", text: "Some fields need attention" });
     },
   );
 
@@ -539,6 +540,7 @@ export const ProjectEditorPage = (): ReactElement => {
         subtitle={isNew ? "Repos and environments the agents may work with." : `Project id ${projectId}`}
         actions={
           <>
+            <InlineNote note={note} />
             <Link to="/projects" className="btn btn-quiet">
               Cancel
             </Link>

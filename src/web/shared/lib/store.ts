@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-/** Minimal observable value for app-wide UI state outside the query cache (theme, toasts). */
+/** Minimal observable value for app-wide UI state outside the query cache (theme, project filter). */
 export class Store<T> {
   private readonly listeners = new Set<() => void>();
 

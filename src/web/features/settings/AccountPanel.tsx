@@ -17,7 +17,7 @@ import { Button } from "../../shared/ui/Button.js";
 import { Dialog } from "../../shared/ui/Dialog.js";
 import { TextField } from "../../shared/ui/Field.js";
 import { Panel } from "../../shared/ui/Panel.js";
-import { toast } from "../../shared/ui/Toast.js";
+import { useNote } from "../../shared/ui/InlineNote.js";
 import { passkeyErrorText } from "../auth/messages.js";
 import { Setting } from "./Setting.js";
 
@@ -34,9 +34,11 @@ type ChangeForm = z.infer<typeof changeFormSchema>;
 const ChangePasswordDialog = ({
   open,
   onClose,
+  onChanged,
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly onChanged: () => void;
 }): ReactElement => {
   const change = useChangePassword();
   const form = useForm<ChangeForm>({
@@ -62,7 +64,7 @@ const ChangePasswordDialog = ({
                 onSuccess: () => {
                   form.reset();
                   onClose();
-                  toast("Password changed.", "ok");
+                  onChanged();
                 },
               },
             );
@@ -117,6 +119,7 @@ export const AccountPanel = (): ReactElement | null => {
   const remove = useRemovePasskey();
   const signOut = useSignOut();
   const [changing, setChanging] = useState(false);
+  const [note, setNote] = useNote();
   const [canTouchId, setCanTouchId] = useState(false);
 
   useEffect(() => {
@@ -151,6 +154,7 @@ export const AccountPanel = (): ReactElement | null => {
       </Setting>
       <Setting
         title="Touch ID"
+        note={note?.key === "touchId" ? note : null}
         help={
           canTouchId
             ? "Sign in with your fingerprint on this Mac."
@@ -190,10 +194,10 @@ export const AccountPanel = (): ReactElement | null => {
                     user.passkeys.length === 0 ? "This Mac" : `This Mac ${user.passkeys.length + 1}`,
                     {
                       onSuccess: () => {
-                        toast("Touch ID added.", "ok");
+                        setNote({ key: "touchId", tone: "ok", text: "Touch ID added" });
                       },
                       onError: (error) => {
-                        toast(passkeyErrorText(error), "err");
+                        setNote({ key: "touchId", tone: "err", text: passkeyErrorText(error) });
                       },
                     },
                   );
@@ -205,7 +209,11 @@ export const AccountPanel = (): ReactElement | null => {
           </div>
         )}
       </Setting>
-      <Setting title="Password" help="Your backup when Touch ID isn't available.">
+      <Setting
+        title="Password"
+        help="Your backup when Touch ID isn't available."
+        note={note?.key === "password" ? note : null}
+      >
         {() => (
           <Button
             variant="quiet"
@@ -221,6 +229,9 @@ export const AccountPanel = (): ReactElement | null => {
         open={changing}
         onClose={() => {
           setChanging(false);
+        }}
+        onChanged={() => {
+          setNote({ key: "password", tone: "ok", text: "Password changed" });
         }}
       />
     </Panel>

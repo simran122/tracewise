@@ -8,7 +8,6 @@ import { newRunDialog } from "./ui-state.js";
 import { useShortcuts } from "../features/palette/useShortcuts.js";
 import { cx } from "../shared/lib/cx.js";
 import { Button } from "../shared/ui/Button.js";
-import { Toaster } from "../shared/ui/Toast.js";
 import { Rail } from "./Rail.js";
 
 // Opened on demand, so their code (forms, palette) stays out of the first load.
@@ -68,7 +67,6 @@ export const Shell = (): ReactElement => {
         {newRunOpen ? <NewRunDialog /> : null}
         {overlayOpen ? <KeyboardOverlays /> : null}
       </Suspense>
-      <Toaster />
     </div>
   );
 };

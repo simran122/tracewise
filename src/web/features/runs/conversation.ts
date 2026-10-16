@@ -38,8 +38,20 @@ export type ChatItemBody =
       readonly reason: string;
       readonly chosen: boolean | null;
     }
-  | { readonly kind: "rca"; readonly id: string; readonly title: string; readonly summary: string }
-  | { readonly kind: "notice"; readonly id: string; readonly tone: "err" | "neutral"; readonly text: string };
+  | { readonly kind: "rca"; readonly id: string; readonly title: string }
+  | { readonly kind: "notice"; readonly id: string; readonly tone: NoticeTone; readonly text: string };
+
+/** err: something failed · neutral: the run paused or stopped · run: an answer to you (e.g. /status). */
+export type NoticeTone = "err" | "neutral" | "run";
+
+/** A line the page adds to the chat itself (command answers, failed actions), placed where it happened. */
+export interface LocalNote {
+  readonly id: string;
+  /** How many conversation items existed when it was added; it shows right after them. */
+  readonly after: number;
+  readonly tone: NoticeTone;
+  readonly text: string;
+}
 
 /** Lanes: the Lead's, one per repo investigation, or every lane (hand-offs, the RCA, run-level notices). */
 export const LEAD_LANE = "lead";
@@ -77,6 +89,12 @@ const TARGETS: Readonly<Record<string, (input: Readonly<Record<string, unknown>>
   WebFetch: (input) => str(input["url"]),
   WebSearch: (input) => str(input["query"]),
 };
+
+/**
+ * The CLI's own plumbing, not work you need to follow: `StructuredOutput` is how a phase returns its schema-checked
+ * result (triage plan, findings, RCA), which already shows as the hand-off, the RCA card and the RCA tab.
+ */
+const HIDDEN_TOOLS: ReadonlySet<string> = new Set(["StructuredOutput"]);
 
 export const toolTarget = (toolName: string, input: Readonly<Record<string, unknown>>): string =>
   TARGETS[toolName]?.(input) ?? JSON.stringify(input).slice(0, 140);
@@ -149,6 +167,7 @@ const HANDLERS: Handlers = {
     });
   },
   toolCall: (b, event, seq) => {
+    if (HIDDEN_TOOLS.has(event.toolName)) return;
     const agent = speaker(b, event);
     const step: ToolStep = {
       id: event.toolUseId,
@@ -231,7 +250,6 @@ const HANDLERS: Handlers = {
       kind: "rca",
       id: `r${seq}`,
       title: event.report.title,
-      summary: event.report.summary,
     });
   },
   runFailed: (b, event, seq) => {
@@ -259,6 +277,20 @@ const dispatch = (b: Builder, event: RunEventDto, seq: number): void => {
   // The mapped type pairs each type with its handler; TypeScript can't correlate the union, hence the widening.
   const handler = HANDLERS[event.type] as Handler<RunEventDto["type"]> | undefined;
   handler?.(b, event, seq);
+};
+
+/** Conversation items with your local notes merged in at the points they were added. O(items + notes). */
+export const withNotes = (items: readonly ChatItem[], notes: readonly LocalNote[]): ChatItem[] => {
+  const byPosition = Map.groupBy(notes, (note) => Math.min(note.after, items.length));
+  const merged: ChatItem[] = [];
+  for (let i = 0; i <= items.length; i++) {
+    for (const note of byPosition.get(i) ?? []) {
+      merged.push({ kind: "notice", id: note.id, tone: note.tone, text: note.text, lane: EVERY_LANE });
+    }
+    const item = items[i];
+    if (item) merged.push(item);
+  }
+  return merged;
 };
 
 /** O(n) over the events; items are new objects, so React can compare by identity. */
