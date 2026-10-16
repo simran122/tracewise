@@ -1,3 +1,4 @@
+import { APP_NAME } from "../../shared/constants.js";
 import type { QueryClient } from "@tanstack/react-query";
 import { queryClient } from "./query-client.js";
 import {
@@ -44,7 +45,7 @@ const PagePending = (): ReactElement => (
 const NotFound = (): ReactElement => (
   <div className="page-body">
     <EmptyState title="Nothing here" art={<Icon name="search" size={28} />}>
-      This address doesn't match a page in Debug Agent.
+      This address doesn't match a page in {APP_NAME}.
     </EmptyState>
   </div>
 );

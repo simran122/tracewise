@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useState } from "react";
 import { openNewRun, setProjectFilter } from "../../app/ui-state.js";
+import { useSignOut } from "../../shared/api/auth.js";
 import { useProjects, useRuns } from "../../shared/api/queries.js";
 import { leadAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
@@ -46,6 +47,7 @@ const Palette = (): ReactElement => {
   const navigate = useNavigate();
   const runs = useRuns().data ?? [];
   const projects = useProjects().data ?? [];
+  const signOut = useSignOut();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listId = useId();
@@ -65,6 +67,15 @@ const Palette = (): ReactElement => {
       icon: <Icon name="plus" />,
       run: done(() => {
         openNewRun();
+      }),
+    },
+    {
+      id: "sign-out",
+      group: "Actions",
+      label: "Sign out",
+      icon: <Icon name="log-out" />,
+      run: done(() => {
+        signOut.mutate(undefined);
       }),
     },
     {

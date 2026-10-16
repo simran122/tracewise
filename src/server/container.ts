@@ -1,10 +1,15 @@
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { AgentCatalog } from "./agents/agent-catalog.js";
 import { PhasePromptFactory } from "./agents/phase-prompts.js";
+import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
+import { AuthService } from "./auth/auth-service.js";
+import { type PasskeyCeremonies, SimpleWebAuthnCeremonies } from "./auth/passkey-ceremonies.js";
+import { type PasswordHasher, ScryptPasswordHasher } from "./auth/password-hasher.js";
+import { SignInThrottle } from "./auth/sign-in-throttle.js";
+import { AccountStore } from "./persistence/account-store.js";
 import { DebugAgentFacade } from "./application/debug-agent-facade.js";
 import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
 import { RunManager } from "./application/run-manager.js";
@@ -54,7 +59,9 @@ export interface ContainerOptions {
   readonly clock?: Clock;
   readonly ids?: IdGenerator;
   readonly databasePath?: string;
-  readonly bootToken?: string;
+  /** Cheap hashing and fake passkeys for tests; real scrypt and SimpleWebAuthn otherwise. */
+  readonly passwordHasher?: PasswordHasher;
+  readonly passkeys?: PasskeyCeremonies;
   /** Built dashboard folder; defaults to dist/web. */
   readonly webRoot?: string;
 }
@@ -164,7 +171,6 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
 export interface ServerContainer {
   readonly config: AppConfig;
   readonly logger: Logger;
-  readonly bootToken: string;
   readonly http: FastifyInstance;
   readonly facade: DebugAgentFacade;
   readonly runs: RunManager;
@@ -186,7 +192,6 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const core = buildCore(options);
   const { config, logger, clock, ids, events } = core;
   const database = new Database(options.databasePath ?? join(config.homeDir, "runs.db"));
-  const bootToken = options.bootToken ?? randomBytes(24).toString("base64url");
 
   const projects = new ProjectStore(database, clock);
   const runStore = new RunStore(database, clock);
@@ -275,17 +280,27 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       workspaces.release(runId);
     },
   });
-  const origins = [
-    `http://127.0.0.1:${config.port}`,
-    `http://localhost:${config.port}`,
-    "http://localhost:5173",
-  ];
+  const dashboard = `http://localhost:${config.port}`;
+  const devServer = "http://localhost:5173";
+  const auth = new AuthService(
+    new AccountStore(database),
+    options.passwordHasher ?? new ScryptPasswordHasher(),
+    options.passkeys ??
+      new SimpleWebAuthnCeremonies({
+        rpId: "localhost",
+        rpName: APP_NAME,
+        origins: [dashboard, devServer],
+      }),
+    new SignInThrottle(clock),
+    clock,
+  );
   const http = buildHttpApp({
     facade,
-    bootToken,
-    allowedOrigins: origins,
+    auth,
+    canonicalOrigin: dashboard,
+    allowedOrigins: [`http://127.0.0.1:${config.port}`, dashboard, devServer],
     logger,
     webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
   });
-  return { config, logger, bootToken, http, facade, runs, database };
+  return { config, logger, http, facade, runs, database };
 };

@@ -7,10 +7,10 @@ import type { RunEventDto } from "../../src/shared/schemas/events.js";
 import type { ProjectDto } from "../../src/shared/schemas/project.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
 import { FakeClaudeLauncher, type FakeSession, init, result } from "../support/fake-claude.js";
+import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 import { sampleFindings, sampleRca, sampleTriagePlan } from "../support/samples.js";
 
-const TOKEN = "lead-test-token";
-const AUTH = { authorization: `Bearer ${TOKEN}` };
+let AUTH: { readonly cookie: string } = { cookie: "" };
 const FIXTURE = resolve(import.meta.dirname, "../fixtures/sample-shop");
 const project: ProjectDto = {
   id: "sample-shop",
@@ -107,7 +107,7 @@ const start = async (): Promise<ServerContainer> => {
     logSink: { write: () => undefined },
     launcher,
     databasePath: ":memory:",
-    bootToken: TOKEN,
+    passwordHasher: fastPasswordHasher(),
   });
   const post = async <T>(url: string, token: string, payload: Record<string, unknown>): Promise<T> =>
     (
@@ -123,6 +123,7 @@ const start = async (): Promise<ServerContainer> => {
         (await post<{ messages: string[] }>("/internal/lead-messages", token, {})).messages,
     },
   );
+  AUTH = await setUpAccount(container.http);
   await container.http.inject({
     method: "PUT",
     url: "/api/projects/sample-shop",

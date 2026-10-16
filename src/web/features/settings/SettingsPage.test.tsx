@@ -19,6 +19,13 @@ describe("SettingsPage", () => {
     const saved: unknown[] = [];
     server.use(
       http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
+      http.get("/api/auth/state", () =>
+        HttpResponse.json({
+          setupRequired: false,
+          passkeySignIn: false,
+          user: { username: "simran", passkeys: [] },
+        }),
+      ),
       http.put("/api/settings", async ({ request }) => {
         const body = await request.json();
         saved.push(body);
@@ -28,6 +35,7 @@ describe("SettingsPage", () => {
     const { container } = renderWithQuery(<SettingsPage />);
     const sonnet = await screen.findByRole("radio", { name: "Sonnet" });
     expect(screen.getByRole("radio", { name: "Opus" })).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByText("Signed in as simran")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Time zone" })).toHaveTextContent("Asia/Kolkata");
     await expectAccessible(container);
 

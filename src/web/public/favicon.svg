@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .tile { fill: #16171b; }
+    .mark { fill: none; stroke: #6cc4a8; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    .needle { fill: #6cc4a8; }
+    @media (prefers-color-scheme: light) {
+      .tile { fill: #ffffff; }
+      .mark { stroke: #2f9e80; }
+      .needle { fill: #2f9e80; }
+    }
+  </style>
+  <rect class="tile" x="1" y="1" width="30" height="30" rx="8"/>
+  <circle class="mark" cx="16" cy="16" r="9.5"/>
+  <path class="needle" d="m20.4 11.6-2.2 6.6-6.6 2.2 2.2-6.6z"/>
+</svg>

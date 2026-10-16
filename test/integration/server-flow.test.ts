@@ -11,10 +11,11 @@ import {
   decisions,
   sampleShopProject as project,
 } from "../support/sample-shop-run.js";
+import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 import { sampleRca } from "../support/samples.js";
 
-const TOKEN = "test-boot-token";
-const AUTH = { authorization: `Bearer ${TOKEN}` };
+/** Signed-in headers for the current test's server (set by `start`). */
+let AUTH: { readonly cookie: string } = { cookie: "" };
 let container: ServerContainer | null = null;
 
 const start = async (
@@ -32,7 +33,7 @@ const start = async (
     logSink: { write: () => undefined },
     launcher,
     databasePath: ":memory:",
-    bootToken: TOKEN,
+    passwordHasher: fastPasswordHasher(),
     ...(webRoot ? { webRoot } : {}),
   });
   launcher.attach(async (token, toolName, input) => {
@@ -45,6 +46,7 @@ const start = async (
     return response.json<PromptDecision>();
   });
   container = server;
+  AUTH = await setUpAccount(server.http);
   const saved = await server.http.inject({
     method: "PUT",
     url: "/api/projects/sample-shop",
@@ -189,21 +191,18 @@ describe("server flow: start → approval → decision → RCA", () => {
 });
 
 describe("server security", () => {
-  it("rejects requests without the access token", async () => {
+  it("rejects requests without a valid session", async () => {
     const { server } = await start();
     expect((await server.http.inject({ method: "GET", url: "/api/runs" })).statusCode).toBe(401);
-    expect(
-      (
-        await server.http.inject({
-          method: "GET",
-          url: "/api/runs",
-          headers: { authorization: "Bearer wrong" },
-        })
-      ).statusCode,
-    ).toBe(401);
+    const forged = await server.http.inject({
+      method: "GET",
+      url: "/api/runs",
+      headers: { cookie: "dbg_session=forged" },
+    });
+    expect(forged.statusCode).toBe(401);
   });
 
-  it("rejects cross-site requests even with a valid token", async () => {
+  it("rejects cross-site requests even when signed in", async () => {
     const { server } = await start();
     const response = await server.http.inject({
       method: "GET",
@@ -211,25 +210,6 @@ describe("server security", () => {
       headers: { ...AUTH, origin: "https://evil.example" },
     });
     expect(response.statusCode).toBe(403);
-  });
-
-  it("accepts the session cookie set by /api/session", async () => {
-    const { server } = await start();
-    const session = await server.http.inject({
-      method: "POST",
-      url: "/api/session",
-      payload: { token: TOKEN },
-    });
-    expect(session.statusCode).toBe(204);
-    const cookie = String(session.headers["set-cookie"]);
-    expect(cookie).toContain("HttpOnly");
-    expect(cookie).toContain("SameSite=Strict");
-    const response = await server.http.inject({
-      method: "GET",
-      url: "/api/runs",
-      headers: { cookie: cookie.split(";")[0] ?? "" },
-    });
-    expect(response.statusCode).toBe(200);
   });
 
   it("denies permission prompts from unknown sessions and refuses browser calls to the internal endpoint", async () => {
@@ -459,19 +439,19 @@ describe("SSE reconnect", () => {
 describe("dashboard hosting", () => {
   it("serves the built app, falls back to index.html for app routes, and keeps API 404s as JSON", async () => {
     const webRoot = mkdtempSync(join(tmpdir(), "dbg-web-"));
-    writeFileSync(join(webRoot, "index.html"), "<!doctype html><title>Debug Agent</title>");
+    writeFileSync(join(webRoot, "index.html"), "<!doctype html><title>Tracewise</title>");
     writeFileSync(join(webRoot, "app.js"), "export {};");
     const { server } = await start(webRoot);
 
     const root = await server.http.inject({ method: "GET", url: "/" });
     expect(root.statusCode).toBe(200);
-    expect(root.body).toContain("<title>Debug Agent</title>");
+    expect(root.body).toContain("<title>Tracewise</title>");
     expect((await server.http.inject({ method: "GET", url: "/app.js" })).headers["content-type"]).toContain(
       "javascript",
     );
     const deepLink = await server.http.inject({ method: "GET", url: "/runs/abc/conversation" });
     expect(deepLink.statusCode).toBe(200);
-    expect(deepLink.body).toContain("<title>Debug Agent</title>");
+    expect(deepLink.body).toContain("<title>Tracewise</title>");
 
     writeFileSync(join(webRoot, "late.js"), "export {};");
     expect((await server.http.inject({ method: "GET", url: "/late.js" })).statusCode).toBe(200);

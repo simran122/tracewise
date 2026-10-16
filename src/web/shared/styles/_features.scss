@@ -943,3 +943,27 @@ kbd {
     opacity: 0;
   }
 }
+
+// ---------- account ----------
+.passkeys {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  width: 100%;
+}
+
+.passkey {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 4px 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+}
+
+.passkey-meta {
+  display: block;
+  font-size: 12px;
+}

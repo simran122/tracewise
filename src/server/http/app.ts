@@ -18,13 +18,17 @@ import {
 } from "../../shared/schemas/api.js";
 import { projectSchema } from "../../shared/schemas/project.js";
 import type { DebugAgentFacade } from "../application/debug-agent-facade.js";
-import { DomainError } from "../core/errors.js";
+import { DomainError, TooManyAttemptsError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
-import { LoopbackOnlyGuard, OriginGuard, TokenGuard, runGuards, sessionCookie } from "./guards.js";
+import type { AuthService } from "../auth/auth-service.js";
+import { registerAccountRoutes, registerPublicAuthRoutes } from "./auth-routes.js";
+import { LoopbackOnlyGuard, OriginGuard, SessionGuard, runGuards } from "./guards.js";
 
 export interface HttpOptions {
   readonly facade: DebugAgentFacade;
-  readonly bootToken: string;
+  readonly auth: AuthService;
+  /** Page requests to 127.0.0.1 move to this origin (passkeys need a host name, not an IP). */
+  readonly canonicalOrigin?: string;
   readonly allowedOrigins: readonly string[];
   readonly logger: Logger;
   readonly heartbeatMs?: number;
@@ -35,8 +39,10 @@ export interface HttpOptions {
 /** Domain error code → HTTP status (lookup map, no switch). */
 const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   VALIDATION_FAILED: 400,
+  UNAUTHENTICATED: 401,
   NOT_FOUND: 404,
   CONFLICT: 409,
+  TOO_MANY_ATTEMPTS: 429,
   ILLEGAL_STATE_TRANSITION: 409,
   STRUCTURED_OUTPUT_INVALID: 502,
   CLAUDE_SESSION_FAILED: 502,
@@ -59,6 +65,7 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
 
   app.setErrorHandler(async (thrown, _request, reply) => {
     const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+    if (error instanceof TooManyAttemptsError) reply.header("retry-after", String(error.retryAfterSeconds));
     if (error instanceof DomainError) {
       await reply.code(STATUS_BY_CODE[error.code] ?? 500).send({ error: error.message, code: error.code });
       return;
@@ -72,26 +79,34 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     await reply.code(500).send({ error: "Internal error", code: "INTERNAL" });
   });
 
-  // ------------------------------------------------------------- session
-  const tokenGuard = new TokenGuard(options.bootToken);
-  app.post(
-    "/api/session",
-    {
-      schema: { body: z.strictObject({ token: z.string().min(1) }) },
-      preHandler: runGuards([new OriginGuard(options.allowedOrigins)]),
-    },
-    async (request, reply) =>
-      tokenGuard.matches(request.body.token)
-        ? reply.header("set-cookie", sessionCookie(request.body.token)).code(204).send()
-        : reply.code(401).send({ error: "Invalid access token.", code: "UNAUTHENTICATED" }),
-  );
+  // ------------------------------------------------------------- sign-in
+  const originOnly = runGuards([new OriginGuard(options.allowedOrigins)]);
+  registerPublicAuthRoutes(app, options.auth, originOnly);
 
-  const apiGuards = runGuards([tokenGuard, new OriginGuard(options.allowedOrigins)]);
+  const canonical = options.canonicalOrigin;
+  if (canonical) {
+    const host = new URL(canonical).host;
+    // The dashboard lives on localhost (passkeys); a bookmark to 127.0.0.1 lands there too. API calls are untouched.
+    app.addHook("onRequest", async (request, reply) => {
+      const path = request.url.split("?")[0] ?? "";
+      if (request.method !== "GET" || path.startsWith("/api/") || path.startsWith("/internal/")) return;
+      if (
+        request.headers.host &&
+        request.headers.host !== host &&
+        request.headers.host.startsWith("127.0.0.1")
+      ) {
+        await reply.redirect(`${canonical}${request.url}`, 302);
+      }
+    });
+  }
+
+  const apiGuards = runGuards([new SessionGuard(options.auth), new OriginGuard(options.allowedOrigins)]);
   app.register((plugin, _opts, done) => {
     const api = plugin.withTypeProvider<ZodTypeProvider>();
     api.addHook("onRequest", apiGuards);
 
     api.get("/api/health", () => ({ ok: true }));
+    registerAccountRoutes(plugin, options.auth);
 
     // ----------------------------------------------------------- projects
     api.get("/api/projects", { schema: { response: { 200: z.array(projectSchema) } } }, () =>

@@ -1,3 +1,4 @@
+import { APP_NAME } from "../../shared/constants.js";
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { type ReactElement, Suspense, lazy, useState } from "react";
 import { overlay } from "../features/palette/palette-state.js";
@@ -57,7 +58,7 @@ export const Shell = (): ReactElement => {
               setRailOpen(true);
             }}
           />
-          <span className="brand-name">Debug Agent</span>
+          <span className="brand-name">{APP_NAME}</span>
         </div>
         <Outlet />
       </main>

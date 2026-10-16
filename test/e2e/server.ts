@@ -3,14 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServerContainer } from "../../src/server/container.js";
 import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.js";
+import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
 
 /**
  * The real server + built dashboard, with the scripted fake Claude CLI instead of the subscription.
- * Fresh data directory per start; fixed token so the browser tests can sign in.
+ * Fresh data directory per start; the account exists already (TEST_USER), so tests sign in with it.
  */
 export const E2E_PORT = 4319;
-export const E2E_TOKEN = "e2e-token";
 
 const launcher = new FakeClaudeLauncher(sampleShopBehaviour);
 const server = createServerContainer({
@@ -22,7 +22,7 @@ const server = createServerContainer({
   },
   logSink: { write: (line) => process.stderr.write(line) },
   launcher,
-  bootToken: E2E_TOKEN,
+  passwordHasher: fastPasswordHasher(),
 });
 
 const post = async <T>(url: string, token: string, payload: object): Promise<T> =>
@@ -39,10 +39,11 @@ launcher.attach(
   },
 );
 
+const signedIn = await setUpAccount(server.http);
 await server.http.inject({
   method: "PUT",
   url: `/api/projects/${sampleShopProject.id}`,
-  headers: { authorization: `Bearer ${E2E_TOKEN}` },
+  headers: signedIn,
   payload: sampleShopProject,
 });
 await server.http.listen({ host: "127.0.0.1", port: E2E_PORT });

@@ -42,6 +42,8 @@ import play from "lucide-static/icons/play.svg?url";
 import circlePause from "lucide-static/icons/circle-pause.svg?url";
 import hand from "lucide-static/icons/hand.svg?url";
 import funnel from "lucide-static/icons/funnel.svg?url";
+import fingerprint from "lucide-static/icons/fingerprint.svg?url";
+import logOut from "lucide-static/icons/log-out.svg?url";
 import gitCommitHorizontal from "lucide-static/icons/git-commit-horizontal.svg?url";
 import keyboard from "lucide-static/icons/keyboard.svg?url";
 import smilePlus from "lucide-static/icons/smile-plus.svg?url";
@@ -90,6 +92,8 @@ export const ICONS = {
   "circle-pause": circlePause,
   hand: hand,
   funnel: funnel,
+  fingerprint: fingerprint,
+  "log-out": logOut,
   "git-commit-horizontal": gitCommitHorizontal,
   keyboard: keyboard,
   "smile-plus": smilePlus,

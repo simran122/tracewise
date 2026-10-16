@@ -1,3 +1,6 @@
+/** The product name, shown in the dashboard, the Touch ID prompt and the server's messages. */
+export const APP_NAME = "Tracewise";
+
 /** Specialist agent names. `dbg-` prefix avoids collisions with the user's own ~/.claude/agents. */
 export const SPECIALIST_NAMES = [
   "dbg-error-detective",

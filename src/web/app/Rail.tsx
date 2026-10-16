@@ -1,3 +1,4 @@
+import { APP_NAME } from "../../shared/constants.js";
 import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { usePendingApprovals, useProjects, useRuns } from "../shared/api/queries.js";
@@ -64,7 +65,7 @@ export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): React
     <aside className="rail" aria-label="Main navigation">
       <div className="brand-mark">
         <AgentIcon agent={leadAgent} size={20} />
-        <span>Debug Agent</span>
+        <span>{APP_NAME}</span>
       </div>
       <Select label="Project" options={projectOptions} value={filter} onChange={setProjectFilter} />
       <Button

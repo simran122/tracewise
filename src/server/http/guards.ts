@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 export const SESSION_COOKIE = "dbg_session";
@@ -23,27 +22,21 @@ const readCookie = (header: string | undefined, name: string): string | null => 
   return null;
 };
 
-const equalSecret = (presented: string, expected: string): boolean => {
-  const a = Buffer.from(presented);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-};
+export const sessionToken = (request: FastifyRequest): string | null =>
+  readCookie(request.headers.cookie, SESSION_COOKIE);
 
-/** The per-boot token: `Authorization: Bearer …` (curl, tools) or the HttpOnly session cookie (the web app). */
-export class TokenGuard implements RequestGuard {
-  constructor(private readonly bootToken: string) {}
+export interface SessionCheck {
+  isSignedIn(token: string | null): boolean;
+}
 
-  matches(presented: string): boolean {
-    return equalSecret(presented, this.bootToken);
-  }
+/** Every /api route except sign-in needs a valid session cookie. */
+export class SessionGuard implements RequestGuard {
+  constructor(private readonly sessions: SessionCheck) {}
 
   check(request: FastifyRequest): GuardResult | null {
-    const header = request.headers.authorization;
-    const bearer = header?.startsWith("Bearer ") ? header.slice(7) : null;
-    const presented = bearer ?? readCookie(request.headers.cookie, SESSION_COOKIE);
-    return presented !== null && this.matches(presented)
+    return this.sessions.isSignedIn(sessionToken(request))
       ? null
-      : { status: 401, code: "UNAUTHENTICATED", message: "Missing or invalid access token." };
+      : { status: 401, code: "UNAUTHENTICATED", message: "Sign in first." };
   }
 }
 
@@ -80,5 +73,9 @@ export const runGuards =
     }
   };
 
-export const sessionCookie = (token: string): string =>
-  `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`;
+/** Lasts as long as the session (30 days), so restarts and reboots keep you signed in. */
+export const sessionCookie = (token: string, maxAgeSeconds: number): string =>
+  `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}`;
+
+export const clearedSessionCookie = (): string =>
+  `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;

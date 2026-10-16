@@ -9,7 +9,7 @@ export default defineConfig({
   timeout: 30_000,
   reporter: [["list"]],
   use: {
-    baseURL: "http://127.0.0.1:4319",
+    baseURL: "http://localhost:4319",
     trace: "retain-on-failure",
   },
   projects: [
@@ -17,7 +17,7 @@ export default defineConfig({
   ],
   webServer: {
     command: "npx vite build && npx tsx test/e2e/server.ts",
-    url: "http://127.0.0.1:4319/",
+    url: "http://localhost:4319/",
     reuseExistingServer: false,
     timeout: 120_000,
   },

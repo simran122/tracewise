@@ -90,6 +90,34 @@ const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE runs ADD COLUMN brief_json TEXT;`,
   },
   { version: 3, apply: migrateProjectUrls },
+  {
+    // One local account (Touch ID passkeys + password backup), and sign-in sessions stored only as hashes.
+    version: 4,
+    sql: `
+      CREATE TABLE account (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        username TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        webauthn_user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE passkeys (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        public_key TEXT NOT NULL,
+        counter INTEGER NOT NULL,
+        transports_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      );
+      CREATE TABLE sessions (
+        token_hash TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

@@ -1,5 +1,5 @@
 {
-  "name": "debug-agent",
+  "name": "tracewise",
   "version": "0.1.0",
   "description": "Personal project-scoped debugging agents with RCA, on Claude Code",
   "scripts": {
@@ -16,7 +16,12 @@
     "build": "npm run web:build",
     "dev": "concurrently -k -n server,web \"npm run server\" \"npm run web:dev\"",
     "size": "vite build && tsx scripts/check-bundle.ts",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "account:reset": "tsx scripts/account-reset.ts",
+    "service:install": "npm run web:build && tsx scripts/service.ts install",
+    "service:restart": "npm run web:build && tsx scripts/service.ts restart",
+    "service:uninstall": "tsx scripts/service.ts uninstall",
+    "service:status": "tsx scripts/service.ts status"
   },
   "type": "module",
   "dependencies": {
@@ -25,6 +30,8 @@
     "@floating-ui/react-dom": "^2.1.9",
     "@hookform/resolvers": "^5.9.1",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "@simplewebauthn/browser": "^13.3.0",
+    "@simplewebauthn/server": "^13.3.3",
     "@slack/bolt": "^5.1.0",
     "@tanstack/react-query": "^5.104.3",
     "@tanstack/react-router": "^1.170.44",

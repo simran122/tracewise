@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { TEST_USER } from "../support/auth.js";
 import { sampleShopProject } from "../support/sample-shop-run.js";
 import { sampleRca } from "../support/samples.js";
 
@@ -8,7 +9,10 @@ const AXE = fileURLToPath(import.meta.resolve("axe-core/axe.min.js"));
 const AXE_RUN = `axe.run(document).then((r) => r.violations.map((v) => v.id + ": " + v.nodes.map((n) => JSON.stringify(n.target)).join(" ")))`;
 
 const signIn = async (page: Page): Promise<void> => {
-  await page.goto("/#token=e2e-token");
+  await page.goto("/");
+  await page.getByLabel("Username").fill(TEST_USER.username);
+  await page.getByLabel("Password").fill(TEST_USER.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
 };
 
@@ -23,10 +27,53 @@ const startRun = async (page: Page, problem: string): Promise<void> => {
 
 const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
 
-test("signs in from the server's link and removes the token from the address bar", async ({ page }) => {
+test("signs in with the password, rejects a wrong one, and signs out", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Username").fill(TEST_USER.username);
+  await page.getByLabel("Password").fill("not my password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("didn't match");
+
   await signIn(page);
-  expect(page.url()).not.toContain("token");
-  await expect(page.getByText("Sample Shop").first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+});
+
+test("adds Touch ID in Settings and signs in with it", async ({ page }) => {
+  // Chrome's virtual authenticator stands in for Touch ID: a platform authenticator with user verification.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+
+  await signIn(page);
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Add Touch ID" }).click();
+  await expect(page.getByText("This Mac", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign in with Touch ID" }).click();
+  // Signed in again, on the page we were on, and the passkey records its use.
+  await expect(page.getByText("Signed in as simran")).toBeVisible();
+  await expect(page.getByText(/used now/)).toBeVisible();
+
+  // Leave the account as other tests expect it.
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Remove This Mac" }).click();
+  await expect(page.getByRole("button", { name: "Add Touch ID" })).toBeVisible();
 });
 
 test("asks about the sandbox, waits for approval, and delivers the RCA; then the Lead answers in chat", async ({

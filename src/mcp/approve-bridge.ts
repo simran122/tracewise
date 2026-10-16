@@ -1,6 +1,6 @@
 /**
  * Stdio MCP server that Claude Code calls for every permission prompt (`--permission-prompt-tool`).
- * It forwards the prompt to the Debug Agent server and returns the decision. It holds no secrets: only the
+ * It forwards the prompt to the Tracewise server and returns the decision. It holds no secrets: only the
  * server URL and this session's token, and the server decides everything.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
