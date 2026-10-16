@@ -29,7 +29,9 @@ class FakeCoroot {
   async stop(): Promise<void> {
     await Promise.all([...this.sessions.values()].map((t) => t.close()));
     await new Promise<void>((resolve) => {
-      this.server?.close(() => { resolve(); });
+      this.server?.close(() => {
+        resolve();
+      });
     });
   }
 

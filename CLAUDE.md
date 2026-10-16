@@ -12,6 +12,7 @@ Personal, project-scoped debugging app that drives the headless Claude Code CLI 
 - **Never** put secrets in argv, env, files, logs, events, or tool output (PLAN §9.5).
 - **Never** let agents write to Jira without an explicit user approval (PLAN §9.3).
 - Imports use `.js` suffixes (NodeNext ESM).
+- **No deprecated APIs** (functions, options, packages, Sass features, Node APIs). Check the library's current docs (Context7) before using an API and use its replacement. `@typescript-eslint/no-deprecated` is on for every file, including `eslint.config.js`; never disable it. Deprecation warnings from the build, tests or server log count as failures to fix.
 - The app will also run in Docker (PLAN §19): keep Mac-only things (Keychain, launchd, Claude in Chrome, `open`) behind interfaces (`SecretStore`, `BrowserPolicy`, …), and take every path and host from config, never `os.homedir()` or literals.
 
 ## Commands

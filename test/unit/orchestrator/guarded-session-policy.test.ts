@@ -51,7 +51,10 @@ describe("GuardedSessionPolicy", () => {
     };
     const token = config.mcpServers["dbg-bridge"]?.env["DBG_SESSION_TOKEN"] ?? "";
     // dbg-data uses the same session token and only knows the server URL: no secrets in the config.
-    expect(config.mcpServers["dbg-data"]?.env).toEqual({ DBG_INTERNAL_URL: "http://127.0.0.1:4317", DBG_SESSION_TOKEN: token });
+    expect(config.mcpServers["dbg-data"]?.env).toEqual({
+      DBG_INTERNAL_URL: "http://127.0.0.1:4317",
+      DBG_SESSION_TOKEN: token,
+    });
     expect(valueAfter(process.args, "--allowedTools")).toContain("mcp__dbg-data__data_sources_list");
     expect(registry.resolve(token)).toMatchObject({
       runId: "run-1",

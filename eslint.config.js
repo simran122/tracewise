@@ -1,9 +1,10 @@
 import js from "@eslint/js";
+import { defineConfig } from "eslint/config";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
-export default tseslint.config(
+export default defineConfig(
   // public/ holds static files the dashboard serves as-is (favicon, boot script).
   { ignores: ["dist/**", "node_modules/**", "test/fixtures/**", "docs/**", "src/web/public/**"] },
   js.configs.recommended,
@@ -11,7 +12,11 @@ export default tseslint.config(
   ...tseslint.configs.stylisticTypeChecked,
   {
     languageOptions: {
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+      // This file is linted with types too, so deprecated APIs are caught everywhere (no-deprecated).
+      parserOptions: {
+        projectService: { allowDefaultProject: ["eslint.config.js"] },
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
@@ -34,10 +39,6 @@ export default tseslint.config(
       // Event handlers returning promises are fine in React (mutations); everything else stays strict.
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
     },
-  },
-  {
-    files: ["eslint.config.js"],
-    extends: [tseslint.configs.disableTypeChecked],
   },
   {
     files: ["src/cli/**"],
