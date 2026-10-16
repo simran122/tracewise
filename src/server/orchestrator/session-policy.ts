@@ -1,0 +1,92 @@
+import type { ClaudeCommandBuilder } from "../claude/session-spec.js";
+import type { EventSource } from "../domain/run/run-events.js";
+import type { Run } from "../domain/run/run.js";
+
+export interface SessionPolicyContext {
+  readonly run: Run;
+  readonly source: EventSource;
+}
+
+/**
+ * Strategy: decides permissions, tools and isolation for one Claude Code session.
+ * `ReadOnlyInvestigationPolicy` (CLI, no server) and `GuardedSessionPolicy` (server, approvals) implement it.
+ */
+export interface SessionPolicy {
+  apply(builder: ClaudeCommandBuilder, context: SessionPolicyContext): ClaudeCommandBuilder;
+}
+
+/** Read-only investigation tools that never need approval (CLI policy). */
+export const READ_ONLY_TOOLS = [
+  "Read",
+  "Grep",
+  "Glob",
+  "ToolSearch",
+  "Bash(git log:*)",
+  "Bash(git show:*)",
+  "Bash(git diff:*)",
+  "Bash(git blame:*)",
+  "Bash(git status:*)",
+  "Bash(ls:*)",
+  "Bash(wc:*)",
+  "WebSearch",
+] as const;
+
+/**
+ * Always denied by Claude Code itself, before our chain is even asked (defence in depth for PLAN §9.2):
+ * remote access, raw network tools, secret stores, environment dumps, debuggers.
+ */
+export const ALWAYS_DENIED_TOOLS = [
+  "Bash(curl:*)",
+  "Bash(wget:*)",
+  "Bash(ssh:*)",
+  "Bash(scp:*)",
+  "Bash(sftp:*)",
+  "Bash(rsync:*)",
+  "Bash(security:*)",
+  "Bash(env:*)",
+  "Bash(printenv:*)",
+  "Bash(lldb:*)",
+  "Bash(dtrace:*)",
+] as const;
+
+/**
+ * Claude Code permission deny rules (passed via --settings). They also cover actions Claude Code would
+ * otherwise auto-approve without asking our chain, such as reads it considers safe.
+ */
+export const SECRET_DENY_RULES = [
+  "Read(~/.ssh/**)",
+  "Read(~/.debug-agent/**)",
+  "Read(~/.aws/**)",
+  "Read(~/.kube/**)",
+  "Read(~/.docker/config.json)",
+  "Read(~/Library/Keychains/**)",
+  "Read(~/.netrc)",
+  "Read(~/.npmrc)",
+  "Read(~/.claude.json)",
+  "Read(**/.env)",
+  "Read(**/.env.*)",
+  "Read(**/*.pem)",
+  "Read(**/*.key)",
+  "Edit(~/.ssh/**)",
+  "Edit(~/.debug-agent/**)",
+] as const;
+
+const WRITE_TOOLS = ["Edit", "Write", "NotebookEdit"] as const;
+
+/** CLI policy (no server, no approvals): investigation only, anything outside the allowlist is denied silently. */
+export class ReadOnlyInvestigationPolicy implements SessionPolicy {
+  apply(builder: ClaudeCommandBuilder, context: SessionPolicyContext): ClaudeCommandBuilder {
+    return builder
+      .permissions({
+        mode: "manual",
+        allowedTools: READ_ONLY_TOOLS,
+        disallowedTools: [...ALWAYS_DENIED_TOOLS, "WebFetch", ...WRITE_TOOLS],
+        prompts: "none",
+      })
+      .deny(SECRET_DENY_RULES)
+      .settingSources(["project"])
+      .mcpConfigs([], true)
+      .sandbox(context.run.request.sandbox)
+      .chrome(false);
+  }
+}

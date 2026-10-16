@@ -1,0 +1,107 @@
+import type { Observer } from "../server/core/event-bus.js";
+import type {
+  AgentMessageSent,
+  AgentText,
+  ApprovalRequested,
+  ApprovalResolved,
+  InvestigationCompleted,
+  InvestigationFailed,
+  InvestigationStarted,
+  PermissionDenied,
+  RcaReady,
+  RunEvent,
+  RunEventVisitor,
+  RunFailed,
+  RunStatusChanged,
+  SessionCompleted,
+  SessionStarted,
+  ToolCallCompleted,
+  ToolCallRequested,
+  UsageLimitObserved,
+} from "../server/domain/run/run-events.js";
+
+const oneLine = (text: string, max = 160): string => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+};
+
+const percent = (value: number): string => `${Math.round(value * 100)}%`;
+
+/** Visitor: one terminal line per event, prefixed by its lane (run / triage / repo id / rca). */
+export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer<RunEvent> {
+  constructor(private readonly write: (line: string) => void) {}
+
+  notify(event: RunEvent): void {
+    const line = event.accept(this);
+    if (line === null) return;
+    const lane = event.source.repoId ?? event.source.phase;
+    this.write(`${event.at.toISOString().slice(11, 19)} [${lane}] ${line}`);
+  }
+
+  visitRunStatusChanged(event: RunStatusChanged): string {
+    return `● status → ${event.status}`;
+  }
+
+  visitSessionStarted(event: SessionStarted): string {
+    return `session ${event.sessionId.slice(0, 8)} (${event.model}) in ${event.cwd}`;
+  }
+
+  visitAgentText(event: AgentText): string {
+    return `💬 ${oneLine(event.text)}`;
+  }
+
+  visitToolCallRequested(event: ToolCallRequested): string {
+    return `▸ ${event.toolName} ${oneLine(JSON.stringify(event.input), 120)}`;
+  }
+
+  visitToolCallCompleted(event: ToolCallCompleted): string | null {
+    return event.isError ? `  ✗ ${oneLine(event.summary, 120)}` : null;
+  }
+
+  visitPermissionDenied(event: PermissionDenied): string {
+    return `⛔ denied ${event.toolName}`;
+  }
+
+  visitUsageLimitObserved(event: UsageLimitObserved): string | null {
+    if (!event.fiveHour) return null;
+    return `usage 5h ${percent(event.fiveHour.utilization)}${event.sevenDay ? ` · 7d ${percent(event.sevenDay.utilization)}` : ""} (${event.status})`;
+  }
+
+  visitSessionCompleted(event: SessionCompleted): string {
+    return `session done: ${event.numTurns} turns, ${Math.round(event.durationMs / 1000)}s${event.isError ? " (error)" : ""}`;
+  }
+
+  visitInvestigationStarted(event: InvestigationStarted): string {
+    return `🔎 ${event.specialist} — ${oneLine(event.focus)}`;
+  }
+
+  visitInvestigationCompleted(event: InvestigationCompleted): string {
+    return `✓ findings: ${oneLine(event.summary)}`;
+  }
+
+  visitInvestigationFailed(event: InvestigationFailed): string {
+    return `✗ investigation failed: ${oneLine(event.reason)}`;
+  }
+
+  visitRcaReady(event: RcaReady): string {
+    return `📄 RCA ready: ${event.report.title} (confidence ${event.report.confidence})`;
+  }
+
+  visitRunFailed(event: RunFailed): string {
+    return `✗ run ended: ${oneLine(event.reason)}`;
+  }
+
+  visitApprovalRequested(event: ApprovalRequested): string {
+    return `⏸ needs approval: ${event.toolName} — ${oneLine(event.reason)}`;
+  }
+
+  visitApprovalResolved(event: ApprovalResolved): string {
+    return `${event.decision === "approved" ? "✓" : "✗"} approval ${event.decision}${event.note ? `: ${oneLine(event.note)}` : ""}`;
+  }
+
+  visitAgentMessageSent(event: AgentMessageSent): string {
+    const who = (p: AgentMessageSent["from"]): string =>
+      p.role === "lead" ? "Lead" : `${p.agent}${p.repoId ? `@${p.repoId}` : ""}`;
+    return `✉ ${who(event.from)} → ${who(event.to)}: ${oneLine(event.text)}`;
+  }
+}

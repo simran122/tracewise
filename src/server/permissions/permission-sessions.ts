@@ -1,0 +1,48 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { RunMode } from "../../shared/constants.js";
+import type { EventSource } from "../domain/run/run-events.js";
+import type { EnvironmentProfile } from "../environment/environment-profile.js";
+
+/** Everything a permission prompt from one Claude Code session is judged against. */
+export interface SessionPermissionContext {
+  readonly runId: string;
+  readonly source: EventSource;
+  readonly mode: RunMode;
+  readonly environment: EnvironmentProfile;
+  readonly repoPaths: readonly string[];
+  readonly trustedDocDomains: readonly string[];
+}
+
+interface Entry {
+  readonly token: Buffer;
+  readonly context: SessionPermissionContext;
+}
+
+/**
+ * Issues one random token per Claude Code session. The approval bridge presents it, so the app knows which run,
+ * phase, and repo a permission prompt came from. Tokens die with their run.
+ */
+export class PermissionSessionRegistry {
+  private readonly entries = new Map<string, Entry>();
+
+  register(context: SessionPermissionContext): string {
+    const token = randomBytes(32).toString("hex");
+    this.entries.set(token.slice(0, 16), { token: Buffer.from(token), context });
+    return token;
+  }
+
+  resolve(token: string): SessionPermissionContext | null {
+    const entry = this.entries.get(token.slice(0, 16));
+    if (!entry) return null;
+    const presented = Buffer.from(token);
+    return presented.length === entry.token.length && timingSafeEqual(presented, entry.token)
+      ? entry.context
+      : null;
+  }
+
+  revokeRun(runId: string): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.context.runId === runId) this.entries.delete(key);
+    }
+  }
+}

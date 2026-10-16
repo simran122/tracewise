@@ -1,0 +1,127 @@
+import { z } from "zod";
+import { RUN_PHASES, SPECIALIST_NAMES } from "../constants.js";
+import { rcaReportSchema } from "./rca.js";
+
+/** Wire format of run events: stored in SQLite, streamed over SSE, rendered by the UI. One schema for all (DRY). */
+
+export const runStatusSchema = z.enum([
+  "queued",
+  "awaitingSandboxChoice",
+  "triage",
+  "repoInvestigation",
+  "rcaSynthesis",
+  "awaitingApproval",
+  "awaitingUserReply",
+  "pausedForUsageLimit",
+  "succeeded",
+  "failed",
+  "stopped",
+  "timedOut",
+]);
+
+const base = {
+  runId: z.string(),
+  at: z.string(),
+  phase: z.enum([...RUN_PHASES, "run"]),
+  repoId: z.string().optional(),
+};
+
+const usageWindow = z.strictObject({ utilization: z.number(), resetsAt: z.string() }).nullable();
+
+const participantSchema = z.strictObject({
+  role: z.enum(["lead", "specialist"]),
+  agent: z.string(),
+  repoId: z.string().nullable(),
+});
+
+export const approvalDecisionSchema = z.enum(["approved", "denied", "expired"]);
+
+export const runEventDtoSchema = z.discriminatedUnion("type", [
+  z.strictObject({ ...base, type: z.literal("status"), status: runStatusSchema }),
+  z.strictObject({
+    ...base,
+    type: z.literal("sessionStarted"),
+    sessionId: z.string(),
+    model: z.string(),
+    cwd: z.string(),
+  }),
+  z.strictObject({ ...base, type: z.literal("agentText"), text: z.string() }),
+  z.strictObject({
+    ...base,
+    type: z.literal("toolCall"),
+    toolUseId: z.string(),
+    toolName: z.string(),
+    input: z.record(z.string(), z.unknown()),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("toolResult"),
+    toolUseId: z.string(),
+    isError: z.boolean(),
+    summary: z.string(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("permissionDenied"),
+    toolName: z.string(),
+    toolUseId: z.string(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("usage"),
+    status: z.string(),
+    resetsAt: z.string().nullable(),
+    fiveHour: usageWindow,
+    sevenDay: usageWindow,
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("sessionCompleted"),
+    sessionId: z.string(),
+    numTurns: z.number(),
+    isError: z.boolean(),
+    durationMs: z.number(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("investigationStarted"),
+    specialist: z.enum(SPECIALIST_NAMES),
+    focus: z.string(),
+  }),
+  z.strictObject({ ...base, type: z.literal("investigationCompleted"), summary: z.string() }),
+  z.strictObject({ ...base, type: z.literal("investigationFailed"), reason: z.string() }),
+  z.strictObject({ ...base, type: z.literal("rcaReady"), report: rcaReportSchema }),
+  z.strictObject({ ...base, type: z.literal("runFailed"), reason: z.string() }),
+  z.strictObject({
+    ...base,
+    type: z.literal("approvalRequested"),
+    approvalId: z.string(),
+    toolName: z.string(),
+    input: z.record(z.string(), z.unknown()),
+    reason: z.string(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("approvalResolved"),
+    approvalId: z.string(),
+    decision: approvalDecisionSchema,
+    note: z.string().nullable(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("agentMessage"),
+    from: participantSchema,
+    to: participantSchema,
+    text: z.string(),
+  }),
+]);
+
+export const storedRunEventSchema = z.strictObject({
+  seq: z.number().int().positive(),
+  event: runEventDtoSchema,
+});
+
+export type RunStatusDto = z.infer<typeof runStatusSchema>;
+export type RunEventDto = z.infer<typeof runEventDtoSchema>;
+export type StoredRunEvent = z.infer<typeof storedRunEventSchema>;
+export type ApprovalDecisionDto = z.infer<typeof approvalDecisionSchema>;

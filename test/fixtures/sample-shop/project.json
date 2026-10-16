@@ -1,0 +1,26 @@
+{
+  "id": "sample-shop",
+  "name": "Sample Shop",
+  "jiraProjectKey": "SHOP",
+  "repos": [
+    {
+      "id": "shop-web",
+      "name": "Shop Web",
+      "role": "frontend",
+      "stack": "react",
+      "localPath": "shop-web",
+      "primary": true
+    },
+    { "id": "shop-api", "name": "Shop API", "role": "backend", "stack": "node", "localPath": "shop-api" }
+  ],
+  "environments": [
+    {
+      "kind": "local",
+      "access": "readWrite",
+      "deployments": [
+        { "repoId": "shop-web", "url": "http://localhost:5173" },
+        { "repoId": "shop-api", "url": "http://localhost:3000" }
+      ]
+    }
+  ]
+}

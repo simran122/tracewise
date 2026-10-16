@@ -1,0 +1,245 @@
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { FastifyInstance } from "fastify";
+import { AgentCatalog } from "./agents/agent-catalog.js";
+import { PhasePromptFactory } from "./agents/phase-prompts.js";
+import { CommandBus } from "./application/command-bus.js";
+import { DebugAgentFacade } from "./application/debug-agent-facade.js";
+import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
+import { RunManager } from "./application/run-manager.js";
+import {
+  LoggingSessionRunner,
+  TimeoutSessionRunner,
+  ToolCallLimitSessionRunner,
+} from "./claude/session-runner-decorators.js";
+import { ClaudeSessionRunner, type SessionRunner } from "./claude/session-runner.js";
+import { type AppConfig, loadAppConfig } from "./core/config.js";
+import { EventBus } from "./core/event-bus.js";
+import { JsonLogger, type LogSink, type Logger } from "./core/logger.js";
+import { NodeProcessLauncher, type ProcessLauncher } from "./core/process.js";
+import { type Clock, type IdGenerator, SystemClock, UuidGenerator } from "./core/system.js";
+import type { RunEvent } from "./domain/run/run-events.js";
+import { buildHttpApp } from "./http/app.js";
+import { ProjectFileLoader } from "./infrastructure/project-file-loader.js";
+import {
+  type BridgeLaunch,
+  GuardedSessionPolicy,
+  RunWorkspaces,
+} from "./orchestrator/guarded-session-policy.js";
+import { RunOrchestrator } from "./orchestrator/run-orchestrator.js";
+import { ReadOnlyInvestigationPolicy, type SessionPolicy } from "./orchestrator/session-policy.js";
+import { StructuredSessionExecutor } from "./orchestrator/structured-session.js";
+import { ApprovalBroker } from "./permissions/approval-broker.js";
+import { PermissionGate } from "./permissions/permission-gate.js";
+import { PermissionSessionRegistry } from "./permissions/permission-sessions.js";
+import { Database } from "./persistence/database.js";
+import { AuditLog, ProjectStore, RunEventLog, RunStore, SqliteApprovalStore } from "./persistence/stores.js";
+import { MarkdownRcaRenderer } from "./reporting/markdown-rca-renderer.js";
+
+export interface ContainerOptions {
+  readonly env: NodeJS.ProcessEnv;
+  readonly logSink: LogSink;
+  /** Test seams. */
+  readonly launcher?: ProcessLauncher;
+  readonly clock?: Clock;
+  readonly ids?: IdGenerator;
+  readonly databasePath?: string;
+  readonly bootToken?: string;
+}
+
+interface Core {
+  readonly config: AppConfig;
+  readonly logger: Logger;
+  readonly clock: Clock;
+  readonly ids: IdGenerator;
+  readonly events: EventBus<RunEvent>;
+  readonly sessions: SessionRunner;
+}
+
+const buildCore = (options: ContainerOptions): Core => {
+  const config = loadAppConfig(options.env);
+  const logger = new JsonLogger(options.logSink, config.logLevel);
+  const clock = options.clock ?? new SystemClock();
+  const sessions: SessionRunner = new LoggingSessionRunner(
+    new TimeoutSessionRunner(
+      new ToolCallLimitSessionRunner(
+        new ClaudeSessionRunner(
+          config,
+          options.launcher ?? new NodeProcessLauncher(),
+          clock,
+          logger,
+          options.env,
+        ),
+      ),
+    ),
+    logger,
+  );
+  return {
+    config,
+    logger,
+    clock,
+    ids: options.ids ?? new UuidGenerator(),
+    events: new EventBus<RunEvent>(logger),
+    sessions,
+  };
+};
+
+interface AgentParts {
+  readonly prompts: PhasePromptFactory;
+  readonly catalog: AgentCatalog;
+  readonly structured: StructuredSessionExecutor;
+}
+
+const buildAgentParts = (core: Core): AgentParts => {
+  const prompts = new PhasePromptFactory();
+  return {
+    prompts,
+    catalog: new AgentCatalog(),
+    structured: new StructuredSessionExecutor(core.sessions, prompts, core.config.structuredOutputRetries),
+  };
+};
+
+const buildOrchestrator = (core: Core, policy: SessionPolicy, parts: AgentParts): RunOrchestrator =>
+  new RunOrchestrator({
+    structured: parts.structured,
+    catalog: parts.catalog,
+    prompts: parts.prompts,
+    policy,
+    events: core.events,
+    clock: core.clock,
+    ids: core.ids,
+    logger: core.logger,
+    config: core.config,
+  });
+
+// ------------------------------------------------------------------ CLI (no server, read-only)
+
+export interface CliContainer {
+  readonly config: AppConfig;
+  readonly logger: Logger;
+  readonly events: EventBus<RunEvent>;
+  readonly orchestrator: RunOrchestrator;
+  readonly projects: ProjectFileLoader;
+  readonly markdown: MarkdownRcaRenderer;
+}
+
+/** Composition root for the CLI: investigation-only runs, no approvals. */
+export const createContainer = (options: ContainerOptions): CliContainer => {
+  const core = buildCore(options);
+  return {
+    config: core.config,
+    logger: core.logger,
+    events: core.events,
+    orchestrator: buildOrchestrator(core, new ReadOnlyInvestigationPolicy(), buildAgentParts(core)),
+    projects: new ProjectFileLoader(),
+    markdown: new MarkdownRcaRenderer(),
+  };
+};
+
+// ------------------------------------------------------------------ server (approvals, SQLite, HTTP)
+
+export interface ServerContainer {
+  readonly config: AppConfig;
+  readonly logger: Logger;
+  readonly bootToken: string;
+  readonly http: FastifyInstance;
+  readonly facade: DebugAgentFacade;
+  readonly runs: RunManager;
+  readonly database: Database;
+}
+
+/** The approval bridge runs as `node --import tsx <bridge>`; both paths are absolute so any cwd works. */
+const bridgeLaunch = (): BridgeLaunch => ({
+  command: process.execPath,
+  args: [
+    "--import",
+    import.meta.resolve("tsx/esm"),
+    fileURLToPath(new URL("../mcp/approve-bridge.ts", import.meta.url)),
+  ],
+});
+
+/** Composition root for the server. The only place collaborators are instantiated; singletons live here. */
+export const createServerContainer = (options: ContainerOptions): ServerContainer => {
+  const core = buildCore(options);
+  const { config, logger, clock, ids, events } = core;
+  const database = new Database(options.databasePath ?? join(config.homeDir, "runs.db"));
+  const bootToken = options.bootToken ?? randomBytes(24).toString("base64url");
+
+  const projects = new ProjectStore(database, clock);
+  const runStore = new RunStore(database, clock);
+  const approvalStore = new SqliteApprovalStore(database);
+  const eventLog = new RunEventLog(database, clock);
+  const approvals = new ApprovalBroker(approvalStore, events, ids, clock, config.approvalTimeoutMs);
+  const registry = new PermissionSessionRegistry();
+  const workspaces = new RunWorkspaces();
+  const policy = new GuardedSessionPolicy(registry, workspaces, {
+    bridge: bridgeLaunch(),
+    permissionUrl: `http://127.0.0.1:${config.port}/internal/permission`,
+    trustedDocDomains: config.trustedDocDomains,
+    approvalTimeoutMs: config.approvalTimeoutMs,
+  });
+  const parts = buildAgentParts(core);
+  const inbox = new LeadInbox();
+  let lead: LeadChannel | null = null;
+  const runs = new RunManager(
+    buildOrchestrator(core, policy, parts),
+    runStore,
+    approvals,
+    [
+      (runId) => {
+        registry.revokeRun(runId);
+      },
+      (runId) => {
+        workspaces.release(runId);
+      },
+      (runId) => {
+        lead?.forgetRun(runId);
+      },
+    ],
+    events,
+    clock,
+    logger,
+  );
+  lead = new LeadChannel(
+    runs,
+    inbox,
+    parts.structured,
+    parts.catalog,
+    parts.prompts,
+    policy,
+    events,
+    clock,
+    logger,
+    {
+      questionsPerAgent: config.leadQuestionsPerAgent,
+      sessionLimits: config.sessionLimits.rcaSynthesis,
+    },
+  );
+  events.subscribe(eventLog);
+  events.subscribe(runs);
+
+  const interrupted = runStore.failInterrupted("The app stopped while this run was in progress.");
+  if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
+
+  const facade = new DebugAgentFacade({
+    commands: new CommandBus(new AuditLog(database, clock), logger),
+    runs,
+    runStore,
+    projects,
+    approvals,
+    approvalStore,
+    events: eventLog,
+    gate: new PermissionGate(approvals),
+    sessions: registry,
+    lead,
+    defaultModel: config.defaultModel,
+  });
+  const origins = [
+    `http://127.0.0.1:${config.port}`,
+    `http://localhost:${config.port}`,
+    "http://localhost:5173",
+  ];
+  const http = buildHttpApp({ facade, bootToken, allowedOrigins: origins, logger });
+  return { config, logger, bootToken, http, facade, runs, database };
+};

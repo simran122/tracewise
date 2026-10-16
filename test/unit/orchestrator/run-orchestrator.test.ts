@@ -1,0 +1,214 @@
+import { describe, expect, it } from "vitest";
+import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../../src/shared/constants.js";
+import { AgentCatalog } from "../../../src/server/agents/agent-catalog.js";
+import { PhasePromptFactory } from "../../../src/server/agents/phase-prompts.js";
+import type { SessionSpec } from "../../../src/server/claude/session-spec.js";
+import { RunStoppedError, SessionLimitExceededError } from "../../../src/server/core/errors.js";
+import { EventBus } from "../../../src/server/core/event-bus.js";
+import {
+  InvestigationFailed,
+  RcaReady,
+  type RunEvent,
+  RunStatusChanged,
+} from "../../../src/server/domain/run/run-events.js";
+import type { RunRequest } from "../../../src/server/domain/run/run-request.js";
+import { RunOrchestrator } from "../../../src/server/orchestrator/run-orchestrator.js";
+import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
+import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
+import {
+  FixedClock,
+  type ScriptedTurn,
+  ScriptedSessionRunner,
+  SequentialIds,
+  silentLogger,
+} from "../../support/fakes.js";
+import { sampleFindings, sampleRca, sampleRequest, sampleTriagePlan } from "../../support/samples.js";
+
+type Script = (spec: SessionSpec, index: number) => ScriptedTurn | Error;
+
+/** The fake answers as whichever specialist the session was started as, like the real CLI. */
+const specialistOf = (spec: SessionSpec): SpecialistName =>
+  SPECIALIST_NAMES.find((name) => name === spec.agent) ?? "dbg-debugger";
+
+const happyScript: Script = (spec) => {
+  if (spec.agent === TRIAGE_AGENT_NAME && spec.resumeSessionId === null) {
+    return { structuredOutput: sampleTriagePlan(), sessionId: "triage-session" };
+  }
+  if (spec.agent === TRIAGE_AGENT_NAME) return { structuredOutput: sampleRca() };
+  const repoId = spec.cwd === "/repos/shop-web" ? "shop-web" : "shop-api";
+  return { structuredOutput: sampleFindings(repoId, specialistOf(spec)) };
+};
+
+const setup = (script: Script, retries = 2, crossCheckRounds = 0) => {
+  const runner = new ScriptedSessionRunner(script);
+  const events: RunEvent[] = [];
+  const bus = new EventBus<RunEvent>(silentLogger());
+  bus.subscribe({ notify: (event) => events.push(event) });
+  const prompts = new PhasePromptFactory();
+  const orchestrator = new RunOrchestrator({
+    structured: new StructuredSessionExecutor(runner, prompts, retries),
+    catalog: new AgentCatalog(),
+    prompts,
+    policy: new ReadOnlyInvestigationPolicy(),
+    events: bus,
+    clock: new FixedClock(),
+    ids: new SequentialIds(),
+    logger: silentLogger(),
+    config: {
+      investigationConcurrency: 2,
+      crossCheckRounds,
+      sessionLimits: {
+        triage: { maxToolCalls: 40, timeoutMs: 1000 },
+        repoInvestigation: { maxToolCalls: 80, timeoutMs: 1000 },
+        rcaSynthesis: { maxToolCalls: 15, timeoutMs: 1000 },
+      },
+    },
+  });
+  const execute = (request: RunRequest = sampleRequest(), signal = new AbortController().signal) =>
+    orchestrator.execute(orchestrator.create(request), signal);
+  return { runner, events, execute };
+};
+
+const statuses = (events: readonly RunEvent[]): string[] =>
+  events.filter((e): e is RunStatusChanged => e instanceof RunStatusChanged).map((e) => e.status);
+
+describe("RunOrchestrator", () => {
+  it("runs triage → per-repo investigations in each repo's cwd → RCA synthesis", async () => {
+    const { runner, events, execute } = setup(happyScript);
+    const run = await execute();
+
+    expect(run.status).toBe("succeeded");
+    expect(run.rca?.title).toContain("Cart total");
+    expect(statuses(events)).toEqual(["triage", "repoInvestigation", "rcaSynthesis", "succeeded"]);
+    expect(events.some((e) => e instanceof RcaReady)).toBe(true);
+
+    const [triage, ...rest] = runner.calls.map((call) => call.spec);
+    const synthesis = rest.at(-1);
+    const investigations = rest.slice(0, -1);
+
+    expect(triage).toMatchObject({
+      cwd: "/repos/shop-web",
+      agent: TRIAGE_AGENT_NAME,
+      loadAddDirClaudeMd: true,
+    });
+    expect(triage?.addDirs).toEqual(["/repos/shop-api"]);
+    expect(investigations.map((s) => [s.cwd, s.agent])).toEqual(
+      expect.arrayContaining([
+        ["/repos/shop-web", "dbg-frontend-debugger"],
+        ["/repos/shop-api", "dbg-api-debugger"],
+      ]),
+    );
+    expect(synthesis).toMatchObject({ agent: TRIAGE_AGENT_NAME, resumeSessionId: "triage-session" });
+    expect(runner.calls.every((call) => call.spec.jsonSchema !== null)).toBe(true);
+    expect(runner.calls.every((call) => call.spec.permissionPrompts === "none")).toBe(true);
+  });
+
+  it("asks the same session to correct invalid structured output", async () => {
+    let triageAttempts = 0;
+    const { runner, execute } = setup((spec, index) => {
+      if (spec.agent === TRIAGE_AGENT_NAME && index < 2) {
+        triageAttempts++;
+        return triageAttempts === 1
+          ? {
+              structuredOutput: sampleTriagePlan({
+                assignments: [{ repoId: "ghost", specialist: "dbg-debugger", focus: "x" }],
+              }),
+              sessionId: "triage-session",
+            }
+          : { structuredOutput: sampleTriagePlan(), sessionId: "triage-session" };
+      }
+      return happyScript(spec, index);
+    });
+    const run = await execute();
+
+    expect(run.status).toBe("succeeded");
+    expect(runner.calls[1]?.spec.resumeSessionId).toBe("triage-session");
+    expect(runner.calls[1]?.spec.prompt).toContain('unknown repoId "ghost"');
+  });
+
+  it("fails the run when output stays invalid after the allowed corrections", async () => {
+    const { execute } = setup(() => ({ structuredOutput: { nope: true } }), 1);
+    const run = await execute();
+    expect(run.status).toBe("failed");
+    expect(run.failure).toContain("stayed invalid");
+  });
+
+  it("keeps going when one repo investigation fails and records it as an evidence gap input", async () => {
+    const { runner, events, execute } = setup((spec, index) =>
+      spec.cwd === "/repos/shop-api" && spec.agent !== TRIAGE_AGENT_NAME
+        ? new Error("api session crashed")
+        : happyScript(spec, index),
+    );
+    const run = await execute();
+
+    expect(run.status).toBe("succeeded");
+    expect(run.investigation("shop-api").status).toBe("failed");
+    expect(events.some((e) => e instanceof InvestigationFailed && e.repoId === "shop-api")).toBe(true);
+    expect(runner.calls.at(-1)?.spec.prompt).toContain("shop-api (dbg-api-debugger): api session crashed");
+  });
+
+  it("fails the run when every investigation fails", async () => {
+    const { execute } = setup((spec, index) =>
+      spec.agent === TRIAGE_AGENT_NAME ? happyScript(spec, index) : new Error("down"),
+    );
+    const run = await execute();
+    expect(run.status).toBe("failed");
+    expect(run.failure).toContain("Every repository investigation failed");
+  });
+
+  it("applies a pinned specialist to every assignment", async () => {
+    const { runner, execute } = setup(happyScript);
+    const request = { ...sampleRequest(), pinnedSpecialist: "dbg-debugger" as const };
+    const run = await execute(request);
+    const agents = runner.calls.slice(1, -1).map((call) => call.spec.agent);
+    expect(run.status).toBe("succeeded");
+    expect(agents).toEqual(["dbg-debugger", "dbg-debugger"]);
+  });
+
+  it.each([
+    ["stopped", new RunStoppedError("stopped by user")],
+    ["timedOut", new SessionLimitExceededError("timeout")],
+    ["failed", new Error("unexpected")],
+  ])("ends as %s for the matching triage error", async (status, error) => {
+    const { events, execute } = setup(() => error);
+    const run = await execute();
+    expect(run.status).toBe(status);
+    expect(statuses(events).at(-1)).toBe(status);
+  });
+
+  it("cross-checks through the Lead's brief: each agent resumes its own session and sees only other repos' facts", async () => {
+    const { runner, execute } = setup(happyScript, 2, 1);
+    const run = await execute();
+    expect(run.status).toBe("succeeded");
+    expect(run.brief?.toDto().crossChecked).toBe(true);
+
+    const calls = runner.calls.map((call) => call.spec);
+    const firstRound = calls.filter(
+      (spec) => spec.agent !== TRIAGE_AGENT_NAME && spec.resumeSessionId === null,
+    );
+    const crossChecks = calls.filter(
+      (spec) => spec.agent !== TRIAGE_AGENT_NAME && spec.resumeSessionId !== null,
+    );
+    expect(firstRound).toHaveLength(2);
+    expect(crossChecks).toHaveLength(2);
+
+    // Isolation: the first round never contains another repo's findings.
+    for (const spec of firstRound) expect(spec.prompt).not.toContain("Findings for shop-");
+
+    // Cross-check: own session resumed; brief shows the OTHER repo's facts only.
+    const webCheck = crossChecks.find((spec) => spec.cwd === "/repos/shop-web");
+    const webFirst = firstRound.find((spec) => spec.cwd === "/repos/shop-web");
+    const webFirstIndex = runner.calls.findIndex((c) => c.spec === webFirst);
+    expect(webCheck?.resumeSessionId).toBe(`session-${webFirstIndex + 1}`);
+    expect(webCheck?.prompt).toContain("shop-api:src/file.js:3");
+    expect(webCheck?.prompt).not.toContain("shop-web:src/file.js:3");
+  });
+
+  it("skips the cross-check when it is disabled or not needed", async () => {
+    const { runner, execute } = setup(happyScript, 2, 0);
+    await execute();
+    expect(
+      runner.calls.filter((c) => c.spec.agent !== TRIAGE_AGENT_NAME && c.spec.resumeSessionId !== null),
+    ).toHaveLength(0);
+  });
+});

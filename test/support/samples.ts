@@ -1,0 +1,101 @@
+import type { SpecialistName } from "../../src/shared/constants.js";
+import type { RcaReport, RepoFindings, TriagePlan } from "../../src/shared/schemas/rca.js";
+import { Project } from "../../src/server/domain/project/project.js";
+import { RunRequestBuilder, type RunRequest } from "../../src/server/domain/run/run-request.js";
+
+export const sampleProject = (): Project =>
+  new Project({
+    id: "sample-shop",
+    name: "Sample Shop",
+    repos: [
+      {
+        id: "shop-web",
+        name: "Shop Web",
+        role: "frontend",
+        stack: "react",
+        localPath: "/repos/shop-web",
+        primary: true,
+      },
+      {
+        id: "shop-api",
+        name: "Shop API",
+        role: "backend",
+        stack: "node",
+        localPath: "/repos/shop-api",
+        primary: false,
+      },
+    ],
+    environments: [{ kind: "local", access: "readWrite", deployments: [] }],
+  });
+
+export const sampleRequest = (project: Project = sampleProject()): RunRequest =>
+  new RunRequestBuilder()
+    .forProject(project)
+    .inEnvironment("local")
+    .withProblem("Cart page crashes: Cannot read properties of null (reading 'toFixed')")
+    .usingModel("opus")
+    .build();
+
+export const sampleTriagePlan = (overrides: Partial<TriagePlan> = {}): TriagePlan => ({
+  summary: "Cart total crashes because quote.total is null.",
+  symptomClass: "crash",
+  assignments: [
+    { repoId: "shop-web", specialist: "dbg-frontend-debugger", focus: "What the cart sends and renders" },
+    { repoId: "shop-api", specialist: "dbg-api-debugger", focus: "How /api/orders/quote computes total" },
+  ],
+  hypotheses: ["Request payload does not match the API contract"],
+  evidenceWindow: {},
+  initialEvidence: [],
+  ...overrides,
+});
+
+export const sampleFindings = (repoId: string, specialist: SpecialistName): RepoFindings => ({
+  repoId,
+  specialist,
+  summary: `Findings for ${repoId}`,
+  rootCauseCandidate: { location: `${repoId}:src/file.js:3`, mechanism: "Field name mismatch" },
+  evidence: [
+    { kind: "code", source: repoId, reference: `${repoId}:src/file.js:3`, excerpt: "quantity: line.count" },
+  ],
+  proposedFix: { description: "Send qty", diff: "-quantity\n+qty", verification: ["Quote returns a number"] },
+  ruledOut: [],
+  openQuestions: [],
+  confidence: "high",
+});
+
+export const sampleRca = (overrides: Partial<RcaReport> = {}): RcaReport => ({
+  title: "Cart total crashes: frontend sends quantity, API expects qty",
+  summary:
+    "The web client sends `quantity`; the API multiplies by `qty`, gets NaN, which serializes to null.",
+  impact: { environment: "local", affected: "Every cart quote", severity: "sev2" },
+  timeline: [{ event: "User opens cart; quote request sent with quantity" }],
+  reproduction: { steps: ["Add an item to the cart", "Open the cart"] },
+  evidence: [
+    {
+      kind: "code",
+      source: "shop-web",
+      reference: "shop-web:src/api/quote.js:6",
+      excerpt: "quantity: line.count,",
+    },
+  ],
+  rootCause: { location: "shop-web:src/api/quote.js:6", mechanism: "Violates the documented `qty` contract" },
+  contributingFactors: ["API does not validate qty"],
+  fix: {
+    status: "proposed",
+    changes: [
+      {
+        repoId: "shop-web",
+        description: "Rename to qty",
+        diff: "-      quantity: line.count,\n+      qty: line.count,",
+      },
+    ],
+    verification: ["Quote total is a number"],
+  },
+  prevention: ["Validate request bodies in the API"],
+  related: [],
+  ruledOut: [{ hypothesis: "Pricing arithmetic bug", how: "calculateTotal is correct for valid input" }],
+  evidenceGaps: [],
+  confidence: "high",
+  openQuestions: [],
+  ...overrides,
+});

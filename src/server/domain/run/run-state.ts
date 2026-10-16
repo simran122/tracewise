@@ -1,0 +1,193 @@
+import { IllegalStateTransitionError } from "../../core/errors.js";
+
+export type RunStatus =
+  | "queued"
+  | "awaitingSandboxChoice"
+  | "triage"
+  | "repoInvestigation"
+  | "rcaSynthesis"
+  | "awaitingApproval"
+  | "awaitingUserReply"
+  | "pausedForUsageLimit"
+  | "succeeded"
+  | "failed"
+  | "stopped"
+  | "timedOut";
+
+/**
+ * State pattern. Each state implements only the transitions it allows;
+ * everything else throws {@link IllegalStateTransitionError}.
+ */
+export abstract class RunState {
+  abstract readonly status: RunStatus;
+  readonly isTerminal: boolean = false;
+
+  requestSandboxChoice(): RunState {
+    return this.illegal("ask for the sandbox choice");
+  }
+
+  startTriage(): RunState {
+    return this.illegal("start triage");
+  }
+
+  beginInvestigation(): RunState {
+    return this.illegal("begin repo investigation");
+  }
+
+  beginSynthesis(): RunState {
+    return this.illegal("begin RCA synthesis");
+  }
+
+  succeed(): RunState {
+    return this.illegal("succeed");
+  }
+
+  awaitApproval(): RunState {
+    return this.illegal("wait for approval");
+  }
+
+  awaitUserReply(): RunState {
+    return this.illegal("wait for a reply");
+  }
+
+  pauseForUsageLimit(): RunState {
+    return this.illegal("pause for the usage limit");
+  }
+
+  resume(): RunState {
+    return this.illegal("resume");
+  }
+
+  fail(): RunState {
+    return this.illegal("fail");
+  }
+
+  stop(): RunState {
+    return this.illegal("stop");
+  }
+
+  timeOut(): RunState {
+    return this.illegal("time out");
+  }
+
+  protected illegal(action: string): never {
+    throw new IllegalStateTransitionError(this.status, action);
+  }
+}
+
+/** Any state that can still end abnormally. */
+abstract class LiveState extends RunState {
+  override fail(): RunState {
+    return new FailedState();
+  }
+
+  override stop(): RunState {
+    return new StoppedState();
+  }
+
+  override timeOut(): RunState {
+    return new TimedOutState();
+  }
+}
+
+/** A working phase that can be suspended and later resumed into itself. */
+abstract class WorkingState extends LiveState {
+  override awaitApproval(): RunState {
+    return new AwaitingApprovalState(this);
+  }
+
+  override awaitUserReply(): RunState {
+    return new AwaitingUserReplyState(this);
+  }
+
+  override pauseForUsageLimit(): RunState {
+    return new PausedForUsageLimitState(this);
+  }
+}
+
+/** A suspension that returns to the phase it interrupted. */
+abstract class SuspendedState extends LiveState {
+  constructor(private readonly interrupted: WorkingState) {
+    super();
+  }
+
+  override resume(): RunState {
+    return this.interrupted;
+  }
+}
+
+abstract class TerminalState extends RunState {
+  override readonly isTerminal: boolean = true;
+}
+
+export class QueuedState extends LiveState {
+  readonly status = "queued";
+
+  override requestSandboxChoice(): RunState {
+    return new AwaitingSandboxChoiceState();
+  }
+
+  override startTriage(): RunState {
+    return new TriageState();
+  }
+}
+
+export class AwaitingSandboxChoiceState extends LiveState {
+  readonly status = "awaitingSandboxChoice";
+
+  override startTriage(): RunState {
+    return new TriageState();
+  }
+}
+
+export class TriageState extends WorkingState {
+  readonly status = "triage";
+
+  override beginInvestigation(): RunState {
+    return new RepoInvestigationState();
+  }
+}
+
+export class RepoInvestigationState extends WorkingState {
+  readonly status = "repoInvestigation";
+
+  override beginSynthesis(): RunState {
+    return new RcaSynthesisState();
+  }
+}
+
+export class RcaSynthesisState extends WorkingState {
+  readonly status = "rcaSynthesis";
+
+  override succeed(): RunState {
+    return new SucceededState();
+  }
+}
+
+export class AwaitingApprovalState extends SuspendedState {
+  readonly status = "awaitingApproval";
+}
+
+export class AwaitingUserReplyState extends SuspendedState {
+  readonly status = "awaitingUserReply";
+}
+
+export class PausedForUsageLimitState extends SuspendedState {
+  readonly status = "pausedForUsageLimit";
+}
+
+export class SucceededState extends TerminalState {
+  readonly status = "succeeded";
+}
+
+export class FailedState extends TerminalState {
+  readonly status = "failed";
+}
+
+export class StoppedState extends TerminalState {
+  readonly status = "stopped";
+}
+
+export class TimedOutState extends TerminalState {
+  readonly status = "timedOut";
+}

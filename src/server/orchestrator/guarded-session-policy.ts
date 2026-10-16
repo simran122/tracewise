@@ -1,0 +1,116 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { TRIAGE_AGENT_NAME } from "../../shared/constants.js";
+import type { ClaudeCommandBuilder } from "../claude/session-spec.js";
+import { environmentProfile } from "../environment/environment-profile.js";
+import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
+import {
+  ALWAYS_DENIED_TOOLS,
+  SECRET_DENY_RULES,
+  type SessionPolicy,
+  type SessionPolicyContext,
+} from "./session-policy.js";
+
+export interface BridgeLaunch {
+  readonly command: string;
+  readonly args: readonly string[];
+}
+
+export interface GuardedPolicyOptions {
+  readonly bridge: BridgeLaunch;
+  /** URL of the server's internal permission endpoint. */
+  readonly permissionUrl: string;
+  readonly trustedDocDomains: readonly string[];
+  /** How long one approval may wait; the MCP tool timeout is set above it. */
+  readonly approvalTimeoutMs: number;
+}
+
+const BRIDGE_SERVER = "dbg-bridge";
+export const APPROVE_TOOL = `mcp__${BRIDGE_SERVER}__approve`;
+export const ASK_LEAD_TOOL = `mcp__${BRIDGE_SERVER}__ask_lead`;
+export const CHECK_MESSAGES_TOOL = `mcp__${BRIDGE_SERVER}__check_lead_messages`;
+const LEAD_TOOLS = [ASK_LEAD_TOOL, CHECK_MESSAGES_TOOL] as const;
+
+/**
+ * Per-run private folder (0700) for session MCP configs. Paths stay short: macOS limits socket paths,
+ * and these files may later sit beside the secret broker's socket (spike #3).
+ */
+export class RunWorkspaces {
+  private readonly dirs = new Map<string, string>();
+
+  dirFor(runId: string): string {
+    const existing = this.dirs.get(runId);
+    if (existing) return existing;
+    const dir = mkdtempSync(join(tmpdir(), "dbg-"));
+    this.dirs.set(runId, dir);
+    return dir;
+  }
+
+  writeJson(runId: string, name: string, content: unknown): string {
+    const path = join(this.dirFor(runId), name);
+    writeFileSync(path, JSON.stringify(content), { mode: 0o600 });
+    return path;
+  }
+
+  release(runId: string): void {
+    const dir = this.dirs.get(runId);
+    if (!dir) return;
+    rmSync(dir, { recursive: true, force: true });
+    this.dirs.delete(runId);
+  }
+}
+
+/**
+ * Server policy: every permission prompt goes through the app's chain via the approval bridge.
+ * Claude Code's own deny rules and disallowed tools stay in place as a second layer.
+ */
+export class GuardedSessionPolicy implements SessionPolicy {
+  private sessionCounter = 0;
+
+  constructor(
+    private readonly registry: PermissionSessionRegistry,
+    private readonly workspaces: RunWorkspaces,
+    private readonly options: GuardedPolicyOptions,
+  ) {}
+
+  apply(builder: ClaudeCommandBuilder, context: SessionPolicyContext): ClaudeCommandBuilder {
+    const { run, source } = context;
+    const { request } = run;
+    const token = this.registry.register({
+      runId: run.id,
+      source,
+      mode: request.mode,
+      environment: environmentProfile(request.project, request.environment),
+      repoPaths: request.project.repos.map((repo) => repo.localPath),
+      trustedDocDomains: this.options.trustedDocDomains,
+    });
+    this.sessionCounter += 1;
+    const mcpConfig = this.workspaces.writeJson(run.id, `mcp-${this.sessionCounter}.json`, {
+      mcpServers: {
+        [BRIDGE_SERVER]: {
+          command: this.options.bridge.command,
+          args: this.options.bridge.args,
+          env: { DBG_PERMISSION_URL: this.options.permissionUrl, DBG_SESSION_TOKEN: token },
+        },
+      },
+    });
+
+    const isSpecialist = source.phase === "repoInvestigation";
+    return builder
+      .grantTools(isSpecialist ? LEAD_TOOLS : [], [TRIAGE_AGENT_NAME])
+      .permissions({
+        mode: "manual",
+        allowedTools: isSpecialist ? LEAD_TOOLS : [],
+        disallowedTools: ALWAYS_DENIED_TOOLS,
+        prompts: "host",
+        promptTool: APPROVE_TOOL,
+      })
+      .deny(SECRET_DENY_RULES)
+      .mcpConfigs([mcpConfig], true)
+      .settingSources(["project"])
+      .environment({ MCP_TOOL_TIMEOUT: String(this.options.approvalTimeoutMs + 60_000) })
+      .sandbox(request.sandbox)
+      .chrome(false);
+  }
+}

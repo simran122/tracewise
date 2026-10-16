@@ -1,0 +1,160 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { z } from "zod";
+import { ValidationError } from "../core/errors.js";
+
+/** Ordered, append-only schema migrations. Never edit an applied one: add a new version. */
+const MIGRATIONS: readonly { readonly version: number; readonly sql: string }[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        definition_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        environment TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        model TEXT NOT NULL,
+        sandbox INTEGER NOT NULL,
+        trigger_kind TEXT NOT NULL,
+        trigger_ref TEXT,
+        problem TEXT NOT NULL,
+        status TEXT NOT NULL,
+        triage_session_id TEXT,
+        triage_json TEXT,
+        rca_json TEXT,
+        failure TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX runs_by_project ON runs (project_id, created_at DESC);
+      CREATE TABLE repo_investigations (
+        run_id TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+        repo_id TEXT NOT NULL,
+        specialist TEXT NOT NULL,
+        focus TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        session_id TEXT,
+        status TEXT NOT NULL,
+        findings_json TEXT,
+        failure TEXT,
+        PRIMARY KEY (run_id, repo_id)
+      );
+      CREATE TABLE run_events (
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, seq)
+      );
+      CREATE TABLE approvals (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        decided_at TEXT
+      );
+      CREATE INDEX approvals_by_status ON approvals (status, created_at);
+      CREATE TABLE audit_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        command TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        outcome TEXT NOT NULL
+      );
+      CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 2,
+    sql: `ALTER TABLE runs ADD COLUMN brief_json TEXT;`,
+  },
+];
+
+export type SqlParams = Readonly<Record<string, SQLInputValue>>;
+
+/** The single SQLite connection (Singleton, created only in the composition root). */
+export class Database {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+    this.migrate();
+  }
+
+  run(sql: string, params: SqlParams = {}): void {
+    this.db.prepare(sql).run(params);
+  }
+
+  /** Reads rows and validates each one, so callers get typed data, never `any`. */
+  all<TRow>(sql: string, schema: z.ZodType<TRow>, params: SqlParams = {}): TRow[] {
+    return this.db
+      .prepare(sql)
+      .all(params)
+      .map((row) => this.parse(schema, row));
+  }
+
+  get<TRow>(sql: string, schema: z.ZodType<TRow>, params: SqlParams = {}): TRow | null {
+    const row = this.db.prepare(sql).get(params);
+    return row === undefined ? null : this.parse(schema, row);
+  }
+
+  transaction<TResult>(work: () => TResult): TResult {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error: unknown) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private parse<TRow>(schema: z.ZodType<TRow>, row: unknown): TRow {
+    const parsed = schema.safeParse({ ...(row as object) });
+    if (!parsed.success) throw new ValidationError(`Unexpected database row: ${parsed.error.message}`);
+    return parsed.data;
+  }
+
+  private migrate(): void {
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    );
+    const applied = new Set(
+      this.db
+        .prepare("SELECT version FROM schema_migrations")
+        .all()
+        .map((row) => Number(row["version"])),
+    );
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
+      this.transaction(() => {
+        this.db.exec(migration.sql);
+        this.db
+          .prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)")
+          .run(migration.version, new Date().toISOString());
+      });
+    }
+  }
+}

@@ -1,0 +1,148 @@
+import { readFileSync } from "node:fs";
+import type { ProcessLauncher, ProcessSpec, RunningProcess } from "../../src/server/core/process.js";
+
+export interface PromptDecision {
+  readonly behavior: "allow" | "deny";
+  readonly message?: string;
+}
+
+export interface LeadBridge {
+  ask(token: string, question: string): Promise<string>;
+  messages(token: string): Promise<string[]>;
+}
+
+export type AskPermission = (
+  token: string,
+  toolName: string,
+  input: Record<string, unknown>,
+) => Promise<PromptDecision>;
+
+export interface FakeSession {
+  readonly spec: ProcessSpec;
+  readonly agent: string | null;
+  readonly resume: string | null;
+  readonly sessionId: string;
+  /** What the real approval bridge does: present this session's token to the server. */
+  ask(toolName: string, input: Record<string, unknown>): Promise<PromptDecision>;
+  /** Bridge tools `ask_lead` and `check_lead_messages`. */
+  askLead(question: string): Promise<string>;
+  checkMessages(): Promise<string[]>;
+  readonly prompt: string;
+}
+
+export type FakeBehaviour = (session: FakeSession) => AsyncGenerator<Record<string, unknown>>;
+
+const valueAfter = (args: readonly string[], flag: string): string | null => {
+  const index = args.indexOf(flag);
+  return index === -1 ? null : (args[index + 1] ?? null);
+};
+
+const tokenFrom = (spec: ProcessSpec): string | null => {
+  const path = valueAfter(spec.args, "--mcp-config");
+  if (!path) return null;
+  const config = JSON.parse(readFileSync(path, "utf8")) as {
+    mcpServers: Record<string, { env: Record<string, string> }>;
+  };
+  return Object.values(config.mcpServers)[0]?.env["DBG_SESSION_TOKEN"] ?? null;
+};
+
+/** A stand-in for the `claude` binary: scripted stream-json output plus real permission round-trips. */
+export class FakeClaudeLauncher implements ProcessLauncher {
+  readonly launched: ProcessSpec[] = [];
+  private askPermission: AskPermission | null = null;
+  private leadBridge: LeadBridge | null = null;
+  private counter = 0;
+
+  constructor(private readonly behaviour: FakeBehaviour) {}
+
+  attach(ask: AskPermission, lead?: LeadBridge): void {
+    this.askPermission = ask;
+    this.leadBridge = lead ?? null;
+  }
+
+  launch(spec: ProcessSpec): RunningProcess {
+    this.launched.push(spec);
+    this.counter += 1;
+    const resume = valueAfter(spec.args, "--resume");
+    const session: FakeSession = {
+      spec,
+      agent: valueAfter(spec.args, "--agent"),
+      resume,
+      sessionId: resume ?? `session-${this.counter}`,
+      prompt: spec.stdin,
+      askLead: (question) => {
+        const token = tokenFrom(spec);
+        return this.leadBridge && token ? this.leadBridge.ask(token, question) : Promise.resolve("no bridge");
+      },
+      checkMessages: () => {
+        const token = tokenFrom(spec);
+        return this.leadBridge && token ? this.leadBridge.messages(token) : Promise.resolve([]);
+      },
+      ask: (toolName, input) => {
+        const token = tokenFrom(spec);
+        if (!this.askPermission || !token) return Promise.resolve({ behavior: "deny", message: "no bridge" });
+        return this.askPermission(token, toolName, input);
+      },
+    };
+    const state = { killed: false };
+    let resolveExit: (code: number | null) => void = () => undefined;
+    const exited = new Promise<number | null>((resolve) => {
+      resolveExit = resolve;
+    });
+    const generator = this.behaviour(session);
+    const lines = (async function* stream() {
+      try {
+        for await (const message of generator) {
+          if (state.killed) break;
+          yield JSON.stringify(message);
+        }
+      } finally {
+        resolveExit(state.killed ? null : 0);
+      }
+    })();
+    return {
+      lines,
+      exited,
+      stderrTail: () => "",
+      kill: () => {
+        state.killed = true;
+      },
+    };
+  }
+}
+
+export const init = (session: FakeSession): Record<string, unknown> => ({
+  type: "system",
+  subtype: "init",
+  session_id: session.sessionId,
+  model: "claude-opus-5-5",
+  cwd: session.spec.cwd,
+  mcp_servers: [{ name: "dbg-approve", status: "connected" }],
+});
+
+export const toolUse = (
+  id: string,
+  name: string,
+  input: Record<string, unknown>,
+): Record<string, unknown> => ({
+  type: "assistant",
+  session_id: "s",
+  message: { content: [{ type: "tool_use", id, name, input }] },
+});
+
+export const toolResult = (id: string, text: string, isError = false): Record<string, unknown> => ({
+  type: "user",
+  session_id: "s",
+  message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: text }] },
+});
+
+export const result = (session: FakeSession, structuredOutput: unknown): Record<string, unknown> => ({
+  type: "result",
+  subtype: "success",
+  session_id: session.sessionId,
+  is_error: false,
+  num_turns: 3,
+  duration_ms: 1200,
+  structured_output: structuredOutput,
+  permission_denials: [],
+});

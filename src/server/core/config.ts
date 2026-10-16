@@ -1,0 +1,90 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import type { RunPhase } from "../../shared/constants.js";
+import { ValidationError } from "./errors.js";
+
+const positiveInt = z.coerce.number().int().positive();
+
+/** `maxToolCalls` is the live guard (counted while streaming); `timeoutMs` is wall-clock. */
+const sessionLimitsSchema = z.strictObject({ maxToolCalls: positiveInt, timeoutMs: positiveInt });
+
+const appConfigSchema = z.strictObject({
+  claudeBin: z.string().min(1),
+  homeDir: z.string().min(1),
+  defaultModel: z.string().min(1),
+  logLevel: z.enum(["debug", "info", "warn", "error"]),
+  investigationConcurrency: positiveInt.max(4),
+  structuredOutputRetries: z.coerce.number().int().min(0).max(3),
+  /** Cross-check rounds after parallel investigations (PLAN §8a-bis). 0 disables. */
+  crossCheckRounds: z.coerce.number().int().min(0).max(1),
+  /** How many times one agent may ask its Lead during a run. */
+  leadQuestionsPerAgent: z.coerce.number().int().min(0).max(10),
+  port: z.coerce.number().int().min(1024).max(65535),
+  /** How long one approval waits for a decision before it expires (denied). */
+  approvalTimeoutMs: positiveInt,
+  trustedDocDomains: z.array(z.string().min(3)).min(1),
+  sessionLimits: z.strictObject({
+    triage: sessionLimitsSchema,
+    repoInvestigation: sessionLimitsSchema,
+    rcaSynthesis: sessionLimitsSchema,
+  }),
+});
+
+export type SessionLimits = z.infer<typeof sessionLimitsSchema>;
+export type AppConfig = Readonly<z.infer<typeof appConfigSchema>> & {
+  readonly sessionLimits: Readonly<Record<RunPhase, SessionLimits>>;
+};
+
+const MINUTE = 60_000;
+
+const DEFAULT_DOC_DOMAINS = [
+  "github.com",
+  "githubusercontent.com",
+  "npmjs.com",
+  "developer.mozilla.org",
+  "stackoverflow.com",
+  "nodejs.org",
+  "react.dev",
+  "angular.dev",
+  "typescriptlang.org",
+  "docs.python.org",
+  "go.dev",
+  "pkg.go.dev",
+  "docs.oracle.com",
+  "php.net",
+  "mongodb.com",
+  "postgresql.org",
+  "redis.io",
+  "docs.docker.com",
+  "kubernetes.io",
+];
+
+/** Reads configuration from the environment once, at the composition root. */
+export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
+  const parsed = appConfigSchema.safeParse({
+    claudeBin: env["DEBUG_AGENT_CLAUDE_BIN"] ?? "claude",
+    homeDir: env["DEBUG_AGENT_HOME"] ?? join(homedir(), ".debug-agent"),
+    defaultModel: env["DEBUG_AGENT_MODEL"] ?? "opus",
+    logLevel: env["DEBUG_AGENT_LOG_LEVEL"] ?? "info",
+    investigationConcurrency: env["DEBUG_AGENT_CONCURRENCY"] ?? 2,
+    structuredOutputRetries: env["DEBUG_AGENT_OUTPUT_RETRIES"] ?? 2,
+    crossCheckRounds: env["DEBUG_AGENT_CROSS_CHECK"] ?? 1,
+    leadQuestionsPerAgent: env["DEBUG_AGENT_LEAD_QUESTIONS"] ?? 3,
+    port: env["DEBUG_AGENT_PORT"] ?? 4317,
+    approvalTimeoutMs: env["DEBUG_AGENT_APPROVAL_TIMEOUT_MS"] ?? 15 * MINUTE,
+    trustedDocDomains:
+      env["DEBUG_AGENT_DOC_DOMAINS"]
+        ?.split(",")
+        .map((d) => d.trim())
+        .filter(Boolean) ?? DEFAULT_DOC_DOMAINS,
+    /* Wall-clock limits include time spent waiting for your approvals. */
+    sessionLimits: {
+      triage: { maxToolCalls: 40, timeoutMs: 30 * MINUTE },
+      repoInvestigation: { maxToolCalls: 80, timeoutMs: 60 * MINUTE },
+      rcaSynthesis: { maxToolCalls: 15, timeoutMs: 20 * MINUTE },
+    },
+  });
+  if (!parsed.success) throw new ValidationError(`Invalid configuration: ${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+};

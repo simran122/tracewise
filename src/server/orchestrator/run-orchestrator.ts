@@ -1,0 +1,347 @@
+import type { z } from "zod";
+import { type RunPhase, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
+import {
+  type RcaReport,
+  type RepoFindings,
+  type TriagePlan,
+  rcaReportSchema,
+  repoFindingsSchema,
+  triagePlanSchema,
+} from "../../shared/schemas/rca.js";
+import type { AgentCatalog } from "../agents/agent-catalog.js";
+import type { PhasePromptFactory } from "../agents/phase-prompts.js";
+import { ClaudeCommandBuilder } from "../claude/session-spec.js";
+import type { SessionContext } from "../claude/session-runner.js";
+import { mapWithConcurrency } from "../core/concurrency.js";
+import type { AppConfig } from "../core/config.js";
+import { RunStoppedError, SessionLimitExceededError, errorMessage } from "../core/errors.js";
+import type { EventPublisher } from "../core/event-bus.js";
+import type { Logger } from "../core/logger.js";
+import type { Clock, IdGenerator } from "../core/system.js";
+import { RepoInvestigation } from "../domain/run/repo-investigation.js";
+import { RunBrief } from "../domain/run/run-brief.js";
+import { environmentProfile } from "../environment/environment-profile.js";
+import {
+  type EventSource,
+  InvestigationCompleted,
+  InvestigationFailed,
+  InvestigationStarted,
+  RcaReady,
+  type RunEvent,
+  RunFailed,
+  RunStatusChanged,
+} from "../domain/run/run-events.js";
+import type { RunRequest } from "../domain/run/run-request.js";
+import { Run } from "../domain/run/run.js";
+import type { SessionPolicy } from "./session-policy.js";
+import type { StructuredSessionExecutor } from "./structured-session.js";
+
+export interface RunOrchestratorDeps {
+  readonly structured: StructuredSessionExecutor;
+  readonly catalog: AgentCatalog;
+  readonly prompts: PhasePromptFactory;
+  readonly policy: SessionPolicy;
+  readonly events: EventPublisher<RunEvent>;
+  readonly clock: Clock;
+  readonly ids: IdGenerator;
+  readonly logger: Logger;
+  readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "crossCheckRounds">;
+}
+
+const RUN_SOURCE: EventSource = { phase: "run" };
+
+/**
+ * Drives one RCA run through its three phases:
+ * triage (project-wide, read-only) → one specialist per repo with cwd = that repo (parallel) → RCA synthesis.
+ */
+export class RunOrchestrator {
+  constructor(private readonly deps: RunOrchestratorDeps) {}
+
+  /** Creates the run immediately so callers can observe it; `execute` does the work. */
+  create(request: RunRequest): Run {
+    return new Run(this.deps.ids.next(), request, this.deps.clock.now());
+  }
+
+  async execute(run: Run, signal: AbortSignal): Promise<Run> {
+    try {
+      const plan = await this.triage(run, signal);
+      await this.investigate(run, plan, signal);
+      const rca = await this.synthesize(run, signal);
+      this.transition(run, () => {
+        run.succeed(rca);
+      });
+      this.publish(new RcaReady(run.id, this.deps.clock.now(), { phase: "rcaSynthesis" }, rca));
+    } catch (error: unknown) {
+      this.terminate(run, error);
+    }
+    return run;
+  }
+
+  private async triage(run: Run, signal: AbortSignal): Promise<TriagePlan> {
+    this.transition(run, () => {
+      run.startTriage();
+    });
+    const { request } = run;
+    const project = request.project;
+    const primary = project.primaryRepo;
+    const builder = new ClaudeCommandBuilder(
+      primary.localPath,
+      this.deps.prompts.triage(request),
+      request.model,
+    )
+      .asAgent(TRIAGE_AGENT_NAME, this.deps.catalog.definitions(request.model))
+      .additionalDirectories(project.siblingRepoPaths(primary.id), true);
+
+    const validator = triagePlanSchema.superRefine((plan, ctx) => {
+      plan.assignments.forEach((assignment, index) => {
+        if (!project.hasRepo(assignment.repoId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["assignments", index, "repoId"],
+            message: `unknown repoId "${assignment.repoId}"; use one of: ${project.repos.map((r) => r.id).join(", ")}`,
+          });
+        }
+      });
+    });
+
+    const result = await this.deps.structured.execute(
+      this.deps.policy.apply(builder, { run, source: { phase: "triage" } }).value,
+      triagePlanSchema,
+      validator,
+      this.context(run, { phase: "triage" }, signal),
+    );
+    const plan = this.applyPinnedSpecialist(result.value, request);
+    run.recordTriage(plan, result.sessionId);
+    run.setBrief(RunBrief.fromTriage(plan, environmentProfile(project, request.environment)));
+    return plan;
+  }
+
+  private async investigate(run: Run, plan: TriagePlan, signal: AbortSignal): Promise<void> {
+    const project = run.request.project;
+    const assignments = [...new Map(plan.assignments.map((a) => [a.repoId, a])).values()];
+    const investigations = assignments.map(
+      (a) => new RepoInvestigation(a.repoId, a.specialist, a.focus, project.repo(a.repoId).localPath),
+    );
+    this.transition(run, () => {
+      run.beginInvestigation(investigations);
+    });
+
+    await mapWithConcurrency(investigations, this.deps.config.investigationConcurrency, (investigation) =>
+      this.investigateRepo(run, plan, investigation, signal),
+    );
+
+    if (signal.aborted)
+      throw signal.reason instanceof Error ? signal.reason : new RunStoppedError("Run was stopped");
+    if (investigations.every((investigation) => investigation.status === "failed")) {
+      throw new Error("Every repository investigation failed; see the investigation errors for details");
+    }
+
+    const brief = this.requireBrief(run);
+    const completed = investigations.filter((inv) => inv.findings !== null);
+    for (const inv of completed) if (inv.findings) brief.absorb(inv.findings);
+    const findings = completed.flatMap((inv) => (inv.findings ? [inv.findings] : []));
+    if (this.deps.config.crossCheckRounds > 0 && brief.needsCrossCheck(findings)) {
+      await mapWithConcurrency(completed, this.deps.config.investigationConcurrency, (investigation) =>
+        this.crossCheck(run, investigation, signal),
+      );
+      brief.markCrossChecked();
+      for (const inv of completed) if (inv.findings) brief.absorb(inv.findings);
+    }
+  }
+
+  /**
+   * Cross-check: resume the specialist's OWN session with the brief's facts from other repos.
+   * Agents stay isolated; only the Lead-curated brief crosses between them.
+   */
+  private async crossCheck(run: Run, investigation: RepoInvestigation, signal: AbortSignal): Promise<void> {
+    const { request } = run;
+    const sessionId = investigation.sessionId;
+    if (!sessionId) return;
+    const source: EventSource = { phase: "repoInvestigation", repoId: investigation.repoId };
+    this.publish(
+      new InvestigationStarted(
+        run.id,
+        this.deps.clock.now(),
+        source,
+        investigation.repoId,
+        investigation.specialist,
+        "Cross-check against the shared brief",
+      ),
+    );
+    const builder = new ClaudeCommandBuilder(
+      investigation.cwd,
+      this.deps.prompts.crossCheck(investigation, this.requireBrief(run)),
+      request.model,
+    )
+      .asAgent(investigation.specialist, this.deps.catalog.definitions(request.model))
+      .additionalDirectories(request.project.siblingRepoPaths(investigation.repoId), false)
+      .resume(sessionId);
+    try {
+      const result = await this.deps.structured.execute(
+        this.deps.policy.apply(builder, { run, source }).value,
+        repoFindingsSchema,
+        this.findingsValidator(investigation),
+        this.context(run, source, signal),
+      );
+      investigation.revise(result.value);
+      this.publish(
+        new InvestigationCompleted(
+          run.id,
+          this.deps.clock.now(),
+          source,
+          investigation.repoId,
+          result.value.summary,
+        ),
+      );
+    } catch (error: unknown) {
+      if (signal.aborted) throw error;
+      this.deps.logger.warn("Cross-check failed; keeping the first findings", {
+        runId: run.id,
+        repoId: investigation.repoId,
+        error: errorMessage(error),
+      });
+    }
+  }
+
+  private findingsValidator(investigation: RepoInvestigation): z.ZodType<RepoFindings> {
+    return repoFindingsSchema.superRefine((findings, ctx) => {
+      if (findings.repoId !== investigation.repoId) {
+        ctx.addIssue({ code: "custom", path: ["repoId"], message: `must be "${investigation.repoId}"` });
+      }
+      if (findings.specialist !== investigation.specialist) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["specialist"],
+          message: `must be "${investigation.specialist}"`,
+        });
+      }
+    });
+  }
+
+  private requireBrief(run: Run): RunBrief {
+    if (!run.brief) throw new Error("The run brief is missing; triage must create it first");
+    return run.brief;
+  }
+
+  private async investigateRepo(
+    run: Run,
+    plan: TriagePlan,
+    investigation: RepoInvestigation,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { request } = run;
+    const source: EventSource = { phase: "repoInvestigation", repoId: investigation.repoId };
+    investigation.start();
+    this.publish(
+      new InvestigationStarted(
+        run.id,
+        this.deps.clock.now(),
+        source,
+        investigation.repoId,
+        investigation.specialist,
+        investigation.focus,
+      ),
+    );
+
+    const builder = new ClaudeCommandBuilder(
+      investigation.cwd,
+      this.deps.prompts.investigation(request, plan, investigation, this.requireBrief(run)),
+      request.model,
+    )
+      .asAgent(investigation.specialist, this.deps.catalog.definitions(request.model))
+      .additionalDirectories(request.project.siblingRepoPaths(investigation.repoId), false);
+
+    try {
+      const result = await this.deps.structured.execute(
+        this.deps.policy.apply(builder, { run, source }).value,
+        repoFindingsSchema,
+        this.findingsValidator(investigation),
+        this.context(run, source, signal),
+      );
+      investigation.attachSession(result.sessionId);
+      investigation.complete(result.value);
+      this.publish(
+        new InvestigationCompleted(
+          run.id,
+          this.deps.clock.now(),
+          source,
+          investigation.repoId,
+          result.value.summary,
+        ),
+      );
+    } catch (error: unknown) {
+      const reason = errorMessage(error);
+      investigation.fail(reason);
+      this.publish(
+        new InvestigationFailed(run.id, this.deps.clock.now(), source, investigation.repoId, reason),
+      );
+    }
+  }
+
+  private async synthesize(run: Run, signal: AbortSignal): Promise<RcaReport> {
+    this.transition(run, () => {
+      run.beginSynthesis();
+    });
+    const { request } = run;
+    const triageSessionId = run.triageSessionId;
+    if (!triageSessionId) throw new Error("Triage session id is missing");
+
+    const builder = new ClaudeCommandBuilder(
+      request.project.primaryRepo.localPath,
+      this.deps.prompts.synthesis(request, run.investigations, this.requireBrief(run)),
+      request.model,
+    )
+      .asAgent(TRIAGE_AGENT_NAME, this.deps.catalog.definitions(request.model))
+      .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
+      .resume(triageSessionId);
+
+    const result = await this.deps.structured.execute(
+      this.deps.policy.apply(builder, { run, source: { phase: "rcaSynthesis" } }).value,
+      rcaReportSchema,
+      rcaReportSchema,
+      this.context(run, { phase: "rcaSynthesis" }, signal),
+    );
+    return result.value;
+  }
+
+  private applyPinnedSpecialist(plan: TriagePlan, request: RunRequest): TriagePlan {
+    const pinned = request.pinnedSpecialist;
+    if (!pinned) return plan;
+    return { ...plan, assignments: plan.assignments.map((a) => ({ ...a, specialist: pinned })) };
+  }
+
+  private context(run: Run, source: EventSource, signal: AbortSignal): SessionContext {
+    const phase: RunPhase = source.phase === "run" ? "triage" : source.phase;
+    return {
+      runId: run.id,
+      source,
+      limits: this.deps.config.sessionLimits[phase],
+      signal,
+      onEvent: (event) => {
+        this.publish(event);
+      },
+    };
+  }
+
+  private terminate(run: Run, error: unknown): void {
+    if (run.isTerminal) return;
+    const reason = errorMessage(error);
+    const end = (): void => {
+      if (error instanceof RunStoppedError) run.stop();
+      else if (error instanceof SessionLimitExceededError && error.limit === "timeout") run.timeOut();
+      else run.fail(reason);
+    };
+    this.transition(run, end);
+    this.publish(new RunFailed(run.id, this.deps.clock.now(), RUN_SOURCE, reason));
+    this.deps.logger.error("Run ended without RCA", { runId: run.id, status: run.status, reason });
+  }
+
+  private transition(run: Run, change: () => void): void {
+    change();
+    this.publish(new RunStatusChanged(run.id, this.deps.clock.now(), RUN_SOURCE, run.status));
+  }
+
+  private publish(event: RunEvent): void {
+    this.deps.events.publish(event);
+  }
+}

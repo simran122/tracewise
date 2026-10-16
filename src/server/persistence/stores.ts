@@ -1,0 +1,356 @@
+import { z } from "zod";
+import { ENVIRONMENT_KINDS, RUN_MODES, SPECIALIST_NAMES } from "../../shared/constants.js";
+import type { ApprovalDto, RunDetail, RunSummary } from "../../shared/schemas/api.js";
+import { approvalDtoSchema } from "../../shared/schemas/api.js";
+import { runEventDtoSchema, runStatusSchema, type StoredRunEvent } from "../../shared/schemas/events.js";
+import { type ProjectDto, projectSchema } from "../../shared/schemas/project.js";
+import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "../../shared/schemas/rca.js";
+import { runBriefSchema } from "../../shared/schemas/brief.js";
+import type { Clock } from "../core/system.js";
+import type { ApprovalSnapshot } from "../domain/approval/approval.js";
+import { Project } from "../domain/project/project.js";
+import type { RunEvent } from "../domain/run/run-events.js";
+import type { Run } from "../domain/run/run.js";
+import type { ApprovalStore } from "../permissions/approval-broker.js";
+import { TimelineDtoVisitor } from "../reporting/timeline-dto-visitor.js";
+import type { Database } from "./database.js";
+
+/** JSON column → validated value. */
+const json = <TSchema extends z.ZodType>(schema: TSchema) =>
+  z.string().transform((text, ctx): z.infer<TSchema> => {
+    const parsed = schema.safeParse(JSON.parse(text));
+    if (!parsed.success) {
+      ctx.addIssue({ code: "custom", message: parsed.error.message });
+      return z.NEVER;
+    }
+    return parsed.data;
+  });
+const nullableJson = <TSchema extends z.ZodType>(schema: TSchema) => json(schema).nullable();
+
+// ---------------------------------------------------------------- projects
+
+const projectRow = z.object({ definition_json: json(projectSchema) });
+
+export class ProjectStore {
+  constructor(
+    private readonly db: Database,
+    private readonly clock: Clock,
+  ) {}
+
+  save(project: ProjectDto): void {
+    this.db.run(
+      `INSERT INTO projects (id, name, definition_json, updated_at) VALUES (:id, :name, :definition, :at)
+       ON CONFLICT (id) DO UPDATE SET name = excluded.name, definition_json = excluded.definition_json, updated_at = excluded.updated_at`,
+      {
+        id: project.id,
+        name: project.name,
+        definition: JSON.stringify(project),
+        at: this.clock.now().toISOString(),
+      },
+    );
+  }
+
+  list(): ProjectDto[] {
+    return this.db
+      .all("SELECT definition_json FROM projects ORDER BY name", projectRow)
+      .map((row) => row.definition_json);
+  }
+
+  get(id: string): Project | null {
+    const row = this.db.get("SELECT definition_json FROM projects WHERE id = :id", projectRow, { id });
+    return row ? new Project(row.definition_json) : null;
+  }
+}
+
+// ---------------------------------------------------------------- runs
+
+const runRow = z.object({
+  id: z.string(),
+  project_id: z.string(),
+  environment: z.enum(ENVIRONMENT_KINDS),
+  mode: z.enum(RUN_MODES),
+  model: z.string(),
+  sandbox: z.number().transform((value) => value === 1),
+  problem: z.string(),
+  status: runStatusSchema,
+  triage_json: nullableJson(triagePlanSchema),
+  rca_json: nullableJson(rcaReportSchema),
+  brief_json: nullableJson(runBriefSchema),
+  failure: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+const investigationRow = z.object({
+  repo_id: z.string(),
+  specialist: z.enum(SPECIALIST_NAMES),
+  focus: z.string(),
+  session_id: z.string().nullable(),
+  status: z.enum(["pending", "running", "completed", "failed"]),
+  findings_json: nullableJson(repoFindingsSchema),
+  failure: z.string().nullable(),
+});
+
+type RunRow = z.infer<typeof runRow>;
+
+const toSummary = (row: RunRow): RunSummary => ({
+  id: row.id,
+  projectId: row.project_id,
+  environment: row.environment,
+  mode: row.mode,
+  model: row.model,
+  problem: row.problem,
+  status: row.status,
+  title: row.rca_json?.title ?? null,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+/** Persists run snapshots. Written whenever the run's status changes. */
+export class RunStore {
+  constructor(
+    private readonly db: Database,
+    private readonly clock: Clock,
+  ) {}
+
+  save(run: Run): void {
+    const { request } = run;
+    const now = this.clock.now().toISOString();
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO runs (id, project_id, environment, mode, model, sandbox, trigger_kind, trigger_ref, problem, status,
+                           triage_session_id, triage_json, rca_json, brief_json, failure, created_at, updated_at)
+         VALUES (:id, :project, :env, :mode, :model, :sandbox, :triggerKind, :triggerRef, :problem, :status,
+                 :triageSession, :triage, :rca, :brief, :failure, :created, :updated)
+         ON CONFLICT (id) DO UPDATE SET status = excluded.status, triage_session_id = excluded.triage_session_id,
+           triage_json = excluded.triage_json, rca_json = excluded.rca_json, brief_json = excluded.brief_json,
+           failure = excluded.failure,
+           updated_at = excluded.updated_at`,
+        {
+          id: run.id,
+          project: request.project.id,
+          env: request.environment,
+          mode: request.mode,
+          model: request.model,
+          sandbox: request.sandbox ? 1 : 0,
+          triggerKind: request.trigger.kind,
+          triggerRef: request.trigger.reference ?? null,
+          problem: request.problem,
+          status: run.status,
+          triageSession: run.triageSessionId,
+          triage: run.triagePlan ? JSON.stringify(run.triagePlan) : null,
+          rca: run.rca ? JSON.stringify(run.rca) : null,
+          brief: run.brief ? JSON.stringify(run.brief.toDto()) : null,
+          failure: run.failure,
+          created: run.createdAt.toISOString(),
+          updated: now,
+        },
+      );
+      for (const investigation of run.investigations) {
+        this.db.run(
+          `INSERT INTO repo_investigations (run_id, repo_id, specialist, focus, cwd, session_id, status, findings_json, failure)
+           VALUES (:run, :repo, :specialist, :focus, :cwd, :session, :status, :findings, :failure)
+           ON CONFLICT (run_id, repo_id) DO UPDATE SET session_id = excluded.session_id, status = excluded.status,
+             findings_json = excluded.findings_json, failure = excluded.failure`,
+          {
+            run: run.id,
+            repo: investigation.repoId,
+            specialist: investigation.specialist,
+            focus: investigation.focus,
+            cwd: investigation.cwd,
+            session: investigation.sessionId,
+            status: investigation.status,
+            findings: investigation.findings ? JSON.stringify(investigation.findings) : null,
+            failure: investigation.failure,
+          },
+        );
+      }
+    });
+  }
+
+  list(filter: { projectId?: string; limit?: number } = {}): RunSummary[] {
+    return this.db
+      .all(
+        `SELECT * FROM runs WHERE (:project IS NULL OR project_id = :project) ORDER BY created_at DESC LIMIT :limit`,
+        runRow,
+        { project: filter.projectId ?? null, limit: filter.limit ?? 100 },
+      )
+      .map(toSummary);
+  }
+
+  get(id: string): RunDetail | null {
+    const row = this.db.get("SELECT * FROM runs WHERE id = :id", runRow, { id });
+    if (!row) return null;
+    const investigations = this.db.all(
+      "SELECT * FROM repo_investigations WHERE run_id = :id ORDER BY repo_id",
+      investigationRow,
+      { id },
+    );
+    return {
+      ...toSummary(row),
+      sandbox: row.sandbox,
+      triage: row.triage_json,
+      rca: row.rca_json,
+      brief: row.brief_json,
+      failure: row.failure,
+      investigations: investigations.map((inv) => ({
+        repoId: inv.repo_id,
+        specialist: inv.specialist,
+        focus: inv.focus,
+        status: inv.status,
+        sessionId: inv.session_id,
+        findings: inv.findings_json,
+        failure: inv.failure,
+      })),
+    };
+  }
+
+  /** Runs that were active when the app stopped can't continue: mark them failed on startup. */
+  failInterrupted(reason: string): number {
+    const active = this.db.all(
+      `SELECT id FROM runs WHERE status NOT IN ('succeeded', 'failed', 'stopped', 'timedOut')`,
+      z.object({ id: z.string() }),
+    );
+    for (const { id } of active) {
+      this.db.run(`UPDATE runs SET status = 'failed', failure = :reason, updated_at = :at WHERE id = :id`, {
+        id,
+        reason,
+        at: this.clock.now().toISOString(),
+      });
+    }
+    return active.length;
+  }
+}
+
+// ---------------------------------------------------------------- events
+
+const eventRow = z.object({ seq: z.number(), payload_json: json(runEventDtoSchema) });
+export type StoredEventListener = (stored: StoredRunEvent) => void;
+
+/** Append-only event log (Observer of the event bus). Assigns per-run sequence numbers and feeds live streams. */
+export class RunEventLog {
+  private readonly nextSeq = new Map<string, number>();
+  private readonly listeners = new Set<StoredEventListener>();
+
+  constructor(
+    private readonly db: Database,
+    private readonly clock: Clock,
+  ) {}
+
+  notify(event: RunEvent): void {
+    const dto = TimelineDtoVisitor.toDto(event);
+    const seq = this.allocate(dto.runId);
+    this.db.run(
+      "INSERT INTO run_events (run_id, seq, type, payload_json, created_at) VALUES (:run, :seq, :type, :payload, :at)",
+      {
+        run: dto.runId,
+        seq,
+        type: dto.type,
+        payload: JSON.stringify(dto),
+        at: this.clock.now().toISOString(),
+      },
+    );
+    const stored: StoredRunEvent = { seq, event: dto };
+    for (const listener of this.listeners) listener(stored);
+  }
+
+  since(runId: string, afterSeq: number): StoredRunEvent[] {
+    return this.db
+      .all(
+        "SELECT seq, payload_json FROM run_events WHERE run_id = :run AND seq > :after ORDER BY seq",
+        eventRow,
+        {
+          run: runId,
+          after: afterSeq,
+        },
+      )
+      .map((row) => ({ seq: row.seq, event: row.payload_json }));
+  }
+
+  subscribe(listener: StoredEventListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private allocate(runId: string): number {
+    const current =
+      this.nextSeq.get(runId) ??
+      (this.db.get(
+        "SELECT COALESCE(MAX(seq), 0) AS max FROM run_events WHERE run_id = :run",
+        z.object({ max: z.number() }),
+        {
+          run: runId,
+        },
+      )?.max ?? 0) + 1;
+    this.nextSeq.set(runId, current + 1);
+    return current;
+  }
+}
+
+// ---------------------------------------------------------------- approvals
+
+const approvalRow = z.object({ snapshot_json: json(approvalDtoSchema) });
+
+export class SqliteApprovalStore implements ApprovalStore {
+  constructor(private readonly db: Database) {}
+
+  save(approval: ApprovalSnapshot): void {
+    this.db.run(
+      `INSERT INTO approvals (id, run_id, kind, tool_name, status, snapshot_json, created_at, decided_at)
+       VALUES (:id, :run, :kind, :tool, :status, :snapshot, :created, :decided)
+       ON CONFLICT (id) DO UPDATE SET status = excluded.status, snapshot_json = excluded.snapshot_json,
+         decided_at = excluded.decided_at`,
+      {
+        id: approval.id,
+        run: approval.runId,
+        kind: approval.kind,
+        tool: approval.toolName,
+        status: approval.status,
+        snapshot: JSON.stringify(approval),
+        created: approval.createdAt,
+        decided: approval.decidedAt,
+      },
+    );
+  }
+
+  list(filter: { status?: ApprovalSnapshot["status"]; runId?: string }): ApprovalDto[] {
+    return this.db
+      .all(
+        `SELECT snapshot_json FROM approvals
+         WHERE (:status IS NULL OR status = :status) AND (:run IS NULL OR run_id = :run)
+         ORDER BY created_at DESC LIMIT 200`,
+        approvalRow,
+        { status: filter.status ?? null, run: filter.runId ?? null },
+      )
+      .map((row) => row.snapshot_json);
+  }
+}
+
+// ---------------------------------------------------------------- audit
+
+export interface AuditEntry {
+  readonly actor: string;
+  readonly command: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly outcome: string;
+}
+
+export class AuditLog {
+  constructor(
+    private readonly db: Database,
+    private readonly clock: Clock,
+  ) {}
+
+  record(entry: AuditEntry): void {
+    this.db.run(
+      "INSERT INTO audit_log (at, actor, command, payload_json, outcome) VALUES (:at, :actor, :command, :payload, :outcome)",
+      {
+        at: this.clock.now().toISOString(),
+        actor: entry.actor,
+        command: entry.command,
+        payload: JSON.stringify(entry.payload),
+        outcome: entry.outcome,
+      },
+    );
+  }
+}

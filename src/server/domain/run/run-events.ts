@@ -1,0 +1,322 @@
+import type { RunPhase, SpecialistName } from "../../../shared/constants.js";
+import type { RcaReport } from "../../../shared/schemas/rca.js";
+import type { RunStatus } from "./run-state.js";
+
+/** Which lane of the run produced an event: the run itself, a phase, or a repo investigation. */
+export interface EventSource {
+  readonly phase: RunPhase | "run";
+  readonly repoId?: string;
+}
+
+export interface RunEventVisitor<TResult> {
+  visitRunStatusChanged(event: RunStatusChanged): TResult;
+  visitSessionStarted(event: SessionStarted): TResult;
+  visitAgentText(event: AgentText): TResult;
+  visitToolCallRequested(event: ToolCallRequested): TResult;
+  visitToolCallCompleted(event: ToolCallCompleted): TResult;
+  visitPermissionDenied(event: PermissionDenied): TResult;
+  visitUsageLimitObserved(event: UsageLimitObserved): TResult;
+  visitSessionCompleted(event: SessionCompleted): TResult;
+  visitInvestigationStarted(event: InvestigationStarted): TResult;
+  visitInvestigationCompleted(event: InvestigationCompleted): TResult;
+  visitInvestigationFailed(event: InvestigationFailed): TResult;
+  visitRcaReady(event: RcaReady): TResult;
+  visitRunFailed(event: RunFailed): TResult;
+  visitApprovalRequested(event: ApprovalRequested): TResult;
+  visitApprovalResolved(event: ApprovalResolved): TResult;
+  visitAgentMessageSent(event: AgentMessageSent): TResult;
+}
+
+/** Visitor pattern: every renderer (CLI, timeline DTO, Slack, Jira) implements {@link RunEventVisitor}. */
+export abstract class RunEvent {
+  constructor(
+    readonly runId: string,
+    readonly at: Date,
+    readonly source: EventSource,
+  ) {}
+
+  abstract accept<TResult>(visitor: RunEventVisitor<TResult>): TResult;
+}
+
+export class RunStatusChanged extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly status: RunStatus,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitRunStatusChanged(this);
+  }
+}
+
+export class SessionStarted extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly sessionId: string,
+    readonly model: string,
+    readonly cwd: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitSessionStarted(this);
+  }
+}
+
+export class AgentText extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly text: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitAgentText(this);
+  }
+}
+
+export class ToolCallRequested extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly toolUseId: string,
+    readonly toolName: string,
+    readonly input: Readonly<Record<string, unknown>>,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitToolCallRequested(this);
+  }
+}
+
+export class ToolCallCompleted extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly toolUseId: string,
+    readonly isError: boolean,
+    readonly summary: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitToolCallCompleted(this);
+  }
+}
+
+export class PermissionDenied extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly toolName: string,
+    readonly toolUseId: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitPermissionDenied(this);
+  }
+}
+
+export interface UsageWindow {
+  readonly utilization: number;
+  readonly resetsAt: Date;
+}
+
+export class UsageLimitObserved extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly status: string,
+    readonly resetsAt: Date | null,
+    readonly fiveHour: UsageWindow | null,
+    readonly sevenDay: UsageWindow | null,
+  ) {
+    super(runId, at, source);
+  }
+
+  get isRejected(): boolean {
+    return this.status === "rejected";
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitUsageLimitObserved(this);
+  }
+}
+
+export class SessionCompleted extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly sessionId: string,
+    readonly numTurns: number,
+    readonly isError: boolean,
+    readonly durationMs: number,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitSessionCompleted(this);
+  }
+}
+
+export class InvestigationStarted extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly repoId: string,
+    readonly specialist: SpecialistName,
+    readonly focus: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitInvestigationStarted(this);
+  }
+}
+
+export class InvestigationCompleted extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly repoId: string,
+    readonly summary: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitInvestigationCompleted(this);
+  }
+}
+
+export class InvestigationFailed extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly repoId: string,
+    readonly reason: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitInvestigationFailed(this);
+  }
+}
+
+export class RcaReady extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly report: RcaReport,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitRcaReady(this);
+  }
+}
+
+export class RunFailed extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly reason: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitRunFailed(this);
+  }
+}
+
+export class ApprovalRequested extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly approvalId: string,
+    readonly toolName: string,
+    readonly input: Readonly<Record<string, unknown>>,
+    readonly reason: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitApprovalRequested(this);
+  }
+}
+
+export type ApprovalOutcome = "approved" | "denied" | "expired";
+
+export class ApprovalResolved extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly approvalId: string,
+    readonly decision: ApprovalOutcome,
+    readonly note: string | null,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitApprovalResolved(this);
+  }
+}
+
+/** A participant in a run's hub-and-spoke conversation (PLAN §8a-bis). */
+export interface Participant {
+  readonly role: "lead" | "specialist";
+  readonly agent: string;
+  readonly repoId: string | null;
+}
+
+/** Lead ↔ agent message. Agents never message each other; every message has the Lead on one side. */
+export class AgentMessageSent extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly from: Participant,
+    readonly to: Participant,
+    readonly text: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitAgentMessageSent(this);
+  }
+}

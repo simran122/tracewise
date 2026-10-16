@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { StreamJsonAdapter } from "../../../src/server/claude/stream-json-adapter.js";
+import {
+  AgentText,
+  PermissionDenied,
+  SessionCompleted,
+  SessionStarted,
+  ToolCallCompleted,
+  ToolCallRequested,
+  UsageLimitObserved,
+} from "../../../src/server/domain/run/run-events.js";
+import { FixedClock } from "../../support/fakes.js";
+import { RECORDED_SESSION } from "../../support/recorded-session.js";
+
+const adapter = (): StreamJsonAdapter =>
+  new StreamJsonAdapter({ runId: "run-1", source: { phase: "triage" } }, new FixedClock());
+
+describe("StreamJsonAdapter", () => {
+  it("adapts a recorded session into domain events, init and result", () => {
+    const subject = adapter();
+    const adapted = RECORDED_SESSION.map((line) => subject.adapt(JSON.parse(line)));
+    const events = adapted.flatMap((message) => message.events);
+
+    expect(events.map((event) => event.constructor)).toEqual([
+      SessionStarted,
+      ToolCallRequested,
+      UsageLimitObserved,
+      ToolCallCompleted,
+      AgentText,
+      SessionCompleted,
+    ]);
+    expect(adapted.find((message) => message.init)?.init).toMatchObject({
+      sessionId: "98f300b5",
+      model: "claude-haiku-5-5",
+      mcpServers: [],
+    });
+    expect(adapted.find((message) => message.result)?.result).toMatchObject({
+      sessionId: "98f300b5",
+      isError: false,
+      numTurns: 2,
+      structuredOutput: { answer: "subtracts" },
+    });
+  });
+
+  it("maps tool calls, tool results (string or blocks) and usage windows", () => {
+    const subject = adapter();
+    const [toolCall] = subject.adapt(JSON.parse(RECORDED_SESSION[1] ?? "{}")).events;
+    expect(toolCall).toBeInstanceOf(ToolCallRequested);
+    expect(toolCall).toMatchObject({
+      toolName: "Read",
+      toolUseId: "toolu_1",
+      input: { file_path: "/repo/math.js" },
+    });
+
+    const blocks = subject.adapt({
+      type: "user",
+      session_id: "s",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t",
+            is_error: true,
+            content: [{ type: "text", text: "boom" }],
+          },
+        ],
+      },
+    }).events[0];
+    expect(blocks).toMatchObject({ isError: true, summary: "boom" });
+
+    const usage = subject.adapt(JSON.parse(RECORDED_SESSION[2] ?? "{}")).events[0];
+    expect(usage).toBeInstanceOf(UsageLimitObserved);
+    expect(usage).toMatchObject({
+      status: "allowed",
+      fiveHour: { utilization: 0.46 },
+      sevenDay: { utilization: 0.14 },
+    });
+  });
+
+  it("emits permission denials from the result", () => {
+    const events = adapter().adapt({
+      type: "result",
+      subtype: "success",
+      session_id: "s",
+      is_error: false,
+      num_turns: 1,
+      duration_ms: 5,
+      permission_denials: [{ tool_name: "Bash", tool_use_id: "t1", tool_input: { command: "rm x" } }],
+    }).events;
+    expect(events[0]).toBeInstanceOf(PermissionDenied);
+    expect(events[0]).toMatchObject({ toolName: "Bash", toolUseId: "t1" });
+  });
+
+  it.each([
+    ["unknown message types", { type: "prompt_suggestion", text: "next?" }],
+    ["malformed known types", { type: "assistant", message: "not an object" }],
+    ["non-objects", 42],
+    [
+      "thinking-only and blank text blocks",
+      {
+        type: "assistant",
+        session_id: "s",
+        message: { content: [{ type: "thinking" }, { type: "text", text: "  " }] },
+      },
+    ],
+  ])("ignores %s", (_label, raw) => {
+    expect(adapter().adapt(raw).events).toEqual([]);
+  });
+
+  it("truncates long tool results", () => {
+    const [event] = adapter().adapt({
+      type: "user",
+      session_id: "s",
+      message: { content: [{ type: "tool_result", tool_use_id: "t", content: "x".repeat(5000) }] },
+    }).events;
+    expect((event as ToolCallCompleted).summary.length).toBeLessThan(500);
+  });
+});

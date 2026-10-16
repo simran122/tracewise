@@ -1,0 +1,136 @@
+import type { ApprovalDto } from "../../shared/schemas/api.js";
+import { NotFoundError, ValidationError } from "../core/errors.js";
+import type { EventPublisher } from "../core/event-bus.js";
+import type { Clock, IdGenerator } from "../core/system.js";
+import {
+  Approval,
+  type ApprovalKind,
+  type ApprovalSnapshot,
+  type DecisionChannel,
+} from "../domain/approval/approval.js";
+import {
+  ApprovalRequested,
+  ApprovalResolved,
+  type ApprovalOutcome,
+  type EventSource,
+  type RunEvent,
+} from "../domain/run/run-events.js";
+
+export interface ApprovalStore {
+  save(approval: ApprovalSnapshot): void;
+  list(filter: { status?: ApprovalSnapshot["status"]; runId?: string }): ApprovalDto[];
+}
+
+export interface ApprovalRequestInput {
+  readonly runId: string;
+  readonly kind: ApprovalKind;
+  readonly source: EventSource;
+  readonly toolName: string;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly reason: string;
+}
+
+export interface Resolution {
+  readonly outcome: ApprovalOutcome;
+  readonly note: string | null;
+}
+
+interface Pending {
+  readonly approval: Approval;
+  readonly resolve: (resolution: Resolution) => void;
+  readonly timer: NodeJS.Timeout;
+}
+
+/**
+ * Holds approvals until the user decides (dashboard or Slack; first decision wins).
+ * Unanswered approvals expire after `timeoutMs`; stopping a run expires all of its pending approvals.
+ */
+export class ApprovalBroker {
+  private readonly pending = new Map<string, Pending>();
+
+  constructor(
+    private readonly store: ApprovalStore,
+    private readonly events: EventPublisher<RunEvent>,
+    private readonly ids: IdGenerator,
+    private readonly clock: Clock,
+    private readonly timeoutMs: number,
+  ) {}
+
+  request(input: ApprovalRequestInput): Promise<Resolution> {
+    const approval = new Approval(
+      this.ids.next(),
+      input.runId,
+      input.kind,
+      input.source,
+      input.toolName,
+      input.input,
+      input.reason,
+      this.clock.now(),
+    );
+    this.store.save(approval.snapshot());
+    return new Promise<Resolution>((resolve) => {
+      const timer = setTimeout(() => {
+        this.settle(approval.id, "expired", "timeout", "No decision before the approval timed out.");
+      }, this.timeoutMs);
+      timer.unref();
+      this.pending.set(approval.id, { approval, resolve, timer });
+      this.events.publish(
+        new ApprovalRequested(
+          input.runId,
+          this.clock.now(),
+          input.source,
+          approval.id,
+          input.toolName,
+          input.input,
+          input.reason,
+        ),
+      );
+    });
+  }
+
+  decide(approvalId: string, approve: boolean, via: DecisionChannel, note: string | null): ApprovalSnapshot {
+    if (!this.pending.has(approvalId)) {
+      const known = this.store.list({}).find((approval) => approval.id === approvalId);
+      if (!known) throw new NotFoundError(`No approval ${approvalId}`);
+      throw new ValidationError(`Approval ${approvalId} was already ${known.status}`);
+    }
+    return this.settle(approvalId, approve ? "approved" : "denied", via, note);
+  }
+
+  expireRun(runId: string, reason: string): void {
+    for (const [id, entry] of this.pending) {
+      if (entry.approval.runId === runId) this.settle(id, "expired", "system", reason);
+    }
+  }
+
+  pendingCount(runId: string): number {
+    return [...this.pending.values()].filter((entry) => entry.approval.runId === runId).length;
+  }
+
+  private settle(
+    approvalId: string,
+    outcome: ApprovalOutcome,
+    via: DecisionChannel,
+    note: string | null,
+  ): ApprovalSnapshot {
+    const entry = this.pending.get(approvalId);
+    if (!entry) throw new NotFoundError(`No pending approval ${approvalId}`);
+    this.pending.delete(approvalId);
+    clearTimeout(entry.timer);
+    entry.approval.decide(outcome, via, note, this.clock.now());
+    const snapshot = entry.approval.snapshot();
+    this.store.save(snapshot);
+    this.events.publish(
+      new ApprovalResolved(
+        entry.approval.runId,
+        this.clock.now(),
+        entry.approval.source,
+        approvalId,
+        outcome,
+        note,
+      ),
+    );
+    entry.resolve({ outcome, note });
+    return snapshot;
+  }
+}

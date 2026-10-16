@@ -1,0 +1,66 @@
+/** Base class for every expected failure in the domain. Unexpected failures stay plain `Error`. */
+export abstract class DomainError extends Error {
+  abstract readonly code: string;
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = new.target.name;
+  }
+}
+
+export class ValidationError extends DomainError {
+  readonly code = "VALIDATION_FAILED";
+}
+
+export class IllegalStateTransitionError extends DomainError {
+  readonly code = "ILLEGAL_STATE_TRANSITION";
+
+  constructor(
+    readonly from: string,
+    readonly action: string,
+  ) {
+    super(`Cannot ${action} while run is ${from}`);
+  }
+}
+
+export class NotFoundError extends DomainError {
+  readonly code = "NOT_FOUND";
+}
+
+export class ClaudeSessionError extends DomainError {
+  readonly code = "CLAUDE_SESSION_FAILED";
+
+  constructor(
+    message: string,
+    readonly stderrTail: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+export class StructuredOutputError extends DomainError {
+  readonly code = "STRUCTURED_OUTPUT_INVALID";
+
+  constructor(
+    message: string,
+    readonly issues: readonly string[],
+  ) {
+    super(message);
+  }
+}
+
+export class SessionLimitExceededError extends DomainError {
+  readonly code = "SESSION_LIMIT_EXCEEDED";
+
+  constructor(readonly limit: "timeout" | "turns") {
+    super(limit === "timeout" ? "Session exceeded its time limit" : "Session exceeded its turn limit");
+  }
+}
+
+export class RunStoppedError extends DomainError {
+  readonly code = "RUN_STOPPED";
+}
+
+export const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
