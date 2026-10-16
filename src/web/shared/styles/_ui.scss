@@ -782,3 +782,44 @@ a.list-item:hover {
   margin: 18px -20px -18px;
   background: var(--window);
 }
+
+// ---------- secret field ----------
+.secret-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.secret-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.secret-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 37px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.secret-saved-text {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  color: var(--ok);
+  font-size: 13px;
+}
+
+.empty-fill {
+  flex: 1;
+  justify-content: center;
+  min-height: 100%;
+}

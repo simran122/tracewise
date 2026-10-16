@@ -5,6 +5,10 @@ import { AgentCatalog } from "./agents/agent-catalog.js";
 import { PhasePromptFactory } from "./agents/phase-prompts.js";
 import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
+import { type SecretStore, MacKeychain } from "./core/keychain.js";
+import { DataSourceService } from "./data/data-source-service.js";
+import { DataToolService, dataSourcesListTool } from "./data/data-tools.js";
+import { DataSourceStore } from "./persistence/data-source-store.js";
 import { AuthService } from "./auth/auth-service.js";
 import { type PasskeyCeremonies, SimpleWebAuthnCeremonies } from "./auth/passkey-ceremonies.js";
 import { type PasswordHasher, ScryptPasswordHasher } from "./auth/password-hasher.js";
@@ -62,6 +66,8 @@ export interface ContainerOptions {
   /** Cheap hashing and fake passkeys for tests; real scrypt and SimpleWebAuthn otherwise. */
   readonly passwordHasher?: PasswordHasher;
   readonly passkeys?: PasskeyCeremonies;
+  /** Where credentials live: the macOS Keychain by default; a memory store in tests. */
+  readonly secrets?: SecretStore;
   /** Built dashboard folder; defaults to dist/web. */
   readonly webRoot?: string;
 }
@@ -178,14 +184,13 @@ export interface ServerContainer {
 }
 
 /** The approval bridge runs as `node --import tsx <bridge>`; both paths are absolute so any cwd works. */
-const bridgeLaunch = (): BridgeLaunch => ({
+const bridgeLaunch = (file: "approve-bridge.ts" | "data-bridge.ts"): BridgeLaunch => ({
   command: process.execPath,
-  args: [
-    "--import",
-    import.meta.resolve("tsx/esm"),
-    fileURLToPath(new URL("../mcp/approve-bridge.ts", import.meta.url)),
-  ],
+  args: ["--import", import.meta.resolve("tsx/esm"), fileURLToPath(new URL(`../mcp/${file}`, import.meta.url))],
 });
+
+/** Keychain service name for every credential (kept from the plan; the product name changed later). */
+const KEYCHAIN_SERVICE = "debug-agent";
 
 /** Composition root for the server. The only place collaborators are instantiated; singletons live here. */
 export const createServerContainer = (options: ContainerOptions): ServerContainer => {
@@ -213,7 +218,10 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const registry = new PermissionSessionRegistry();
   const workspaces = new RunWorkspaces();
   const policy = new GuardedSessionPolicy(registry, workspaces, {
-    bridge: bridgeLaunch(),
+    bridge: bridgeLaunch("approve-bridge.ts"),
+    dataBridge: bridgeLaunch("data-bridge.ts"),
+    internalUrl: `http://127.0.0.1:${config.port}`,
+    dataTools: () => dataTools.describe().map((tool) => tool.name),
     permissionUrl: `http://127.0.0.1:${config.port}/internal/permission`,
     trustedDocDomains: config.trustedDocDomains,
     approvalTimeoutMs: config.approvalTimeoutMs,
@@ -261,8 +269,16 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const interrupted = runStore.failInterrupted("The app stopped while this run was in progress.");
   if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
 
+  const commands = new CommandBus(new AuditLog(database, clock), logger);
+  const dataSources = new DataSourceService(
+    new DataSourceStore(database),
+    options.secrets ?? new MacKeychain(KEYCHAIN_SERVICE),
+    projects,
+    clock,
+  );
+  const dataTools = new DataToolService([dataSourcesListTool], dataSources);
   const facade = new DebugAgentFacade({
-    commands: new CommandBus(new AuditLog(database, clock), logger),
+    commands,
     runs,
     runStore,
     projects,
@@ -296,6 +312,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   const http = buildHttpApp({
     facade,
+    data: { sources: dataSources, tools: dataTools, sessions: registry, commands },
     auth,
     canonicalOrigin: dashboard,
     allowedOrigins: [`http://127.0.0.1:${config.port}`, dashboard, devServer],

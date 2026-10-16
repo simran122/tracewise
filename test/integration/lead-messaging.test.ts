@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
 import type { RunEventDto } from "../../src/shared/schemas/events.js";
 import type { ProjectDto } from "../../src/shared/schemas/project.js";
+import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
 import { FakeClaudeLauncher, type FakeSession, init, result } from "../support/fake-claude.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
@@ -108,6 +109,7 @@ const start = async (): Promise<ServerContainer> => {
     launcher,
     databasePath: ":memory:",
     passwordHasher: fastPasswordHasher(),
+    secrets: new MemorySecretStore(),
   });
   const post = async <T>(url: string, token: string, payload: Record<string, unknown>): Promise<T> =>
     (

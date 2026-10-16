@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { createServerContainer } from "../../src/server/container.js";
 import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
@@ -23,6 +24,7 @@ const server = createServerContainer({
   logSink: { write: (line) => process.stderr.write(line) },
   launcher,
   passwordHasher: fastPasswordHasher(),
+  secrets: new MemorySecretStore(),
 });
 
 const post = async <T>(url: string, token: string, payload: object): Promise<T> =>

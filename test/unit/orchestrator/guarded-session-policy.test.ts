@@ -20,6 +20,9 @@ describe("GuardedSessionPolicy", () => {
     permissionUrl: "http://127.0.0.1:4317/internal/permission",
     trustedDocDomains: ["github.com"],
     approvalTimeoutMs: 1000,
+    dataBridge: { command: "/usr/bin/node", args: ["data-bridge.js"] },
+    internalUrl: "http://127.0.0.1:4317",
+    dataTools: () => ["data_sources_list"],
   });
   const run = new Run("run-1", sampleRequest(), new Date());
 
@@ -47,8 +50,12 @@ describe("GuardedSessionPolicy", () => {
       mcpServers: Record<string, { env: Record<string, string> }>;
     };
     const token = config.mcpServers["dbg-bridge"]?.env["DBG_SESSION_TOKEN"] ?? "";
+    // dbg-data uses the same session token and only knows the server URL: no secrets in the config.
+    expect(config.mcpServers["dbg-data"]?.env).toEqual({ DBG_INTERNAL_URL: "http://127.0.0.1:4317", DBG_SESSION_TOKEN: token });
+    expect(valueAfter(process.args, "--allowedTools")).toContain("mcp__dbg-data__data_sources_list");
     expect(registry.resolve(token)).toMatchObject({
       runId: "run-1",
+      projectId: "sample-shop",
       source: { phase: "triage" },
       mode: "approve",
     });

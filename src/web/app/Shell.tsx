@@ -2,6 +2,7 @@ import { APP_NAME } from "../../shared/constants.js";
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { type ReactElement, Suspense, lazy, useState } from "react";
 import { overlay } from "../features/palette/palette-state.js";
+import { useAppStream } from "../shared/api/app-stream.js";
 import { useStore } from "../shared/lib/store.js";
 import { newRunDialog } from "./ui-state.js";
 import { useShortcuts } from "../features/palette/useShortcuts.js";
@@ -20,6 +21,7 @@ const KeyboardOverlays = lazy(() =>
 
 export const Shell = (): ReactElement => {
   useShortcuts();
+  useAppStream();
   const newRunOpen = useStore(newRunDialog).open;
   const overlayOpen = useStore(overlay) !== "none";
   const [railOpen, setRailOpen] = useState(false);

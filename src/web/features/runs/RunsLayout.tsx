@@ -201,6 +201,7 @@ export const RunsIndex = (): ReactElement => {
     <div className="run-detail">
       <h1 className="visually-hidden">Runs</h1>
       <EmptyState
+        fill
         title={runs.length === 0 ? "Start your first run" : "Pick a run"}
         art={<AgentIcon agent={leadAgent} size={34} />}
         action={

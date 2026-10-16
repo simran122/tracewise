@@ -1,0 +1,69 @@
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { z } from "zod";
+import type { RunEventDto } from "../../../shared/schemas/events.js";
+import { queryKeys } from "./keys.js";
+
+const changeSchema = z.object({ runId: z.string(), type: z.string() });
+
+type ChangeType = RunEventDto["type"];
+
+/** What each kind of change makes stale (lookup map). */
+const STALE: Readonly<Partial<Record<ChangeType, (runId: string) => readonly QueryKey[]>>> = {
+  approvalRequested: () => [queryKeys.approvals()],
+  approvalResolved: (runId) => [queryKeys.approvals(), queryKeys.run(runId)],
+  status: (runId) => [queryKeys.runs(), queryKeys.run(runId)],
+  rcaReady: (runId) => [queryKeys.runs(), queryKeys.run(runId)],
+  runFailed: (runId) => [queryKeys.runs(), queryKeys.run(runId)],
+  investigationStarted: (runId) => [queryKeys.run(runId)],
+  investigationCompleted: (runId) => [queryKeys.run(runId)],
+  investigationFailed: (runId) => [queryKeys.run(runId)],
+};
+
+/**
+ * Observer of the server's app-wide stream: lists refresh the moment something changes, with no polling.
+ * After a reconnect ("ready" again: laptop woke, server restarted) it refreshes once, so nothing missed stays stale.
+ * The first "ready" is skipped: the page fetched those lists a moment ago.
+ */
+export class AppStreamObserver {
+  private readonly source: EventSource;
+  private connectedBefore = false;
+
+  constructor(private readonly client: QueryClient) {
+    this.source = new EventSource("/api/events");
+    this.source.addEventListener("ready", this.onReady);
+    this.source.addEventListener("change", this.onChange);
+  }
+
+  close(): void {
+    this.source.removeEventListener("ready", this.onReady);
+    this.source.removeEventListener("change", this.onChange);
+    this.source.close();
+  }
+
+  private readonly onReady = (): void => {
+    if (this.connectedBefore) this.refresh([queryKeys.runs(), queryKeys.approvals()]);
+    this.connectedBefore = true;
+  };
+
+  private readonly onChange = (message: MessageEvent<string>): void => {
+    const parsed = changeSchema.safeParse(JSON.parse(message.data));
+    if (!parsed.success) return;
+    this.refresh(STALE[parsed.data.type as ChangeType]?.(parsed.data.runId) ?? []);
+  };
+
+  private refresh(keys: readonly QueryKey[]): void {
+    for (const key of keys) void this.client.invalidateQueries({ queryKey: key });
+  }
+}
+
+/** Mounted once in the signed-in shell. */
+export const useAppStream = (): void => {
+  const client = useQueryClient();
+  useEffect(() => {
+    const observer = new AppStreamObserver(client);
+    return () => {
+      observer.close();
+    };
+  }, [client]);
+};

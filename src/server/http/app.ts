@@ -22,11 +22,24 @@ import { DomainError, TooManyAttemptsError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { AuthService } from "../auth/auth-service.js";
 import { registerAccountRoutes, registerPublicAuthRoutes } from "./auth-routes.js";
+import { registerDataSourceRoutes, registerDataToolRoutes } from "./data-routes.js";
+import type { CommandBus } from "../application/command-bus.js";
+import type { DataSourceService } from "../data/data-source-service.js";
+import type { DataToolService } from "../data/data-tools.js";
+import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
+import { openEventStream } from "./sse.js";
+import type { RunEventDto } from "../../shared/schemas/events.js";
 import { LoopbackOnlyGuard, OriginGuard, SessionGuard, runGuards } from "./guards.js";
 
 export interface HttpOptions {
   readonly facade: DebugAgentFacade;
   readonly auth: AuthService;
+  readonly data: {
+    readonly sources: DataSourceService;
+    readonly tools: DataToolService;
+    readonly sessions: PermissionSessionRegistry;
+    readonly commands: CommandBus;
+  };
   /** Page requests to 127.0.0.1 move to this origin (passkeys need a host name, not an IP). */
   readonly canonicalOrigin?: string;
   readonly allowedOrigins: readonly string[];
@@ -50,7 +63,20 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
 
 const idParams = z.strictObject({ id: z.string().min(1) });
 
+/** Event types that change what the run lists, overview and approvals inbox show. */
+const LIST_CHANGES: ReadonlySet<RunEventDto["type"]> = new Set([
+  "status",
+  "rcaReady",
+  "runFailed",
+  "approvalRequested",
+  "approvalResolved",
+  "investigationStarted",
+  "investigationCompleted",
+  "investigationFailed",
+]);
+
 export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
+  const heartbeatMs = options.heartbeatMs ?? 15_000;
   const { facade } = options;
   const app = Fastify({ logger: false, bodyLimit: 1_048_576 }).withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
@@ -107,6 +133,7 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
 
     api.get("/api/health", () => ({ ok: true }));
     registerAccountRoutes(plugin, options.auth);
+    registerDataSourceRoutes(plugin, options.data.sources, options.data.commands);
 
     // ----------------------------------------------------------- projects
     api.get("/api/projects", { schema: { response: { 200: z.array(projectSchema) } } }, () =>
@@ -182,31 +209,34 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
             ? lastEventId
             : request.query.after;
         const backlog = facade.eventsSince(runId, after);
-        reply.hijack();
-        const raw = reply.raw;
-        raw.writeHead(200, {
-          "content-type": "text/event-stream; charset=utf-8",
-          "cache-control": "no-cache, no-transform",
-          connection: "keep-alive",
-          "x-accel-buffering": "no",
+        let unsubscribe = (): void => undefined;
+        const stream = openEventStream(request, reply, heartbeatMs, () => {
+          unsubscribe();
         });
         let lastSeq = after;
         const send = (seq: number, data: unknown): void => {
           if (seq <= lastSeq) return;
           lastSeq = seq;
-          raw.write(`id: ${seq}\nevent: run-event\ndata: ${JSON.stringify(data)}\n\n`);
+          stream.send("run-event", data, seq);
         };
         for (const stored of backlog) send(stored.seq, stored.event);
-        const unsubscribe = facade.subscribeEvents((stored) => {
+        unsubscribe = facade.subscribeEvents((stored) => {
           if (stored.event.runId === runId) send(stored.seq, stored.event);
-        });
-        const heartbeat = setInterval(() => raw.write(": ping\n\n"), options.heartbeatMs ?? 15_000);
-        request.raw.on("close", () => {
-          clearInterval(heartbeat);
-          unsubscribe();
         });
       },
     );
+
+    // One app-wide stream: "this run changed / an approval appeared", so lists refresh on push instead of polling.
+    api.get("/api/events", (request, reply) => {
+      let unsubscribe = (): void => undefined;
+      const stream = openEventStream(request, reply, heartbeatMs, () => {
+        unsubscribe();
+      });
+      stream.send("ready", {});
+      unsubscribe = facade.subscribeEvents((stored) => {
+        if (LIST_CHANGES.has(stored.event.type)) stream.send("change", { runId: stored.event.runId, type: stored.event.type });
+      });
+    });
 
     api.post(
       "/api/runs/:id/messages",
@@ -279,6 +309,8 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     },
     async (request) => facade.permissionPrompt(request.headers["x-dbg-session"], request.body),
   );
+
+  registerDataToolRoutes(app, options.data.tools, options.data.sessions, runGuards([new LoopbackOnlyGuard()]));
 
   const sessionHeader = z.looseObject({ "x-dbg-session": z.string().min(1) });
   app.post(

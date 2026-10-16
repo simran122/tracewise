@@ -4,7 +4,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", "test/fixtures/**", "docs/**"] },
+  // public/ holds static files the dashboard serves as-is (favicon, boot script).
+  { ignores: ["dist/**", "node_modules/**", "test/fixtures/**", "docs/**", "src/web/public/**"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,

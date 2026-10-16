@@ -33,6 +33,7 @@ import { Select } from "../../shared/ui/Select.js";
 import { Switch } from "../../shared/ui/Switch.js";
 import { Tabs } from "../../shared/ui/Tabs.js";
 import { toast } from "../../shared/ui/Toast.js";
+import { DataSourcesSection } from "./data-sources/DataSourcesSection.js";
 import { ACCESS_LOCKED, ENV_ACCESS_LABEL, ENV_LABEL, ENV_TONE } from "./environments.js";
 
 type ProjectInput = z.input<typeof projectSchema>;
@@ -368,6 +369,8 @@ const EnvironmentCard = ({
   const env = environments[index];
   const locked = ACCESS_LOCKED[kind];
   const { isSubmitted } = useFormState({ control });
+  const { projectId } = projectRoute.useParams();
+  const savedProject = useProjects().data?.find((p) => p.id === projectId);
 
   const setEnvironments = (next: ProjectInput["environments"]): void => {
     form.setValue("environments", next, { shouldDirty: true, shouldValidate: isSubmitted });
@@ -422,6 +425,11 @@ const EnvironmentCard = ({
             )}
           </FieldFrame>
           <AppUrlList key={`${kind}-${index}`} form={form} envIndex={index} kind={kind} />
+          <DataSourcesSection
+            projectId={projectId}
+            environment={kind}
+            saved={savedProject?.environments.some((e) => e.kind === kind) ?? false}
+          />
         </div>
       ) : (
         <p className="muted">Turn on to let runs target {ENV_LABEL[kind].toLowerCase()}.</p>

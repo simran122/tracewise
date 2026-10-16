@@ -35,17 +35,17 @@ export const ApprovalsPage = (): ReactElement => {
         subtitle="Every action outside the read-only list waits here. Production stays read-only; Jira writes always need you."
       />
       <div className="page-body">
-        <section className="section" aria-labelledby="pending-head">
-          <div className="section-head">
-            <h2 id="pending-head">Waiting for you</h2>
-            {pending.length > 0 ? <Pill tone="warn">{pending.length} pending</Pill> : null}
-          </div>
-          {isPending ? null : pending.length === 0 ? (
-            <EmptyState title="Nothing is waiting" art={<Icon name="shield-check" size={28} />}>
-              When an agent wants to run a command or change something, the exact action shows up here and in
-              the run's conversation.
-            </EmptyState>
-          ) : (
+        {isPending ? null : pending.length === 0 ? (
+          <EmptyState fill title="Nothing is waiting" art={<Icon name="shield-check" size={34} />}>
+            When an agent wants to run a command or change something, the exact action shows up here and in
+            the run's conversation.
+          </EmptyState>
+        ) : (
+          <section className="section" aria-labelledby="pending-head">
+            <div className="section-head">
+              <h2 id="pending-head">Waiting for you</h2>
+              <Pill tone="warn">{pending.length} pending</Pill>
+            </div>
             <div className="approval-grid">
               {pending.map((approval) => (
                 <ApprovalCard
@@ -60,8 +60,8 @@ export const ApprovalsPage = (): ReactElement => {
                 />
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        )}
       </div>
     </>
   );

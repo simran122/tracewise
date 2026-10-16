@@ -19,6 +19,12 @@ export interface BridgeLaunch {
 
 export interface GuardedPolicyOptions {
   readonly bridge: BridgeLaunch;
+  /** `dbg-data`: forwards read-only data tool calls to the server (no secrets in it). */
+  readonly dataBridge: BridgeLaunch;
+  /** Base URL of the server's internal endpoints. */
+  readonly internalUrl: string;
+  /** Names of the server's data tools, granted to every agent (read-only by construction). */
+  readonly dataTools: () => readonly string[];
   /** URL of the server's internal permission endpoint. */
   readonly permissionUrl: string;
   readonly trustedDocDomains: readonly string[];
@@ -31,6 +37,8 @@ export const APPROVE_TOOL = `mcp__${BRIDGE_SERVER}__approve`;
 export const ASK_LEAD_TOOL = `mcp__${BRIDGE_SERVER}__ask_lead`;
 export const CHECK_MESSAGES_TOOL = `mcp__${BRIDGE_SERVER}__check_lead_messages`;
 const LEAD_TOOLS = [ASK_LEAD_TOOL, CHECK_MESSAGES_TOOL] as const;
+const DATA_SERVER = "dbg-data";
+export const dataToolName = (tool: string): string => `mcp__${DATA_SERVER}__${tool}`;
 
 /**
  * Per-run private folder (0700) for session MCP configs. Paths stay short: macOS limits socket paths,
@@ -79,6 +87,7 @@ export class GuardedSessionPolicy implements SessionPolicy {
     const { request } = run;
     const token = this.registry.register({
       runId: run.id,
+      projectId: request.project.id,
       source,
       mode: request.mode,
       environment: environmentProfile(request.project, request.environment),
@@ -93,15 +102,22 @@ export class GuardedSessionPolicy implements SessionPolicy {
           args: this.options.bridge.args,
           env: { DBG_PERMISSION_URL: this.options.permissionUrl, DBG_SESSION_TOKEN: token },
         },
+        [DATA_SERVER]: {
+          command: this.options.dataBridge.command,
+          args: this.options.dataBridge.args,
+          env: { DBG_INTERNAL_URL: this.options.internalUrl, DBG_SESSION_TOKEN: token },
+        },
       },
     });
+    const dataTools = this.options.dataTools().map(dataToolName);
 
     const isSpecialist = source.phase === "repoInvestigation";
     return builder
       .grantTools(isSpecialist ? LEAD_TOOLS : [], [TRIAGE_AGENT_NAME])
+      .grantTools(dataTools)
       .permissions({
         mode: "manual",
-        allowedTools: isSpecialist ? LEAD_TOOLS : [],
+        allowedTools: isSpecialist ? [...LEAD_TOOLS, ...dataTools] : dataTools,
         disallowedTools: ALWAYS_DENIED_TOOLS,
         prompts: "host",
         promptTool: APPROVE_TOOL,

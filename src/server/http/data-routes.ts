@@ -1,0 +1,111 @@
+import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { ENVIRONMENT_KINDS } from "../../shared/constants.js";
+import {
+  dataSourceDtoSchema,
+  saveCredentialRequestSchema,
+  saveDataSourceRequestSchema,
+} from "../../shared/schemas/data-source.js";
+import type { CommandBus } from "../application/command-bus.js";
+import type { DataSourceService } from "../data/data-source-service.js";
+import {
+  ClearCredentialCommand,
+  RemoveDataSourceCommand,
+  SaveCredentialCommand,
+} from "../data/data-source-commands.js";
+import type { DataToolService } from "../data/data-tools.js";
+import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
+
+const envParams = z.strictObject({ projectId: z.string().min(1), environment: z.enum(ENVIRONMENT_KINDS) });
+const sourceParams = envParams.extend({ id: z.string().min(1) });
+const credentialParams = sourceParams.extend({ field: z.string().min(1).max(40) });
+
+/** Dashboard routes (inside the signed-in API). Credentials are write-only: no route returns a value. */
+export const registerDataSourceRoutes = (api: FastifyInstance, sources: DataSourceService, commands: CommandBus): void => {
+  const typed = api.withTypeProvider<ZodTypeProvider>();
+
+  typed.get(
+    "/api/projects/:projectId/data-sources",
+    {
+      schema: { params: z.strictObject({ projectId: z.string().min(1) }), response: { 200: z.array(dataSourceDtoSchema) } },
+    },
+    (request) => sources.list(request.params.projectId),
+  );
+
+  typed.post(
+    "/api/projects/:projectId/environments/:environment/data-sources",
+    { schema: { params: envParams, body: saveDataSourceRequestSchema, response: { 201: dataSourceDtoSchema } } },
+    async (request, reply) =>
+      reply.code(201).send(sources.create(request.params.projectId, request.params.environment, request.body)),
+  );
+
+  typed.put(
+    "/api/projects/:projectId/environments/:environment/data-sources/:id",
+    { schema: { params: sourceParams, body: saveDataSourceRequestSchema, response: { 200: dataSourceDtoSchema } } },
+    (request) => sources.update(request.params.projectId, request.params.environment, request.params.id, request.body),
+  );
+
+  typed.delete(
+    "/api/projects/:projectId/environments/:environment/data-sources/:id",
+    { schema: { params: sourceParams } },
+    async (request, reply) => {
+      await commands.execute(new RemoveDataSourceCommand(sources, request.params), "dashboard");
+      return reply.code(204).send();
+    },
+  );
+
+  typed.put(
+    "/api/projects/:projectId/environments/:environment/data-sources/:id/credentials/:field",
+    { schema: { params: credentialParams, body: saveCredentialRequestSchema, response: { 200: dataSourceDtoSchema } } },
+    async (request) => {
+      const { field, ...ref } = request.params;
+      return commands.execute(new SaveCredentialCommand(sources, ref, field, request.body.value), "dashboard");
+    },
+  );
+
+  typed.delete(
+    "/api/projects/:projectId/environments/:environment/data-sources/:id/credentials/:field",
+    { schema: { params: credentialParams, response: { 200: dataSourceDtoSchema } } },
+    async (request) => {
+      const { field, ...ref } = request.params;
+      return commands.execute(new ClearCredentialCommand(sources, ref, field), "dashboard");
+    },
+  );
+};
+
+const sessionHeader = z.looseObject({ "x-dbg-session": z.string().min(1) });
+
+/** Internal routes for the `dbg-data` bridge: loopback only, scoped by the session token to one run. */
+export const registerDataToolRoutes = (
+  app: FastifyInstance,
+  tools: DataToolService,
+  sessions: PermissionSessionRegistry,
+  loopbackOnly: preHandlerAsyncHookHandler,
+): void => {
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+
+  typed.post("/internal/data/tools", { schema: { headers: sessionHeader }, preHandler: loopbackOnly }, (request) => ({
+    tools: sessions.resolve(request.headers["x-dbg-session"]) ? tools.describe() : [],
+  }));
+
+  typed.post(
+    "/internal/data/call",
+    {
+      schema: {
+        headers: sessionHeader,
+        body: z.strictObject({ name: z.string().min(1).max(100), arguments: z.unknown().optional() }),
+      },
+      preHandler: loopbackOnly,
+    },
+    async (request) => {
+      const context = sessions.resolve(request.headers["x-dbg-session"]);
+      if (!context) return { text: "Unknown session.", isError: true };
+      return tools.call(request.body.name, request.body.arguments, {
+        runId: context.runId,
+        projectId: context.projectId,
+        environment: context.environment.kind,
+      });
+    },
+  );
+};

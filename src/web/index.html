@@ -6,6 +6,8 @@
     <meta name="referrer" content="no-referrer" />
     <title>Tracewise</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Before any module: configures Zod for our CSP (no eval). -->
+    <script src="/boot.js"></script>
   </head>
   <body>
     <div id="root"></div>

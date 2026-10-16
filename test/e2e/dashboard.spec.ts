@@ -233,3 +233,49 @@ test("new project: ids are generated from names, kept unique, and never typed", 
   await expect(page.getByLabel("Label").nth(1)).toHaveValue("Admin panel");
   await expect(page.getByLabel("URL", { exact: true }).nth(1)).toHaveValue("http://localhost:5173/admin");
 });
+
+test("adds a data source; its secret is saved write-only and never comes back to the page", async ({
+  page,
+}) => {
+  const secret = "postgres://app:E2E-CANARY-91@db.internal:5432/shop";
+  await signIn(page);
+  await page.goto("/projects/sample-shop?tab=environments");
+  await page.getByRole("button", { name: "Add data source" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Add data source" });
+  await dialog.getByLabel("Name").fill("Orders DB");
+  await dialog.getByLabel("Connection string").fill(secret);
+  await dialog.getByRole("button", { name: "Add" }).click();
+
+  const card = page.getByRole("article", { name: "Orders DB" });
+  await expect(card.getByText("Ready")).toBeVisible();
+  await expect(card.getByText(/Saved · updated/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("article", { name: "Orders DB" })).toBeVisible();
+  expect(await page.content()).not.toContain("E2E-CANARY-91");
+
+  await page.getByRole("button", { name: "Remove Orders DB" }).click();
+  await page.getByRole("button", { name: "Confirm removing Orders DB" }).click();
+  await expect(page.getByRole("article", { name: "Orders DB" })).toHaveCount(0);
+});
+
+test("pages load without console errors (including Content-Security-Policy refusals)", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" || /Content Security Policy|unsafe-eval/i.test(message.text()))
+      errors.push(message.text());
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  await signIn(page);
+  for (const path of [
+    "/",
+    "/runs",
+    "/approvals",
+    "/projects",
+    "/projects/sample-shop?tab=environments",
+    "/settings",
+  ]) {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+  }
+  expect(errors).toEqual([]);
+});

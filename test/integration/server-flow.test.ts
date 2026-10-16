@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApprovalDto, RunDetail, RunSummary } from "../../src/shared/schemas/api.js";
 import { TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
+import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
 import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.js";
 import {
@@ -34,6 +35,7 @@ const start = async (
     launcher,
     databasePath: ":memory:",
     passwordHasher: fastPasswordHasher(),
+    secrets: new MemorySecretStore(),
     ...(webRoot ? { webRoot } : {}),
   });
   launcher.attach(async (token, toolName, input) => {
@@ -530,5 +532,30 @@ describe("sandbox question", () => {
     });
     expect(stopped.statusCode).toBe(202);
     await waitForStatus(server, run.id, "stopped");
+  });
+});
+
+describe("app-wide change stream", () => {
+  it("pushes approval and status changes, so the dashboard needs no polling", async () => {
+    const { server } = await start();
+    const address = await server.http.listen({ host: "127.0.0.1", port: 0 });
+    const controller = new AbortController();
+    const response = await fetch(`${address}/api/events`, { headers: AUTH, signal: controller.signal });
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const reader = response.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let text = "";
+    const run = await startRun(server);
+    while (reader && !text.includes('"type":"approvalRequested"')) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += new TextDecoder().decode(chunk.value);
+    }
+    controller.abort();
+    expect(text).toMatch(/^event: ready\ndata: \{\}/m);
+    expect(text).toContain(`"runId":"${run.id}","type":"status"`);
+    expect(text).toContain('"type":"approvalRequested"');
+    // Only "what changed" goes over this stream, never event contents (inputs, text, results).
+    expect(text).not.toContain("node repro.js");
+    expect((await server.http.inject({ method: "GET", url: "/api/events" })).statusCode).toBe(401);
   });
 });

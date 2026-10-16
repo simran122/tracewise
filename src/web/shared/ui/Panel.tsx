@@ -50,10 +50,12 @@ export interface EmptyStateProps {
   readonly children?: ReactNode;
   readonly action?: ReactNode;
   readonly art?: ReactNode;
+  /** Take the remaining space and sit in its centre (a page or pane with nothing else to show). */
+  readonly fill?: boolean;
 }
 
-export const EmptyState = ({ title, children, action, art }: EmptyStateProps): ReactElement => (
-  <div className="empty">
+export const EmptyState = ({ title, children, action, art, fill = false }: EmptyStateProps): ReactElement => (
+  <div className={fill ? "empty empty-fill" : "empty"}>
     {art ? <div className="empty-art">{art}</div> : null}
     <h2 className="empty-title">{title}</h2>
     {children ? <p>{children}</p> : null}

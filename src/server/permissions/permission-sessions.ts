@@ -6,6 +6,8 @@ import type { EnvironmentProfile } from "../environment/environment-profile.js";
 /** Everything a permission prompt from one Claude Code session is judged against. */
 export interface SessionPermissionContext {
   readonly runId: string;
+  /** The run's project: data tools only reach this project's sources in `environment`. */
+  readonly projectId: string;
   readonly source: EventSource;
   readonly mode: RunMode;
   readonly environment: EnvironmentProfile;

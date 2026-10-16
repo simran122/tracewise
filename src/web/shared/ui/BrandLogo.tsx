@@ -26,7 +26,7 @@ import vuedotjs from "simple-icons/icons/vuedotjs.svg?url";
 import type { RepoStack } from "../../../shared/schemas/project.js";
 import { Icon } from "./Icon.js";
 
-interface Brand {
+export interface Brand {
   readonly title: string;
   readonly hex: string;
   readonly url: string;
@@ -67,9 +67,14 @@ export interface BrandLogoProps {
   readonly size?: number;
 }
 
-export const BrandLogo = ({ stack, size = 18 }: BrandLogoProps): ReactElement => {
-  if (stack === "other") return <Icon name="folder" size={size} label="Other stack" />;
-  const brand = STACK_BRANDS[stack];
+/** One official logo, drawn as a mask so near-black/near-white brands follow the text colour. */
+export const BrandMark = ({
+  brand,
+  size = 18,
+}: {
+  readonly brand: Brand;
+  readonly size?: number;
+}): ReactElement => {
   const style: CSSProperties = {
     width: size,
     height: size,
@@ -81,3 +86,10 @@ export const BrandLogo = ({ stack, size = 18 }: BrandLogoProps): ReactElement =>
     <span className="icon brand-logo" style={style} role="img" aria-label={brand.title} title={brand.title} />
   );
 };
+
+export const BrandLogo = ({ stack, size = 18 }: BrandLogoProps): ReactElement =>
+  stack === "other" ? (
+    <Icon name="folder" size={size} label="Other stack" />
+  ) : (
+    <BrandMark brand={STACK_BRANDS[stack]} size={size} />
+  );

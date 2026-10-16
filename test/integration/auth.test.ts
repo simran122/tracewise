@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PasskeyCeremonies } from "../../src/server/auth/passkey-ceremonies.js";
+import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
 import type { AuthState } from "../../src/shared/schemas/auth.js";
 import { FakeClaudeLauncher } from "../support/fake-claude.js";
@@ -54,6 +55,7 @@ const start = (): ServerContainer => {
     launcher: new FakeClaudeLauncher(sampleShopBehaviour),
     databasePath: ":memory:",
     passwordHasher: fastPasswordHasher(),
+    secrets: new MemorySecretStore(),
     passkeys: fakePasskeys,
   });
   return server;

@@ -118,6 +118,27 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Data sources per project environment. Secrets live in the Keychain; only "saved at" is stored here.
+    version: 5,
+    sql: `
+      CREATE TABLE data_sources (
+        project_id TEXT NOT NULL,
+        environment TEXT NOT NULL,
+        id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        settings_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, environment, id)
+      );
+      CREATE TABLE credential_status (
+        account TEXT PRIMARY KEY,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

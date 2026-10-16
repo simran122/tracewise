@@ -20,7 +20,7 @@ import {
 } from "../../../shared/schemas/api.js";
 import { type ProjectDto, projectSchema } from "../../../shared/schemas/project.js";
 import { type AppSettings, appSettingsSchema } from "../../../shared/schemas/settings.js";
-import { RUN_STATUS, isLive } from "../lib/status.js";
+import { RUN_STATUS } from "../lib/status.js";
 import { request, requestVoid } from "./http.js";
 import { queryKeys } from "./keys.js";
 
@@ -28,9 +28,6 @@ export interface DecideApproval {
   readonly id: string;
   readonly decision: DecisionRequest;
 }
-
-// ponytail: lists poll while something is live; a server-wide event stream can replace this if it ever matters.
-const LIVE_POLL_MS = 4000;
 
 export const useProjects = (): UseQueryResult<ProjectDto[]> =>
   useQuery({
@@ -42,7 +39,6 @@ export const useRuns = (): UseQueryResult<RunSummary[]> =>
   useQuery({
     queryKey: queryKeys.runs(),
     queryFn: ({ signal }) => request("/api/runs", z.array(runSummarySchema), { signal }),
-    refetchInterval: (query) => (query.state.data?.some((run) => isLive(run.status)) ? LIVE_POLL_MS : false),
   });
 
 const toSearch = (query: RunListQuery): string => {
@@ -59,7 +55,6 @@ export const useRunHistory = (query: RunListQuery): UseQueryResult<RunSummary[]>
     queryKey: queryKeys.runHistory(query),
     queryFn: ({ signal }) => request(`/api/runs?${toSearch(query)}`, z.array(runSummarySchema), { signal }),
     placeholderData: (previous) => previous,
-    refetchInterval: (q) => (q.state.data?.some((run) => isLive(run.status)) ? LIVE_POLL_MS : false),
   });
 
 export const useRun = (id: string): UseQueryResult<RunDetail> =>
@@ -72,7 +67,6 @@ export const usePendingApprovals = (): UseQueryResult<ApprovalDto[]> =>
   useQuery({
     queryKey: queryKeys.approvals("pending"),
     queryFn: ({ signal }) => request("/api/approvals?status=pending", z.array(approvalDtoSchema), { signal }),
-    refetchInterval: LIVE_POLL_MS,
   });
 
 export const useSettings = (): UseQueryResult<AppSettings> =>

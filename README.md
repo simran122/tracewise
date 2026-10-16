@@ -1,4 +1,4 @@
-# ai-debugger
+# tracewise
 
 **Tracewise** is a personal debugging app that runs a team of Claude Code agents on your own projects and returns a full **Root Cause Analysis (RCA)** for every run.
 
