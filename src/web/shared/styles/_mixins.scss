@@ -1,0 +1,8 @@
+// Scroll panes keep scrolling (wheel, trackpad, keyboard) without showing a scrollbar.
+@mixin hidden-scrollbar {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

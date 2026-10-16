@@ -1,3 +1,5 @@
+@use "mixins" as *;
+
 // Shared components. Flat hyphenated class names; colours only from tokens.
 
 .icon {
@@ -211,6 +213,7 @@
   min-height: 0;
   padding: 22px var(--gutter) 36px;
   overflow-y: auto;
+  @include hidden-scrollbar;
 }
 
 .section {
@@ -632,6 +635,7 @@ a.list-item:hover {
 .dialog-content {
   padding: 6px 20px 18px;
   overflow-y: auto;
+  @include hidden-scrollbar;
 }
 
 .dialog-foot {
@@ -761,6 +765,7 @@ a.list-item:hover {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  @include hidden-scrollbar;
   outline-offset: -2px;
 }
 

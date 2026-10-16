@@ -1,3 +1,5 @@
+@use "mixins" as *;
+
 // ---------- runs workspace ----------
 .runs-layout {
   display: grid;
@@ -170,6 +172,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  @include hidden-scrollbar;
 }
 
 // ---------- conversation ----------
