@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import type { RunEventDto, StoredRunEvent } from "../../../shared/schemas/events.js";
+import { buildConversation } from "./conversation.js";
+
+const AT = "2026-10-16T10:00:00.000Z";
+/** Omit distributed over the union, so each event type keeps its own fields. */
+type EventInput = RunEventDto extends infer E
+  ? E extends RunEventDto
+    ? Omit<E, "runId" | "at">
+    : never
+  : never;
+
+let seq = 0;
+const ev = (event: EventInput): StoredRunEvent => {
+  seq += 1;
+  return { seq, event: { runId: "run-1", at: AT, ...event } };
+};
+
+describe("buildConversation", () => {
+  it("attributes text to the Lead in triage and to the repo's specialist during investigation", () => {
+    const items = buildConversation([
+      ev({ type: "agentText", phase: "triage", text: "Looking at the cart" }),
+      ev({
+        type: "investigationStarted",
+        phase: "repoInvestigation",
+        repoId: "shop-api",
+        specialist: "dbg-api-debugger",
+        focus: "quote endpoint",
+      }),
+      ev({
+        type: "investigationStarted",
+        phase: "repoInvestigation",
+        repoId: "shop-web",
+        specialist: "dbg-frontend-debugger",
+        focus: "cart page",
+      }),
+      ev({ type: "agentText", phase: "repoInvestigation", repoId: "shop-api", text: "price is null" }),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual(["message", "handoff", "message"]);
+    expect(items[0]).toMatchObject({ agent: "dbg-triage", mine: false });
+    expect(items[1]).toMatchObject({ agents: [{ repoId: "shop-api" }, { repoId: "shop-web" }] });
+    expect(items[2]).toMatchObject({ agent: "dbg-api-debugger", text: "price is null" });
+  });
+
+  it("groups consecutive tool calls per agent and applies their results", () => {
+    const items = buildConversation([
+      ev({
+        type: "toolCall",
+        phase: "triage",
+        toolUseId: "t1",
+        toolName: "Read",
+        input: { file_path: "src/cart.ts" },
+      }),
+      ev({
+        type: "toolCall",
+        phase: "triage",
+        toolUseId: "t2",
+        toolName: "Bash",
+        input: { command: "git log -5" },
+      }),
+      ev({ type: "toolResult", phase: "triage", toolUseId: "t1", isError: false, summary: "120 lines" }),
+      ev({ type: "permissionDenied", phase: "triage", toolUseId: "t2", toolName: "Bash" }),
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "steps",
+      steps: [
+        { target: "src/cart.ts", status: "ok", result: "120 lines" },
+        { target: "git log -5", status: "denied" },
+      ],
+    });
+  });
+
+  it("shows approvals as pending until resolved, and your messages as yours", () => {
+    const items = buildConversation([
+      ev({
+        type: "approvalRequested",
+        phase: "triage",
+        approvalId: "a1",
+        toolName: "Bash",
+        input: { command: "node repro.js" },
+        reason: "Runs code",
+      }),
+      ev({
+        type: "approvalResolved",
+        phase: "triage",
+        approvalId: "a1",
+        decision: "denied",
+        note: "not now",
+      }),
+      ev({
+        type: "agentMessage",
+        phase: "run",
+        from: { role: "user", agent: "you", repoId: null },
+        to: { role: "lead", agent: "dbg-triage", repoId: null },
+        text: "Why null?",
+      }),
+    ]);
+    expect(items[0]).toMatchObject({ kind: "approval", decision: "denied", note: "not now" });
+    expect(items[1]).toMatchObject({ kind: "message", mine: true, toAgent: null });
+  });
+
+  it("shows the sandbox question until answered, and tags items with their lane", () => {
+    const items = buildConversation([
+      ev({
+        type: "sandboxChoiceRequested",
+        phase: "run",
+        preselected: true,
+        recommended: false,
+        reason: "local",
+      }),
+      ev({ type: "sandboxChosen", phase: "run", enabled: false, via: "dashboard" }),
+      ev({
+        type: "investigationStarted",
+        phase: "repoInvestigation",
+        repoId: "shop-api",
+        specialist: "dbg-api-debugger",
+        focus: "quote",
+      }),
+      ev({ type: "agentText", phase: "repoInvestigation", repoId: "shop-api", text: "looking" }),
+      ev({ type: "agentText", phase: "triage", text: "planning" }),
+    ]);
+    expect(items[0]).toMatchObject({ kind: "sandbox", preselected: true, chosen: false, lane: "lead" });
+    expect(items.map((item) => item.lane)).toEqual(["lead", "*", "shop-api", "lead"]);
+  });
+});

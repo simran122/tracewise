@@ -1,0 +1,71 @@
+import { Link } from "@tanstack/react-router";
+import type { ReactElement } from "react";
+import type { RunDetail } from "../../../shared/schemas/api.js";
+import { useProjects, useStopRun } from "../../shared/api/queries.js";
+import { leadAgent } from "../../shared/lib/agents.js";
+import { cx } from "../../shared/lib/cx.js";
+import { PHASE_STEPS, RUN_STATUS, isLive, phaseIndex } from "../../shared/lib/status.js";
+import { AgentIcon } from "../../shared/ui/AgentIcon.js";
+import { Button } from "../../shared/ui/Button.js";
+import { Pill, StatusPill } from "../../shared/ui/Pill.js";
+import { runTitle } from "./run-title.js";
+import { UsageMeter } from "./UsageMeter.js";
+
+const ENV_TONE = { local: "neutral", staging: "run", production: "err" } as const;
+
+export const RunHeader = ({ run }: { readonly run: RunDetail }): ReactElement => {
+  const project = useProjects().data?.find((p) => p.id === run.projectId);
+  const stop = useStopRun();
+  const status = RUN_STATUS[run.status];
+  // A finished or failed run keeps the furthest phase it reached.
+  const reached = run.rca ? 3 : run.investigations.length > 0 ? 1 : run.triage ? 0 : -1;
+  const current = phaseIndex(run.status, reached);
+  return (
+    <header className="run-head">
+      <AgentIcon agent={leadAgent} size={26} status={status.tone} working={status.active} />
+      <div className="grow">
+        <h1 className="ellipsis">{runTitle(run)}</h1>
+        <div className="row run-meta">
+          <Link
+            to="/projects/$projectId"
+            params={{ projectId: run.projectId }}
+            search={{ tab: "general" }}
+            className="pill tone-neutral"
+          >
+            {project?.name ?? run.projectId}
+          </Link>
+          <Pill tone={ENV_TONE[run.environment]}>{run.environment}</Pill>
+          <Pill>{run.model}</Pill>
+          <Pill>{run.mode}</Pill>
+          {run.sandbox ? <Pill tone="ok">sandbox</Pill> : null}
+        </div>
+      </div>
+      <ol className="phases" aria-label="Progress">
+        {PHASE_STEPS.map((step, index) => (
+          <li
+            key={step.key}
+            className={cx("phase", index < current && "phase-done", index === current && "phase-now")}
+            aria-current={index === current ? "step" : undefined}
+          >
+            {step.label}
+          </li>
+        ))}
+      </ol>
+      <UsageMeter runId={run.id} />
+      <StatusPill status={run.status} />
+      {isLive(run.status) ? (
+        <Button
+          variant="quiet"
+          size="sm"
+          icon="square"
+          busy={stop.isPending}
+          onClick={() => {
+            stop.mutate(run.id);
+          }}
+        >
+          Stop
+        </Button>
+      ) : null}
+    </header>
+  );
+};

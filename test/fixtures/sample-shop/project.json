@@ -17,9 +17,9 @@
     {
       "kind": "local",
       "access": "readWrite",
-      "deployments": [
-        { "repoId": "shop-web", "url": "http://localhost:5173" },
-        { "repoId": "shop-api", "url": "http://localhost:3000" }
+      "urls": [
+        { "label": "Web app", "url": "http://localhost:5173" },
+        { "label": "API", "url": "http://localhost:3000" }
       ]
     }
   ]

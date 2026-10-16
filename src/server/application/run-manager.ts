@@ -81,8 +81,9 @@ export class RunManager implements Observer<RunEvent>, ActiveRunLookup {
     const run = this.orchestrator.create(request);
     const controller = new AbortController();
     this.store.save(run);
-    const done = this.orchestrator
-      .execute(run, controller.signal)
+    // Execution starts after the run is registered, so the first events it publishes already find it here.
+    const done = Promise.resolve()
+      .then(() => this.orchestrator.execute(run, controller.signal))
       .catch((error: unknown) => {
         this.logger.error("Run crashed", { runId: run.id, error: errorMessage(error) });
         return run;

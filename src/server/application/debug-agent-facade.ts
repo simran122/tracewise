@@ -5,12 +5,14 @@ import type {
   DecisionRequest,
   PermissionPrompt,
   RunDetail,
+  RunListQuery,
   RunSummary,
   StartRunRequest,
 } from "../../shared/schemas/api.js";
 import type { StoredRunEvent } from "../../shared/schemas/events.js";
 import type { ProjectDto } from "../../shared/schemas/project.js";
-import { NotFoundError, ValidationError } from "../core/errors.js";
+import type { AppSettings } from "../../shared/schemas/settings.js";
+import { NotFoundError, ValidationError, ConflictError } from "../core/errors.js";
 import type { DecisionChannel } from "../domain/approval/approval.js";
 import { RunRequestBuilder } from "../domain/run/run-request.js";
 import type { PermissionGate, PromptToolDecision } from "../permissions/permission-gate.js";
@@ -20,13 +22,24 @@ import type {
   ProjectStore,
   RunEventLog,
   RunStore,
+  SettingsStore,
   SqliteApprovalStore,
   StoredEventListener,
 } from "../persistence/stores.js";
 import type { Actor, CommandBus } from "./command-bus.js";
 import type { LeadChannel } from "./lead-channel.js";
-import { DecideApprovalCommand, SaveProjectCommand, StartRunCommand, StopRunCommand } from "./commands.js";
+import {
+  DecideApprovalCommand,
+  SaveProjectCommand,
+  SaveSettingsCommand,
+  SendChatMessageCommand,
+  ChooseSandboxCommand,
+  StartRunCommand,
+  StopRunCommand,
+} from "./commands.js";
 import type { RunManager } from "./run-manager.js";
+import type { SandboxChoiceBroker } from "./sandbox-choice.js";
+import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
 
 export interface FacadeDeps {
   readonly commands: CommandBus;
@@ -39,7 +52,11 @@ export interface FacadeDeps {
   readonly gate: PermissionGate;
   readonly sessions: PermissionSessionRegistry;
   readonly lead: LeadChannel;
-  readonly defaultModel: string;
+  readonly settings: SettingsStore;
+  readonly sandboxChoices: SandboxChoiceBroker;
+  readonly markdown: MarkdownRcaRenderer;
+  /** Releases per-run resources (tokens, workspaces) after a finished run's Lead was reopened. */
+  readonly releaseRun: (runId: string) => void;
 }
 
 const DECISION_CHANNEL: Readonly<Record<Actor, DecisionChannel>> = {
@@ -55,6 +72,13 @@ export class DebugAgentFacade {
 
   listProjects(): ProjectDto[] {
     return this.deps.projects.list();
+  }
+
+  async createProject(project: ProjectDto, actor: Actor): Promise<void> {
+    if (this.deps.projects.get(project.id)) {
+      throw new ConflictError(`A project with id "${project.id}" already exists. Choose a different name.`);
+    }
+    await this.saveProject(project, actor);
   }
 
   async saveProject(project: ProjectDto, actor: Actor): Promise<void> {
@@ -73,27 +97,37 @@ export class DebugAgentFacade {
   async startRun(input: StartRunRequest, actor: Actor): Promise<RunSummary> {
     const project = this.deps.projects.get(input.projectId);
     if (!project) throw new NotFoundError(`No project ${input.projectId}`);
+    const defaults = this.deps.settings.get();
     const builder = new RunRequestBuilder()
       .forProject(project)
       .inEnvironment(input.environment)
       .withProblem(input.problem)
       .triggeredBy({ kind: actor === "slack" ? "slack" : "dashboard" })
-      .usingModel(input.model ?? this.deps.defaultModel)
-      .withSandbox(input.sandbox)
-      .inMode(input.mode);
+      .usingModel(input.model ?? defaults.defaultModel)
+      .withSandbox(input.sandbox ?? defaults.sandboxByDefault)
+      .inMode(input.mode ?? defaults.defaultMode);
+    // No answer up front: the Lead asks in the run's chat before triage (PLAN §14).
+    if (input.sandbox === undefined) builder.askingForSandbox();
     if (input.pinnedSpecialist) builder.pinSpecialist(input.pinnedSpecialist);
     const run = await this.deps.commands.execute(new StartRunCommand(this.deps.runs, builder.build()), actor);
     return this.summary(run.id);
   }
 
-  listRuns(projectId?: string): RunSummary[] {
-    return this.deps.runStore.list(projectId === undefined ? {} : { projectId });
+  listRuns(query: RunListQuery = {}): RunSummary[] {
+    return this.deps.runStore.list(query);
   }
 
   getRun(runId: string): RunDetail {
     const run = this.deps.runStore.get(runId);
     if (!run) throw new NotFoundError(`No run ${runId}`);
     return run;
+  }
+
+  /** The run's RCA as Markdown (same renderer as the CLI), for copying into tickets and docs. */
+  rcaMarkdown(runId: string): string {
+    const { rca } = this.getRun(runId);
+    if (!rca) throw new NotFoundError(`Run ${runId} has no RCA yet`);
+    return this.deps.markdown.render(rca);
   }
 
   async stopRun(runId: string, actor: Actor): Promise<void> {
@@ -141,6 +175,56 @@ export class DebugAgentFacade {
     });
   }
 
+  getSettings(): AppSettings {
+    return this.deps.settings.get();
+  }
+
+  async saveSettings(settings: AppSettings, actor: Actor): Promise<AppSettings> {
+    await this.deps.commands.execute(new SaveSettingsCommand(this.deps.settings, settings), actor);
+    return this.deps.settings.get();
+  }
+
+  async chooseSandbox(runId: string, enabled: boolean, actor: Actor): Promise<void> {
+    await this.deps.commands.execute(
+      new ChooseSandboxCommand(
+        this.deps.sandboxChoices,
+        runId,
+        enabled,
+        actor === "slack" ? "slack" : "dashboard",
+      ),
+      actor,
+    );
+  }
+
+  /** You → the run's Lead. Live runs answer from their running Lead; finished runs reopen the Lead's session. */
+  async sendMessage(runId: string, text: string, actor: Actor): Promise<string> {
+    const live = this.deps.runs.activeRun(runId);
+    if (live) {
+      return this.deps.commands.execute(
+        new SendChatMessageCommand(runId, text, () =>
+          this.deps.lead.fromUser(live.run, live.signal, text, true),
+        ),
+        actor,
+      );
+    }
+    const stored = this.getRun(runId);
+    const project = this.deps.projects.get(stored.projectId);
+    if (!project) throw new NotFoundError(`Project ${stored.projectId} no longer exists`);
+    const run = this.deps.runStore.restore(runId, project);
+    if (!run) throw new NotFoundError(`No run ${runId}`);
+    try {
+      return await this.deps.commands.execute(
+        new SendChatMessageCommand(runId, text, () =>
+          this.deps.lead.fromUser(run, new AbortController().signal, text, false),
+        ),
+        actor,
+      );
+    } finally {
+      this.deps.runStore.save(run);
+      this.deps.releaseRun(runId);
+    }
+  }
+
   /** An agent asks its own run's Lead (way A). The session token decides which run and repo it belongs to. */
   async askLead(sessionToken: string, question: string): Promise<string> {
     const context = this.deps.sessions.resolve(sessionToken);
@@ -153,8 +237,8 @@ export class DebugAgentFacade {
   }
 
   private summary(runId: string): RunSummary {
-    const { id, projectId, environment, mode, model, problem, status, title, createdAt, updatedAt } =
+    const { id, projectId, environment, mode, model, problem, status, trigger, title, createdAt, updatedAt } =
       this.getRun(runId);
-    return { id, projectId, environment, mode, model, problem, status, title, createdAt, updatedAt };
+    return { id, projectId, environment, mode, model, problem, status, trigger, title, createdAt, updatedAt };
   }
 }

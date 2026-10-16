@@ -1,0 +1,188 @@
+import { type Page, expect, test } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import { sampleShopProject } from "../support/sample-shop-run.js";
+import { sampleRca } from "../support/samples.js";
+
+const AXE = fileURLToPath(import.meta.resolve("axe-core/axe.min.js"));
+const AXE_RUN = `axe.run(document).then((r) => r.violations.map((v) => v.id + ": " + v.nodes.map((n) => JSON.stringify(n.target)).join(" ")))`;
+
+const signIn = async (page: Page): Promise<void> => {
+  await page.goto("/#token=e2e-token");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+};
+
+const startRun = async (page: Page, problem: string): Promise<void> => {
+  await page.getByRole("button", { name: "New run" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New run" });
+  await expect(dialog.getByRole("combobox", { name: "Project" })).toHaveText(/Sample Shop/);
+  await dialog.getByLabel("Problem").fill(problem);
+  await dialog.getByRole("button", { name: "Start run" }).click();
+  await expect(page).toHaveURL(/\/runs\/[^/?]+\?tab=conversation/);
+};
+
+const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
+
+test("signs in from the server's link and removes the token from the address bar", async ({ page }) => {
+  await signIn(page);
+  expect(page.url()).not.toContain("token");
+  await expect(page.getByText("Sample Shop").first()).toBeVisible();
+});
+
+test("asks about the sandbox, waits for approval, and delivers the RCA; then the Lead answers in chat", async ({
+  page,
+}) => {
+  await signIn(page);
+  await startRun(page, "Cart page crashes on null.toFixed");
+
+  const sandbox = conversation(page).getByRole("article", { name: "Sandbox question" });
+  await expect(sandbox.getByText("Recommended: no.")).toBeVisible();
+  await sandbox.getByRole("button", { name: "Yes, use the sandbox" }).click();
+  await expect(sandbox.getByText("Sandbox on")).toBeVisible();
+
+  const approval = conversation(page).getByRole("article", { name: "Approval for Bash" });
+  await expect(approval.getByText('"command": "node repro.js"')).toBeVisible();
+  await approval.getByRole("button", { name: "Approve" }).click();
+
+  await conversation(page).getByRole("link", { name: "Open the RCA" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: sampleRca().title })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /RCA/ })).toHaveAttribute("aria-selected", "true");
+
+  await page.getByRole("tab", { name: /Conversation/ }).click();
+  await page.getByLabel("Message the Lead").fill("Why is the total null?");
+  await page.keyboard.press("Enter");
+  await expect(
+    conversation(page).getByText("The cart total is null because the price API returns null."),
+  ).toBeVisible();
+
+  const lanes = page.getByRole("radiogroup", { name: "Conversation lane" });
+  await lanes.getByRole("radio", { name: /shop-api/ }).click();
+  await expect(conversation(page).getByText("Why is the total null?")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: /Evidence/ }).click();
+  await expect(page.getByText(/\d+ items/)).toBeVisible();
+});
+
+test("a denied action tells the agent why and the run still finishes", async ({ page }) => {
+  await signIn(page);
+  await startRun(page, "Second look at the cart");
+  const sandbox = conversation(page).getByRole("article", { name: "Sandbox question" });
+  // Pre-selected from the previous run's answer for this project.
+  await expect(sandbox.getByRole("button", { name: "Yes, use the sandbox" })).toHaveClass(/btn-primary/);
+  await sandbox.getByRole("button", { name: "No sandbox" }).click();
+
+  const approval = conversation(page).getByRole("article", { name: "Approval for Bash" });
+  await approval.getByRole("button", { name: "Deny…" }).click();
+  await approval.getByLabel(/Why deny/).fill("not on my machine");
+  await approval.getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(approval.getByText("Denied")).toBeVisible();
+  await expect(conversation(page).getByRole("link", { name: "Open the RCA" })).toBeVisible();
+});
+
+test("keyboard: command palette and shortcuts", async ({ page }) => {
+  await signIn(page);
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  // Focus must land in the search field, so typing works straight away.
+  await expect(palette.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("settings");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/settings$/);
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("a");
+  await expect(page).toHaveURL(/\/approvals$/);
+
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("n");
+  await expect(page.getByRole("dialog", { name: "New run" })).toBeVisible();
+});
+
+test.describe("accessibility", () => {
+  // axe is injected as an inline script, which the app's CSP (correctly) blocks; bypass it for these checks only.
+  test.use({ bypassCSP: true });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`every page passes axe (including colour contrast) in the ${theme} theme`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await signIn(page);
+      // Its own run (waiting at an approval), so the run page and the Approvals inbox have real content.
+      const created = await page.request.post("/api/runs", {
+        data: {
+          projectId: "sample-shop",
+          environment: "local",
+          problem: `Axe check (${theme})`,
+          sandbox: false,
+          mode: "investigate",
+        },
+      });
+      const { id } = z.object({ id: z.string() }).parse(await created.json());
+      const runPath = `/runs/${id}`;
+      for (const path of [
+        "/",
+        "/runs",
+        runPath,
+        `${runPath}?tab=rca`,
+        "/approvals",
+        "/projects",
+        "/projects/sample-shop",
+        "/settings",
+      ]) {
+        await page.goto(path);
+        await page.waitForLoadState("networkidle");
+        await page.addScriptTag({ path: AXE });
+        // Runs in the page (DOM types aren't in this tsconfig); the result is checked as plain data.
+        const violations = z.array(z.string()).parse(await page.evaluate(AXE_RUN));
+        expect(violations, `${theme} ${path}`).toEqual([]);
+      }
+    });
+  }
+});
+
+test("new project: ids are generated from names, kept unique, and never typed", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/projects/new?tab=general");
+  await expect(page.getByLabel("Id")).toHaveCount(0);
+
+  const name = page.getByLabel("Project name");
+  await name.fill("Sample Shop");
+  // "sample-shop" is taken by the existing project.
+  await expect(page.getByText("Id: sample-shop-2")).toBeVisible();
+  await name.fill("Billing Service");
+  await expect(page.getByText("Id: billing-service")).toBeVisible();
+
+  await expect(page.getByRole("tab")).toHaveText(["General", "Environments"]);
+  await page.getByLabel("Repo name").first().fill("Billing Web");
+  await expect(page.getByText("Id: billing-web")).toBeVisible();
+  await page
+    .getByLabel("Local path")
+    .first()
+    .fill(sampleShopProject.repos[0]?.localPath ?? "");
+
+  await page.getByRole("tab", { name: "Environments" }).click();
+  for (const [index, [label, url]] of [
+    ["Web app", "http://localhost:5173"],
+    ["Admin panel", "http://localhost:5173/admin"],
+  ].entries()) {
+    await page.getByRole("button", { name: "Add URL" }).first().click();
+    await page
+      .getByLabel("Label")
+      .nth(index)
+      .fill(label ?? "");
+    await page
+      .getByLabel("URL", { exact: true })
+      .nth(index)
+      .fill(url ?? "");
+  }
+  await page.getByRole("tab", { name: "General" }).click();
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page).toHaveURL(/\/projects\/billing-service\?tab=general/);
+  await expect(page.getByText("Id: billing-web (fixed)")).toBeVisible();
+  await page.reload();
+  await page.getByRole("tab", { name: "Environments" }).click();
+  await expect(page.getByLabel("Label").nth(1)).toHaveValue("Admin panel");
+  await expect(page.getByLabel("URL", { exact: true }).nth(1)).toHaveValue("http://localhost:5173/admin");
+});

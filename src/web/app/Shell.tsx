@@ -1,0 +1,71 @@
+import { Outlet, useRouterState } from "@tanstack/react-router";
+import { type ReactElement, Suspense, lazy, useState } from "react";
+import { overlay } from "../features/palette/palette-state.js";
+import { useStore } from "../shared/lib/store.js";
+import { newRunDialog } from "./ui-state.js";
+import { useShortcuts } from "../features/palette/useShortcuts.js";
+import { cx } from "../shared/lib/cx.js";
+import { Button } from "../shared/ui/Button.js";
+import { Toaster } from "../shared/ui/Toast.js";
+import { Rail } from "./Rail.js";
+
+// Opened on demand, so their code (forms, palette) stays out of the first load.
+const NewRunDialog = lazy(() =>
+  import("../features/runs/NewRunDialog.js").then((m) => ({ default: m.NewRunDialog })),
+);
+const KeyboardOverlays = lazy(() =>
+  import("../features/palette/CommandPalette.js").then((m) => ({ default: m.KeyboardOverlays })),
+);
+
+export const Shell = (): ReactElement => {
+  useShortcuts();
+  const newRunOpen = useStore(newRunDialog).open;
+  const overlayOpen = useStore(overlay) !== "none";
+  const [railOpen, setRailOpen] = useState(false);
+  const path = useRouterState({ select: (state) => state.location.pathname });
+  const [seenPath, setSeenPath] = useState(path);
+  if (seenPath !== path) {
+    // Navigating closes the mobile drawer.
+    setSeenPath(path);
+    setRailOpen(false);
+  }
+  return (
+    <div className={cx("app", railOpen && "rail-open")}>
+      <Rail
+        onNavigate={() => {
+          setRailOpen(false);
+        }}
+      />
+      {railOpen ? (
+        <button
+          type="button"
+          className="rail-scrim"
+          aria-label="Close menu"
+          onClick={() => {
+            setRailOpen(false);
+          }}
+        />
+      ) : null}
+      <main className="page">
+        <div className="mobile-bar">
+          <Button
+            variant="ghost"
+            icon="menu"
+            aria-label="Open menu"
+            aria-expanded={railOpen}
+            onClick={() => {
+              setRailOpen(true);
+            }}
+          />
+          <span className="brand-name">Debug Agent</span>
+        </div>
+        <Outlet />
+      </main>
+      <Suspense fallback={null}>
+        {newRunOpen ? <NewRunDialog /> : null}
+        {overlayOpen ? <KeyboardOverlays /> : null}
+      </Suspense>
+      <Toaster />
+    </div>
+  );
+};

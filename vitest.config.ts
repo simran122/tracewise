@@ -2,9 +2,26 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["test/**/*.test.ts"],
-    testTimeout: 15000,
-    environment: "node",
-    restoreMocks: true,
+    projects: [
+      {
+        test: {
+          name: "server",
+          include: ["test/**/*.test.ts"],
+          testTimeout: 15000,
+          environment: "node",
+          restoreMocks: true,
+        },
+      },
+      {
+        test: {
+          name: "web",
+          include: ["src/web/**/*.test.tsx", "src/web/**/*.test.ts"],
+          environment: "jsdom",
+          setupFiles: ["src/web/test/setup.ts"],
+          css: false,
+          restoreMocks: true,
+        },
+      },
+    ],
   },
 });

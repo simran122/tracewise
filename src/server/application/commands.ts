@@ -1,11 +1,14 @@
 import type { ProjectDto } from "../../shared/schemas/project.js";
+import type { AppSettings } from "../../shared/schemas/settings.js";
 import type { ApprovalSnapshot, DecisionChannel } from "../domain/approval/approval.js";
 import type { RunRequest } from "../domain/run/run-request.js";
 import type { Run } from "../domain/run/run.js";
 import type { ApprovalBroker } from "../permissions/approval-broker.js";
-import type { ProjectStore } from "../persistence/stores.js";
+import type { ProjectStore, SettingsStore } from "../persistence/stores.js";
 import type { Command } from "./command-bus.js";
 import type { RunManager } from "./run-manager.js";
+import type { SandboxChoiceBroker } from "./sandbox-choice.js";
+import type { SandboxChoiceChannel } from "../domain/run/run-events.js";
 
 export class StartRunCommand implements Command<Run> {
   readonly name = "run.start";
@@ -82,5 +85,61 @@ export class SaveProjectCommand implements Command<void> {
 
   execute(): void {
     this.projects.save(this.project);
+  }
+}
+
+export class SaveSettingsCommand implements Command<void> {
+  readonly name = "settings.save";
+
+  constructor(
+    private readonly store: SettingsStore,
+    private readonly settings: AppSettings,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { ...this.settings };
+  }
+
+  execute(): void {
+    this.store.save(this.settings);
+  }
+}
+
+/** You → the run's Lead (Conversation tab). */
+export class SendChatMessageCommand implements Command<string> {
+  readonly name = "run.message";
+
+  constructor(
+    private readonly runId: string,
+    private readonly text: string,
+    private readonly send: () => Promise<string>,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId, preview: this.text.slice(0, 200) };
+  }
+
+  execute(): Promise<string> {
+    return this.send();
+  }
+}
+
+/** Your answer to "Run with Claude Code's sandbox?". */
+export class ChooseSandboxCommand implements Command<void> {
+  readonly name = "run.sandbox";
+
+  constructor(
+    private readonly broker: SandboxChoiceBroker,
+    private readonly runId: string,
+    private readonly enabled: boolean,
+    private readonly via: SandboxChoiceChannel,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId, enabled: this.enabled, via: this.via };
+  }
+
+  execute(): void {
+    this.broker.choose(this.runId, this.enabled, this.via);
   }
 }

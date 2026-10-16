@@ -1,0 +1,123 @@
+import { Link } from "@tanstack/react-router";
+import type { ReactElement } from "react";
+import { usePendingApprovals, useProjects, useRuns } from "../shared/api/queries.js";
+import { leadAgent } from "../shared/lib/agents.js";
+import { useStore } from "../shared/lib/store.js";
+import { isLive } from "../shared/lib/status.js";
+import { THEME_CHOICES, type ThemeChoice, setTheme, themeStore } from "../shared/lib/theme.js";
+import { AgentIcon } from "../shared/ui/AgentIcon.js";
+import { BrandLogo } from "../shared/ui/BrandLogo.js";
+import { Button } from "../shared/ui/Button.js";
+import { Icon } from "../shared/ui/Icon.js";
+import type { IconName } from "../shared/ui/icons.js";
+import { SegmentedControl } from "../shared/ui/SegmentedControl.js";
+import { Select, type SelectOption } from "../shared/ui/Select.js";
+import { ALL_PROJECTS, openNewRun, projectFilter, setProjectFilter } from "./ui-state.js";
+
+type NavBadge = "runs" | "approvals";
+
+interface NavItem {
+  readonly to: "/" | "/runs" | "/approvals" | "/projects" | "/settings";
+  readonly label: string;
+  readonly icon: IconName;
+  readonly badge?: NavBadge;
+  readonly exact?: boolean;
+}
+
+/** My work, Machines, Integrations, Skills and Memory join the rail in the phases that build them (PLAN §16). */
+const NAV: readonly NavItem[] = [
+  { to: "/", label: "Overview", icon: "house", exact: true },
+  { to: "/runs", label: "Runs", icon: "messages-square", badge: "runs" },
+  { to: "/approvals", label: "Approvals", icon: "list-checks", badge: "approvals" },
+  { to: "/projects", label: "Projects", icon: "folder" },
+  { to: "/settings", label: "Settings", icon: "settings" },
+];
+
+const THEME_LABELS: Readonly<Record<ThemeChoice, { readonly icon: IconName; readonly label: string }>> = {
+  system: { icon: "monitor", label: "System" },
+  light: { icon: "sun", label: "Light" },
+  dark: { icon: "moon", label: "Dark" },
+};
+
+export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): ReactElement => {
+  const theme = useStore(themeStore);
+  const filter = useStore(projectFilter);
+  const projects = useProjects().data ?? [];
+  const runs = useRuns().data ?? [];
+  const pending = usePendingApprovals().data ?? [];
+  const badges: Readonly<Record<NavBadge, number>> = {
+    runs: runs.filter((run) => isLive(run.status)).length,
+    approvals: pending.length,
+  };
+
+  const projectOptions: SelectOption<string>[] = [
+    { value: ALL_PROJECTS, label: "All projects", hint: `${projects.length}` },
+    ...projects.map((project) => ({
+      value: project.id,
+      label: project.name,
+      icon: project.repos[0] ? <BrandLogo stack={project.repos[0].stack} size={16} /> : undefined,
+      hint: `${project.repos.length} repos`,
+    })),
+  ];
+
+  return (
+    <aside className="rail" aria-label="Main navigation">
+      <div className="brand-mark">
+        <AgentIcon agent={leadAgent} size={20} />
+        <span>Debug Agent</span>
+      </div>
+      <Select label="Project" options={projectOptions} value={filter} onChange={setProjectFilter} />
+      <Button
+        variant="primary"
+        icon="plus"
+        onClick={() => {
+          openNewRun();
+          onNavigate();
+        }}
+      >
+        New run
+      </Button>
+      <nav className="nav">
+        {NAV.map((item) => {
+          const count = item.badge ? badges[item.badge] : 0;
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="nav-link"
+              activeOptions={{ exact: item.exact ?? false }}
+              activeProps={{ "aria-current": "page" }}
+              onClick={onNavigate}
+            >
+              <Icon name={item.icon} />
+              <span className="grow">{item.label}</span>
+              {count > 0 ? (
+                <span className={item.badge === "approvals" ? "nav-badge nav-badge-warn" : "nav-badge"}>
+                  {count}
+                  <span className="visually-hidden">{item.badge === "approvals" ? " pending" : " live"}</span>
+                </span>
+              ) : null}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="rail-foot">
+        <SegmentedControl
+          label="Theme"
+          size="sm"
+          options={THEME_CHOICES.map((choice) => ({
+            value: choice,
+            label: (
+              <>
+                <Icon name={THEME_LABELS[choice].icon} size={14} />
+                {THEME_LABELS[choice].label}
+              </>
+            ),
+          }))}
+          value={theme}
+          onChange={setTheme}
+        />
+      </div>
+    </aside>
+  );
+};

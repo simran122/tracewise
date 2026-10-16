@@ -1,3 +1,4 @@
+import type { SandboxGate } from "./sandbox-gate.js";
 import type { z } from "zod";
 import { type RunPhase, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import {
@@ -45,6 +46,7 @@ export interface RunOrchestratorDeps {
   readonly clock: Clock;
   readonly ids: IdGenerator;
   readonly logger: Logger;
+  readonly sandboxGate: SandboxGate;
   readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "crossCheckRounds">;
 }
 
@@ -64,6 +66,7 @@ export class RunOrchestrator {
 
   async execute(run: Run, signal: AbortSignal): Promise<Run> {
     try {
+      await this.deps.sandboxGate.ask(run, signal);
       const plan = await this.triage(run, signal);
       await this.investigate(run, plan, signal);
       const rca = await this.synthesize(run, signal);

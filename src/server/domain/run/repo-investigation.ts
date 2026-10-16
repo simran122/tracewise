@@ -18,6 +18,25 @@ export class RepoInvestigation {
     readonly cwd: string,
   ) {}
 
+  /** Rebuilds a stored investigation (finished runs only). */
+  static restore(params: {
+    repoId: string;
+    specialist: SpecialistName;
+    focus: string;
+    cwd: string;
+    status: InvestigationStatus;
+    sessionId: string | null;
+    findings: RepoFindings | null;
+    failure: string | null;
+  }): RepoInvestigation {
+    const investigation = new RepoInvestigation(params.repoId, params.specialist, params.focus, params.cwd);
+    investigation.statusValue = params.status;
+    investigation.sessionIdValue = params.sessionId;
+    investigation.findingsValue = params.findings;
+    investigation.failureValue = params.failure;
+    return investigation;
+  }
+
   get status(): InvestigationStatus {
     return this.statusValue;
   }

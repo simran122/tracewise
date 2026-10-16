@@ -32,3 +32,7 @@ export const TEXT_LIMITS = {
   toolResultSummary: 400,
   freeText: 4000,
 } as const;
+
+/** What started a run. */
+export const TRIGGER_KINDS = ["cli", "dashboard", "jira", "pipeline", "slack"] as const;
+export type TriggerKind = (typeof TRIGGER_KINDS)[number];

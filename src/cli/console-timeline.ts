@@ -1,6 +1,8 @@
 import type { Observer } from "../server/core/event-bus.js";
 import type {
   AgentMessageSent,
+  SandboxChoiceRequested,
+  SandboxChosen,
   AgentText,
   ApprovalRequested,
   ApprovalResolved,
@@ -103,5 +105,13 @@ export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer
     const who = (p: AgentMessageSent["from"]): string =>
       p.role === "lead" ? "Lead" : `${p.agent}${p.repoId ? `@${p.repoId}` : ""}`;
     return `✉ ${who(event.from)} → ${who(event.to)}: ${oneLine(event.text)}`;
+  }
+
+  visitSandboxChoiceRequested(event: SandboxChoiceRequested): string {
+    return `? sandbox: ${event.recommended ? "on" : "off"} recommended — ${oneLine(event.reason)}`;
+  }
+
+  visitSandboxChosen(event: SandboxChosen): string {
+    return `✓ sandbox ${event.enabled ? "on" : "off"} (${event.via})`;
   }
 }

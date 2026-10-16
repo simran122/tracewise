@@ -3,9 +3,15 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { z } from "zod";
 import { ValidationError } from "../core/errors.js";
+import { migrateProjectUrls } from "./migrations/project-urls.js";
 
 /** Ordered, append-only schema migrations. Never edit an applied one: add a new version. */
-const MIGRATIONS: readonly { readonly version: number; readonly sql: string }[] = [
+type Migration =
+  | { readonly version: number; readonly sql: string }
+  /** For JSON-document changes that plain SQL expresses badly; runs inside the same transaction. */
+  | { readonly version: number; readonly apply: (db: DatabaseSync) => void };
+
+const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
     sql: `
@@ -83,6 +89,7 @@ const MIGRATIONS: readonly { readonly version: number; readonly sql: string }[] 
     version: 2,
     sql: `ALTER TABLE runs ADD COLUMN brief_json TEXT;`,
   },
+  { version: 3, apply: migrateProjectUrls },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;
@@ -150,7 +157,8 @@ export class Database {
     for (const migration of MIGRATIONS) {
       if (applied.has(migration.version)) continue;
       this.transaction(() => {
-        this.db.exec(migration.sql);
+        if ("sql" in migration) this.db.exec(migration.sql);
+        else migration.apply(this.db);
         this.db
           .prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)")
           .run(migration.version, new Date().toISOString());

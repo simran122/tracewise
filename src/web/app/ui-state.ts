@@ -1,0 +1,40 @@
+import { Store } from "../shared/lib/store.js";
+
+/** App-wide UI state that isn't server data: the project filter and the New run dialog. */
+export const ALL_PROJECTS = "all";
+
+const FILTER_KEY = "debug-agent.project";
+
+const readFilter = (): string => {
+  try {
+    return localStorage.getItem(FILTER_KEY) ?? ALL_PROJECTS;
+  } catch {
+    return ALL_PROJECTS;
+  }
+};
+
+export const projectFilter = new Store<string>(readFilter());
+
+export const setProjectFilter = (projectId: string): void => {
+  projectFilter.set(projectId);
+  try {
+    localStorage.setItem(FILTER_KEY, projectId);
+  } catch {
+    // Storage blocked: the filter still applies for this session.
+  }
+};
+
+export interface NewRunRequest {
+  readonly open: boolean;
+  readonly problem?: string;
+}
+
+export const newRunDialog = new Store<NewRunRequest>({ open: false });
+
+export const openNewRun = (problem?: string): void => {
+  newRunDialog.set(problem === undefined ? { open: true } : { open: true, problem });
+};
+
+export const closeNewRun = (): void => {
+  newRunDialog.set({ open: false });
+};

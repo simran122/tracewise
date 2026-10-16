@@ -29,7 +29,7 @@ const base = {
 const usageWindow = z.strictObject({ utilization: z.number(), resetsAt: z.string() }).nullable();
 
 const participantSchema = z.strictObject({
-  role: z.enum(["lead", "specialist"]),
+  role: z.enum(["lead", "specialist", "user"]),
   agent: z.string(),
   repoId: z.string().nullable(),
 });
@@ -113,6 +113,19 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     from: participantSchema,
     to: participantSchema,
     text: z.string(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("sandboxChoiceRequested"),
+    preselected: z.boolean(),
+    recommended: z.boolean(),
+    reason: z.string(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("sandboxChosen"),
+    enabled: z.boolean(),
+    via: z.enum(["dashboard", "slack"]),
   }),
 ]);
 

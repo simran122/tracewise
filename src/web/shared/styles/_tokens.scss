@@ -1,0 +1,95 @@
+// Single source of truth for colour, type, radius and elevation. Light on :root; dark via the OS
+// (unless the user picked Light) or via the theme switch.
+
+@mixin dark-palette {
+  --ground: #0a0a0b;
+  --window: #1b1b1d;
+  --rail: #151516;
+  --raised: #242427;
+  --raised-hi: #2e2e32;
+  --sunken: #18181a;
+  --hairline: #2d2d31;
+  --fg: #ececee;
+  --fg-soft: #c6c6cc;
+  --muted: #9c9ca3;
+  --user-bubble: #ececec;
+  --user-fg: #141416;
+  --ok: #4cc38a;
+  --warn: #f2b84b;
+  --err: #f6847c;
+  --run: #6aaef7;
+  --on-warn: #1a1a1a;
+  --code-bg: #121214;
+  --code-fg: #c6c6cc;
+  --scrim: rgb(0 0 0 / 55%);
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 30px rgb(0 0 0 / 25%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 25%);
+  --a-lead: #6cc4a8;
+  --a-infra: #5fc6d6;
+  --a-error: #f07a5a;
+  --a-api: #8b6cf0;
+  --a-frontend: #4f8ef7;
+  --a-database: #f2a33a;
+  --a-perf: #e86fa3;
+  --a-test: #a3c94f;
+  --a-build: #9aa3b5;
+  --a-general: #d9b48a;
+  color-scheme: dark;
+}
+
+:root {
+  // Light tones are tuned for WCAG AA (4.5:1) as text on their own 12% tint and on white.
+  --ground: #e7e8ec;
+  --window: #fbfbfc;
+  --rail: #f2f3f6;
+  --raised: #fff;
+  --raised-hi: #f1f2f5;
+  --sunken: #f4f5f8;
+  --hairline: #e1e3e8;
+  --fg: #16171b;
+  --fg-soft: #3d3f47;
+  --muted: #62656e;
+  --user-bubble: #1d1e22;
+  --user-fg: #fff;
+  --ok: #177a4c;
+  --warn: #875a06;
+  --err: #b8352c;
+  --run: #2668bf;
+  --on-warn: #1a1a1a;
+  --code-bg: #f4f5f8;
+  --code-fg: #33353d;
+  --scrim: rgb(20 22 30 / 35%);
+  --shadow: 0 1px 2px rgb(20 22 30 / 6%), 0 8px 24px rgb(20 22 30 / 6%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
+  --a-lead: #2f9e80;
+  --a-infra: #1d9cb0;
+  --a-error: #d9603f;
+  --a-api: #6b4fd8;
+  --a-frontend: #2f6fe0;
+  --a-database: #c9800f;
+  --a-perf: #c94f86;
+  --a-test: #6d9a1f;
+  --a-build: #6b7385;
+  --a-general: #a8804f;
+
+  --font-ui: -apple-system, blinkmacsystemfont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", menlo, monospace;
+  --radius-sm: 7px;
+  --radius: 9px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --rail-width: 236px;
+  --list-width: 300px;
+  --gutter: 26px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    @include dark-palette;
+  }
+}
+
+:root[data-theme="dark"] {
+  @include dark-palette;
+}

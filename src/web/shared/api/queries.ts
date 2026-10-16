@@ -1,0 +1,165 @@
+import {
+  type UseMutationResult,
+  type UseQueryResult,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { z } from "zod";
+import {
+  type ApprovalDto,
+  approvalDtoSchema,
+  chatMessageResponseSchema,
+  type DecisionRequest,
+  type RunDetail,
+  type RunListQuery,
+  runDetailSchema,
+  type RunSummary,
+  runSummarySchema,
+  type StartRunRequest,
+} from "../../../shared/schemas/api.js";
+import { type ProjectDto, projectSchema } from "../../../shared/schemas/project.js";
+import { type AppSettings, appSettingsSchema } from "../../../shared/schemas/settings.js";
+import { RUN_STATUS, isLive } from "../lib/status.js";
+import { request, requestVoid } from "./http.js";
+import { queryKeys } from "./keys.js";
+
+export interface DecideApproval {
+  readonly id: string;
+  readonly decision: DecisionRequest;
+}
+
+// ponytail: lists poll while something is live; a server-wide event stream can replace this if it ever matters.
+const LIVE_POLL_MS = 4000;
+
+export const useProjects = (): UseQueryResult<ProjectDto[]> =>
+  useQuery({
+    queryKey: queryKeys.projects,
+    queryFn: ({ signal }) => request("/api/projects", z.array(projectSchema), { signal }),
+  });
+
+export const useRuns = (): UseQueryResult<RunSummary[]> =>
+  useQuery({
+    queryKey: queryKeys.runs(),
+    queryFn: ({ signal }) => request("/api/runs", z.array(runSummarySchema), { signal }),
+    refetchInterval: (query) => (query.state.data?.some((run) => isLive(run.status)) ? LIVE_POLL_MS : false),
+  });
+
+const toSearch = (query: RunListQuery): string => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  }
+  return params.toString();
+};
+
+/** Filtered history (Runs page). Lives under the "runs" key, so run changes refresh it too. */
+export const useRunHistory = (query: RunListQuery): UseQueryResult<RunSummary[]> =>
+  useQuery({
+    queryKey: queryKeys.runHistory(query),
+    queryFn: ({ signal }) => request(`/api/runs?${toSearch(query)}`, z.array(runSummarySchema), { signal }),
+    placeholderData: (previous) => previous,
+    refetchInterval: (q) => (q.state.data?.some((run) => isLive(run.status)) ? LIVE_POLL_MS : false),
+  });
+
+export const useRun = (id: string): UseQueryResult<RunDetail> =>
+  useQuery({
+    queryKey: queryKeys.run(id),
+    queryFn: ({ signal }) => request(`/api/runs/${encodeURIComponent(id)}`, runDetailSchema, { signal }),
+  });
+
+export const usePendingApprovals = (): UseQueryResult<ApprovalDto[]> =>
+  useQuery({
+    queryKey: queryKeys.approvals("pending"),
+    queryFn: ({ signal }) => request("/api/approvals?status=pending", z.array(approvalDtoSchema), { signal }),
+    refetchInterval: LIVE_POLL_MS,
+  });
+
+export const useSettings = (): UseQueryResult<AppSettings> =>
+  useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: ({ signal }) => request("/api/settings", appSettingsSchema, { signal }),
+    staleTime: Infinity,
+  });
+
+export const useStartRun = (): UseMutationResult<RunSummary, Error, StartRunRequest> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: StartRunRequest) => request("/api/runs", runSummarySchema, { method: "POST", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.runs() }),
+  });
+};
+
+export const useStopRun = (): UseMutationResult<void, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => requestVoid(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" }),
+    onSuccess: (_void, id) => client.invalidateQueries({ queryKey: queryKeys.run(id) }),
+  });
+};
+
+export const useDecideApproval = (): UseMutationResult<ApprovalDto, Error, DecideApproval> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, decision }: DecideApproval) =>
+      request(`/api/approvals/${encodeURIComponent(id)}/decision`, approvalDtoSchema, {
+        method: "POST",
+        body: decision,
+      }),
+    onSuccess: (approval) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.approvals() }),
+        client.invalidateQueries({ queryKey: queryKeys.run(approval.runId) }),
+      ]),
+  });
+};
+
+export const useSendMessage = (runId: string): UseMutationResult<{ answer: string }, Error, string> =>
+  useMutation({
+    mutationFn: (text: string) =>
+      request(`/api/runs/${encodeURIComponent(runId)}/messages`, chatMessageResponseSchema, {
+        method: "POST",
+        body: { text },
+      }),
+  });
+
+export const useChooseSandbox = (runId: string): UseMutationResult<void, Error, boolean> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      requestVoid(`/api/runs/${encodeURIComponent(runId)}/sandbox`, { method: "POST", body: { enabled } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
+  });
+};
+
+/** Creates a project; the server refuses (409) an id that already exists instead of replacing it. */
+export const useCreateProject = (): UseMutationResult<{ id: string }, Error, ProjectDto> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (project: ProjectDto) =>
+      request("/api/projects", z.object({ id: z.string() }), { method: "POST", body: project }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projects }),
+  });
+};
+
+export const useSaveProject = (): UseMutationResult<void, Error, ProjectDto> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (project: ProjectDto) =>
+      requestVoid(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PUT", body: project }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projects }),
+  });
+};
+
+export const useSaveSettings = (): UseMutationResult<AppSettings, Error, AppSettings> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (settings: AppSettings) =>
+      request("/api/settings", appSettingsSchema, { method: "PUT", body: settings }),
+    onSuccess: (saved) => client.setQueryData(queryKeys.settings, saved),
+  });
+};
+
+/** Runs that need you right now (approval or reply), newest first. */
+export const needsYou = (runs: readonly RunSummary[]): RunSummary[] =>
+  runs.filter((run) => RUN_STATUS[run.status].needsYou);

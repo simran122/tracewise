@@ -25,6 +25,8 @@ export interface RunEventVisitor<TResult> {
   visitApprovalRequested(event: ApprovalRequested): TResult;
   visitApprovalResolved(event: ApprovalResolved): TResult;
   visitAgentMessageSent(event: AgentMessageSent): TResult;
+  visitSandboxChoiceRequested(event: SandboxChoiceRequested): TResult;
+  visitSandboxChosen(event: SandboxChosen): TResult;
 }
 
 /** Visitor pattern: every renderer (CLI, timeline DTO, Slack, Jira) implements {@link RunEventVisitor}. */
@@ -298,7 +300,7 @@ export class ApprovalResolved extends RunEvent {
 
 /** A participant in a run's hub-and-spoke conversation (PLAN §8a-bis). */
 export interface Participant {
-  readonly role: "lead" | "specialist";
+  readonly role: "lead" | "specialist" | "user";
   readonly agent: string;
   readonly repoId: string | null;
 }
@@ -318,5 +320,42 @@ export class AgentMessageSent extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitAgentMessageSent(this);
+  }
+}
+
+/** The Lead asks "Run with Claude Code's sandbox?" before triage (PLAN §14). */
+export class SandboxChoiceRequested extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    /** Your last answer for this project (or the Settings default). */
+    readonly preselected: boolean,
+    readonly recommended: boolean,
+    readonly reason: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitSandboxChoiceRequested(this);
+  }
+}
+
+export type SandboxChoiceChannel = "dashboard" | "slack";
+
+export class SandboxChosen extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly enabled: boolean,
+    readonly via: SandboxChoiceChannel,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitSandboxChosen(this);
   }
 }

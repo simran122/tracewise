@@ -12,7 +12,7 @@ export interface EnvironmentProfile {
   readonly allowsMachineFixes: boolean;
   /** Clicking, typing, form filling, and running JS in the browser. */
   readonly browserInteraction: BrowserInteraction;
-  /** Origins the browser may navigate to: the project's deployment URLs for this environment. */
+  /** Origins the browser may navigate to: the project's app URLs for this environment. */
   readonly allowedOrigins: readonly string[];
   /** Hostnames that must never appear in web search queries. */
   readonly internalHosts: readonly string[];
@@ -23,14 +23,14 @@ export interface EnvironmentFactory {
   create(project: Project): EnvironmentProfile;
 }
 
-const deploymentOrigins = (project: Project, kind: EnvironmentKind): string[] =>
-  project.environment(kind).deployments.map((deployment) => new URL(deployment.url).origin);
+const appOrigins = (project: Project, kind: EnvironmentKind): string[] =>
+  project.environment(kind).urls.map((appUrl) => new URL(appUrl.url).origin);
 
-const deploymentHosts = (project: Project): string[] => [
+const appHosts = (project: Project): string[] => [
   ...new Set(
     project
       .toDto()
-      .environments.flatMap((env) => env.deployments.map((deployment) => new URL(deployment.url).hostname))
+      .environments.flatMap((env) => env.urls.map((appUrl) => new URL(appUrl.url).hostname))
       .filter((host) => host !== "localhost" && host !== "127.0.0.1"),
   ),
 ];
@@ -42,8 +42,8 @@ class LocalEnvironmentFactory implements EnvironmentFactory {
       access: project.environment("local").access,
       allowsMachineFixes: true,
       browserInteraction: "allow",
-      allowedOrigins: deploymentOrigins(project, "local"),
-      internalHosts: deploymentHosts(project),
+      allowedOrigins: appOrigins(project, "local"),
+      internalHosts: appHosts(project),
     };
   }
 }
@@ -55,8 +55,8 @@ class StagingEnvironmentFactory implements EnvironmentFactory {
       access: project.environment("staging").access,
       allowsMachineFixes: true,
       browserInteraction: "approve",
-      allowedOrigins: deploymentOrigins(project, "staging"),
-      internalHosts: deploymentHosts(project),
+      allowedOrigins: appOrigins(project, "staging"),
+      internalHosts: appHosts(project),
     };
   }
 }
@@ -69,8 +69,8 @@ class ProductionEnvironmentFactory implements EnvironmentFactory {
       access: "readOnly",
       allowsMachineFixes: false,
       browserInteraction: "deny",
-      allowedOrigins: deploymentOrigins(project, "production"),
-      internalHosts: deploymentHosts(project),
+      allowedOrigins: appOrigins(project, "production"),
+      internalHosts: appHosts(project),
     };
   }
 }

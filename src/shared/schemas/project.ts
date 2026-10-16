@@ -28,15 +28,16 @@ export const repoSchema = z.strictObject({
   primary: z.boolean().default(false),
 });
 
-export const deploymentSchema = z.strictObject({
-  repoId: z.string().min(1),
-  url: z.url(),
+/** An address where the project's app runs in an environment, and what runs there ("Storefront", "Admin panel", "API"). */
+export const appUrlSchema = z.strictObject({
+  label: z.string().trim().min(1, "Say what runs here").max(60),
+  url: z.url("Enter a full URL, e.g. http://localhost:3000"),
 });
 
 export const environmentSchema = z.strictObject({
   kind: environmentKindSchema,
   access: environmentAccessSchema,
-  deployments: z.array(deploymentSchema).default([]),
+  urls: z.array(appUrlSchema).default([]),
 });
 
 export const projectSchema = z
@@ -60,22 +61,33 @@ export const projectSchema = z
       ctx.addIssue({ code: "custom", message: "one environment per kind", path: ["environments"] });
     }
     project.environments.forEach((env, envIndex) => {
-      env.deployments.forEach((deployment, depIndex) => {
-        if (!repoIds.has(deployment.repoId)) {
+      if (env.kind === "production" && env.access !== "readOnly") {
+        ctx.addIssue({
+          code: "custom",
+          message: "production is always read-only",
+          path: ["environments", envIndex, "access"],
+        });
+      }
+      const seen = new Set<string>();
+      env.urls.forEach((appUrl, urlIndex) => {
+        const key = appUrl.label.toLowerCase();
+        if (seen.has(key)) {
           ctx.addIssue({
             code: "custom",
-            message: `unknown repo "${deployment.repoId}"`,
-            path: ["environments", envIndex, "deployments", depIndex, "repoId"],
+            message: "each URL needs its own label",
+            path: ["environments", envIndex, "urls", urlIndex, "label"],
           });
         }
+        seen.add(key);
       });
     });
   });
 
 export type RepoRole = z.infer<typeof repoRoleSchema>;
+
 export type RepoStack = z.infer<typeof repoStackSchema>;
 export type EnvironmentAccess = z.infer<typeof environmentAccessSchema>;
 export type RepoDto = z.infer<typeof repoSchema>;
-export type DeploymentDto = z.infer<typeof deploymentSchema>;
+export type AppUrlDto = z.infer<typeof appUrlSchema>;
 export type EnvironmentDto = z.infer<typeof environmentSchema>;
 export type ProjectDto = z.infer<typeof projectSchema>;

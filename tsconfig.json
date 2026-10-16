@@ -22,6 +22,6 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src/server", "src/shared", "src/mcp", "src/cli", "test", "vitest.config.ts"],
+  "include": ["src/server", "src/shared", "src/mcp", "src/cli", "test", "vitest.config.ts", "vite.config.ts", "playwright.config.ts", "scripts"],
   "exclude": ["node_modules", "dist", "test/fixtures"]
 }

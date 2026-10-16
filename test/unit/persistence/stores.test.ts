@@ -1,8 +1,12 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Database } from "../../../src/server/persistence/database.js";
 import {
   RunEventLog,
   RunStore,
+  SettingsStore,
   SqliteApprovalStore,
   ProjectStore,
 } from "../../../src/server/persistence/stores.js";
@@ -31,6 +35,42 @@ describe("Database", () => {
     expect(() => {
       db.run("INSERT INTO settings (key, value_json) VALUES ('a', '1')");
     }).not.toThrow();
+  });
+});
+
+describe("migration 3: app URLs belong to the project", () => {
+  it("moves repo URLs to labelled project URLs and keeps projects loadable", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "dbg-mig-")), "runs.db");
+    const legacy = {
+      ...sampleProject().toDto(),
+      environments: [
+        {
+          kind: "local",
+          access: "readWrite",
+          deployments: [
+            { repoId: "shop-web", url: "http://localhost:5173" },
+            { repoId: "shop-api", url: "http://localhost:3000" },
+          ],
+        },
+      ],
+    };
+    const first = new Database(path);
+    first.run(
+      "INSERT INTO projects (id, name, definition_json, updated_at) VALUES ('sample-shop', 'Sample Shop', :json, 'now')",
+      {
+        json: JSON.stringify(legacy),
+      },
+    );
+    first.run("DELETE FROM schema_migrations WHERE version = 3");
+    first.close();
+
+    const migrated = new Database(path);
+    const project = new ProjectStore(migrated, new FixedClock()).get("sample-shop");
+    expect(project?.environment("local").urls).toEqual([
+      { label: "Web app", url: "http://localhost:5173" },
+      { label: "API", url: "http://localhost:3000" },
+    ]);
+    migrated.close();
   });
 });
 
@@ -77,6 +117,43 @@ describe("RunStore", () => {
     expect(store.list({ projectId: "sample-shop" })).toHaveLength(1);
   });
 
+  it("restores a finished run with its Lead session, brief, RCA and findings", () => {
+    const { db, clock } = setup();
+    const store = new RunStore(db, clock);
+    const run = new Run("run-3", sampleRequest(), clock.now());
+    run.startTriage();
+    run.recordTriage(sampleTriagePlan(), "triage-session");
+    const investigation = new RepoInvestigation(
+      "shop-web",
+      "dbg-frontend-debugger",
+      "focus",
+      "/repos/shop-web",
+    );
+    run.beginInvestigation([investigation]);
+    investigation.start();
+    investigation.complete(sampleFindings("shop-web", "dbg-frontend-debugger"));
+    run.beginSynthesis();
+    run.succeed(sampleRca());
+    store.save(run);
+
+    const restored = store.restore("run-3", sampleProject());
+    expect(restored?.status).toBe("succeeded");
+    expect(restored?.triageSessionId).toBe("triage-session");
+    expect(restored?.brief?.toDto()).toEqual(run.brief?.toDto());
+    expect(restored?.rca?.title).toBe(sampleRca().title);
+    expect(restored?.investigations[0]?.findings).toEqual(investigation.findings);
+    expect(store.restore("ghost", sampleProject())).toBeNull();
+  });
+
+  it("refuses to restore a run that is still active", () => {
+    const { db, clock } = setup();
+    const store = new RunStore(db, clock);
+    const run = new Run("run-4", sampleRequest(), clock.now());
+    run.startTriage();
+    store.save(run);
+    expect(() => store.restore("run-4", sampleProject())).toThrow(/Only finished runs/);
+  });
+
   it("marks runs interrupted by a restart as failed", () => {
     const { db, clock } = setup();
     const store = new RunStore(db, clock);
@@ -85,6 +162,23 @@ describe("RunStore", () => {
     store.save(run);
     expect(store.failInterrupted("restarted")).toBe(1);
     expect(store.get("run-2")).toMatchObject({ status: "failed", failure: "restarted" });
+  });
+});
+
+describe("SettingsStore", () => {
+  it("returns defaults until saved, then the saved settings", () => {
+    const { db } = setup();
+    const defaults = {
+      defaultModel: "opus",
+      defaultMode: "approve",
+      sandboxByDefault: false,
+      timeZone: "UTC",
+    } as const;
+    const store = new SettingsStore(db, defaults);
+    expect(store.get()).toEqual(defaults);
+    store.save({ ...defaults, timeZone: "Asia/Kolkata" });
+    store.save({ ...defaults, timeZone: "Europe/London" });
+    expect(store.get()).toEqual({ ...defaults, timeZone: "Europe/London" });
   });
 });
 

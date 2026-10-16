@@ -37,7 +37,15 @@ describe("ProjectFileLoader", () => {
 
   it.each([
     ["duplicate repo ids", { repos: [{ id: "a" }, { id: "a" }] }],
-    ["deployments for unknown repos", { deployments: [{ repoId: "ghost", url: "http://localhost:1" }] }],
+    [
+      "two URLs with the same label",
+      {
+        urls: [
+          { label: "API", url: "http://localhost:1" },
+          { label: "api", url: "http://localhost:2" },
+        ],
+      },
+    ],
   ])("rejects %s", async (_label, variant) => {
     const repo = { id: "a", name: "A", role: "backend", stack: "node", localPath: "." };
     const file = await writeProject({
@@ -48,7 +56,7 @@ describe("ProjectFileLoader", () => {
         {
           kind: "local",
           access: "readWrite",
-          deployments: "deployments" in variant ? variant.deployments : [],
+          urls: "urls" in variant ? variant.urls : [],
         },
       ],
     });

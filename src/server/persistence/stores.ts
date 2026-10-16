@@ -10,7 +10,11 @@ import type { Clock } from "../core/system.js";
 import type { ApprovalSnapshot } from "../domain/approval/approval.js";
 import { Project } from "../domain/project/project.js";
 import type { RunEvent } from "../domain/run/run-events.js";
-import type { Run } from "../domain/run/run.js";
+import { Run } from "../domain/run/run.js";
+import { RepoInvestigation } from "../domain/run/repo-investigation.js";
+import { RunRequestBuilder, type TriggerKind } from "../domain/run/run-request.js";
+import type { RunListQuery } from "../../shared/schemas/api.js";
+import { type AppSettings, appSettingsSchema } from "../../shared/schemas/settings.js";
 import type { ApprovalStore } from "../permissions/approval-broker.js";
 import { TimelineDtoVisitor } from "../reporting/timeline-dto-visitor.js";
 import type { Database } from "./database.js";
@@ -71,6 +75,9 @@ const runRow = z.object({
   mode: z.enum(RUN_MODES),
   model: z.string(),
   sandbox: z.number().transform((value) => value === 1),
+  trigger_kind: z.enum(["cli", "dashboard", "jira", "pipeline", "slack"]),
+  trigger_ref: z.string().nullable(),
+  triage_session_id: z.string().nullable(),
   problem: z.string(),
   status: runStatusSchema,
   triage_json: nullableJson(triagePlanSchema),
@@ -83,6 +90,7 @@ const runRow = z.object({
 
 const investigationRow = z.object({
   repo_id: z.string(),
+  cwd: z.string(),
   specialist: z.enum(SPECIALIST_NAMES),
   focus: z.string(),
   session_id: z.string().nullable(),
@@ -101,6 +109,7 @@ const toSummary = (row: RunRow): RunSummary => ({
   model: row.model,
   problem: row.problem,
   status: row.status,
+  trigger: row.trigger_kind,
   title: row.rca_json?.title ?? null,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -122,7 +131,7 @@ export class RunStore {
                            triage_session_id, triage_json, rca_json, brief_json, failure, created_at, updated_at)
          VALUES (:id, :project, :env, :mode, :model, :sandbox, :triggerKind, :triggerRef, :problem, :status,
                  :triageSession, :triage, :rca, :brief, :failure, :created, :updated)
-         ON CONFLICT (id) DO UPDATE SET status = excluded.status, triage_session_id = excluded.triage_session_id,
+         ON CONFLICT (id) DO UPDATE SET status = excluded.status, sandbox = excluded.sandbox, triage_session_id = excluded.triage_session_id,
            triage_json = excluded.triage_json, rca_json = excluded.rca_json, brief_json = excluded.brief_json,
            failure = excluded.failure,
            updated_at = excluded.updated_at`,
@@ -168,12 +177,23 @@ export class RunStore {
     });
   }
 
-  list(filter: { projectId?: string; limit?: number } = {}): RunSummary[] {
+  list(filter: RunListQuery = {}): RunSummary[] {
     return this.db
       .all(
-        `SELECT * FROM runs WHERE (:project IS NULL OR project_id = :project) ORDER BY created_at DESC LIMIT :limit`,
+        `SELECT * FROM runs
+         WHERE (:project IS NULL OR project_id = :project)
+           AND (:env IS NULL OR environment = :env)
+           AND (:trigger IS NULL OR trigger_kind = :trigger)
+           AND (:statuses IS NULL OR status IN (SELECT value FROM json_each(:statuses)))
+         ORDER BY created_at DESC LIMIT :limit`,
         runRow,
-        { project: filter.projectId ?? null, limit: filter.limit ?? 100 },
+        {
+          project: filter.projectId ?? null,
+          env: filter.environment ?? null,
+          trigger: filter.trigger ?? null,
+          statuses: filter.status ? JSON.stringify(filter.status) : null,
+          limit: filter.limit ?? 100,
+        },
       )
       .map(toSummary);
   }
@@ -203,6 +223,60 @@ export class RunStore {
         failure: inv.failure,
       })),
     };
+  }
+
+  /** Brings a finished run back as a domain object, e.g. to chat with its Lead. */
+  restore(id: string, project: Project): Run | null {
+    const row = this.db.get("SELECT * FROM runs WHERE id = :id", runRow, { id });
+    if (!row) return null;
+    const investigations = this.db
+      .all("SELECT * FROM repo_investigations WHERE run_id = :id ORDER BY repo_id", investigationRow, { id })
+      .map((inv) =>
+        RepoInvestigation.restore({
+          repoId: inv.repo_id,
+          specialist: inv.specialist,
+          focus: inv.focus,
+          cwd: inv.cwd,
+          status: inv.status,
+          sessionId: inv.session_id,
+          findings: inv.findings_json,
+          failure: inv.failure,
+        }),
+      );
+    const trigger: { kind: TriggerKind; reference?: string } = { kind: row.trigger_kind };
+    if (row.trigger_ref) trigger.reference = row.trigger_ref;
+    const request = new RunRequestBuilder()
+      .forProject(project)
+      .inEnvironment(row.environment)
+      .withProblem(row.problem)
+      .triggeredBy(trigger)
+      .usingModel(row.model)
+      .withSandbox(row.sandbox)
+      .inMode(row.mode)
+      .build();
+    return Run.restore({
+      id: row.id,
+      request,
+      createdAt: new Date(row.created_at),
+      status: row.status,
+      triage: row.triage_json,
+      triageSessionId: row.triage_session_id,
+      brief: row.brief_json,
+      rca: row.rca_json,
+      failure: row.failure,
+      investigations,
+    });
+  }
+
+  /** Your sandbox answer on the most recent other run of the project (pre-selects the chat question). */
+  lastSandboxChoice(projectId: string, excludeRunId: string): boolean | null {
+    const row = this.db.get(
+      `SELECT sandbox FROM runs WHERE project_id = :project AND id != :exclude AND status != 'awaitingSandboxChoice'
+       ORDER BY created_at DESC LIMIT 1`,
+      z.object({ sandbox: z.number() }),
+      { project: projectId, exclude: excludeRunId },
+    );
+    return row ? row.sandbox === 1 : null;
   }
 
   /** Runs that were active when the app stopped can't continue: mark them failed on startup. */
@@ -351,6 +425,32 @@ export class AuditLog {
         payload: JSON.stringify(entry.payload),
         outcome: entry.outcome,
       },
+    );
+  }
+}
+
+// ---------------------------------------------------------------- settings
+
+const settingsRow = z.object({ value_json: json(appSettingsSchema) });
+
+export class SettingsStore {
+  constructor(
+    private readonly db: Database,
+    private readonly defaults: AppSettings,
+  ) {}
+
+  get(): AppSettings {
+    return (
+      this.db.get("SELECT value_json FROM settings WHERE key = 'app'", settingsRow)?.value_json ??
+      this.defaults
+    );
+  }
+
+  save(settings: AppSettings): void {
+    this.db.run(
+      `INSERT INTO settings (key, value_json) VALUES ('app', :value)
+       ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json`,
+      { value: JSON.stringify(settings) },
     );
   }
 }

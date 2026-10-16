@@ -1,0 +1,14 @@
+import type { QueryKey } from "@tanstack/react-query";
+
+/** Query keys in one place so invalidation stays consistent. */
+export const queryKeys = {
+  projects: ["projects"] as const,
+  runs: (projectId?: string): QueryKey =>
+    projectId ? (["runs", { projectId }] as const) : (["runs"] as const),
+  runHistory: (query: unknown): QueryKey => ["runs", "history", query],
+  run: (id: string) => ["run", id] as const,
+  runEvents: (id: string) => ["run", id, "events"] as const,
+  approvals: (status?: string): QueryKey =>
+    status ? (["approvals", { status }] as const) : (["approvals"] as const),
+  settings: ["settings"] as const,
+};

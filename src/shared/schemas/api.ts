@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ENVIRONMENT_KINDS, RUN_MODES, RUN_PHASES, SPECIALIST_NAMES } from "../constants.js";
+import { ENVIRONMENT_KINDS, RUN_MODES, RUN_PHASES, SPECIALIST_NAMES, TRIGGER_KINDS } from "../constants.js";
 import { runBriefSchema } from "./brief.js";
 import { runStatusSchema } from "./events.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "./rca.js";
@@ -10,9 +10,9 @@ export const startRunRequestSchema = z.strictObject({
   projectId: z.string().min(1),
   environment: z.enum(ENVIRONMENT_KINDS),
   problem: z.string().trim().min(1).max(20_000),
-  mode: z.enum(RUN_MODES).default("approve"),
-  model: z.string().min(1).optional(),
-  sandbox: z.boolean().default(false),
+  mode: z.enum(RUN_MODES).optional(),
+  model: z.enum(["opus", "sonnet"]).optional(),
+  sandbox: z.boolean().optional(),
   pinnedSpecialist: z.enum(SPECIALIST_NAMES).optional(),
 });
 
@@ -24,9 +24,23 @@ export const runSummarySchema = z.strictObject({
   model: z.string(),
   problem: z.string(),
   status: runStatusSchema,
+  trigger: z.enum(TRIGGER_KINDS),
   title: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+});
+
+/** History filters for GET /api/runs. `status` is a comma-separated list, e.g. `failed,stopped,timedOut`. */
+export const runListQuerySchema = z.strictObject({
+  projectId: z.string().optional(),
+  environment: z.enum(ENVIRONMENT_KINDS).optional(),
+  trigger: z.enum(TRIGGER_KINDS).optional(),
+  status: z
+    .string()
+    .transform((value) => value.split(",").filter(Boolean))
+    .pipe(z.array(runStatusSchema).min(1))
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
 });
 
 export const investigationDtoSchema = z.strictObject({
@@ -74,12 +88,20 @@ export const permissionPromptSchema = z.strictObject({
   toolUseId: z.string().nullable(),
 });
 
+export const chatMessageRequestSchema = z.strictObject({ text: z.string().trim().min(1).max(8000) });
+export const chatMessageResponseSchema = z.strictObject({ answer: z.string() });
+
+export const sandboxChoiceRequestSchema = z.strictObject({ enabled: z.boolean() });
+
 export const errorResponseSchema = z.strictObject({ error: z.string(), code: z.string() });
 
 export type StartRunRequest = z.infer<typeof startRunRequestSchema>;
+export type RunListQuery = z.infer<typeof runListQuerySchema>;
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export type InvestigationDto = z.infer<typeof investigationDtoSchema>;
 export type RunDetail = z.infer<typeof runDetailSchema>;
 export type ApprovalDto = z.infer<typeof approvalDtoSchema>;
 export type DecisionRequest = z.infer<typeof decisionRequestSchema>;
 export type PermissionPrompt = z.infer<typeof permissionPromptSchema>;
+export type SandboxChoiceRequest = z.infer<typeof sandboxChoiceRequestSchema>;
+export type ChatMessageRequest = z.infer<typeof chatMessageRequestSchema>;

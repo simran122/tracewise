@@ -1,9 +1,43 @@
+import type { RunBriefDto } from "../../../shared/schemas/brief.js";
 import type { RcaReport, TriagePlan } from "../../../shared/schemas/rca.js";
-import { NotFoundError } from "../../core/errors.js";
+import { NotFoundError, ValidationError } from "../../core/errors.js";
 import type { RepoInvestigation } from "./repo-investigation.js";
-import type { RunBrief } from "./run-brief.js";
+import { RunBrief } from "./run-brief.js";
 import type { RunRequest } from "./run-request.js";
-import { QueuedState, type RunState, type RunStatus } from "./run-state.js";
+import {
+  FailedState,
+  QueuedState,
+  type RunState,
+  type RunStatus,
+  StoppedState,
+  SucceededState,
+  TimedOutState,
+} from "./run-state.js";
+
+export type FinishedStatus = "succeeded" | "failed" | "stopped" | "timedOut";
+
+/** Everything needed to bring a finished run back into memory (e.g. to chat with its Lead). */
+export interface FinishedRunSnapshot {
+  readonly id: string;
+  readonly request: RunRequest;
+  readonly createdAt: Date;
+  readonly status: RunStatus;
+  readonly triage: TriagePlan | null;
+  readonly triageSessionId: string | null;
+  readonly brief: RunBriefDto | null;
+  readonly rca: RcaReport | null;
+  readonly failure: string | null;
+  readonly investigations: readonly RepoInvestigation[];
+}
+
+const FINISHED_STATES: Readonly<Record<FinishedStatus, () => RunState>> = {
+  succeeded: () => new SucceededState(),
+  failed: () => new FailedState(),
+  stopped: () => new StoppedState(),
+  timedOut: () => new TimedOutState(),
+};
+
+const isFinished = (status: RunStatus): status is FinishedStatus => status in FINISHED_STATES;
 
 /** Aggregate root for one RCA run. Lifecycle rules live in the {@link RunState} classes. */
 export class Run {
@@ -15,11 +49,38 @@ export class Run {
   private briefValue: RunBrief | null = null;
   private failureValue: string | null = null;
 
+  private requestValue: RunRequest;
+
   constructor(
     readonly id: string,
-    readonly request: RunRequest,
+    request: RunRequest,
     readonly createdAt: Date,
-  ) {}
+  ) {
+    this.requestValue = request;
+  }
+
+  get request(): RunRequest {
+    return this.requestValue;
+  }
+
+  /** Rebuilds a finished run from storage. Live runs can't be restored: an interrupted run can't continue. */
+  static restore(snapshot: FinishedRunSnapshot): Run {
+    if (!isFinished(snapshot.status)) {
+      throw new ValidationError(
+        `Only finished runs can be reopened; run ${snapshot.id} is ${snapshot.status}`,
+      );
+    }
+    const run = new Run(snapshot.id, snapshot.request, snapshot.createdAt);
+    run.state = FINISHED_STATES[snapshot.status]();
+    run.triagePlanValue = snapshot.triage;
+    run.triageSessionIdValue = snapshot.triageSessionId;
+    run.briefValue = snapshot.brief ? RunBrief.restore(snapshot.brief) : null;
+    run.rcaValue = snapshot.rca;
+    run.failureValue = snapshot.failure;
+    for (const investigation of snapshot.investigations)
+      run.investigationsByRepo.set(investigation.repoId, investigation);
+    return run;
+  }
 
   get status(): RunStatus {
     return this.state.status;
@@ -62,6 +123,18 @@ export class Run {
     const investigation = this.investigationsByRepo.get(repoId);
     if (!investigation) throw new NotFoundError(`Run ${this.id} has no investigation for repo "${repoId}"`);
     return investigation;
+  }
+
+  requestSandboxChoice(): void {
+    this.state = this.state.requestSandboxChoice();
+  }
+
+  /** The only change a request allows after creation: your answer to the sandbox question, before triage starts. */
+  chooseSandbox(enabled: boolean): void {
+    if (this.status !== "awaitingSandboxChoice") {
+      throw new ValidationError(`Run ${this.id} isn't waiting for a sandbox choice (it is ${this.status})`);
+    }
+    this.requestValue = { ...this.requestValue, sandbox: enabled, askSandbox: false };
   }
 
   startTriage(): void {

@@ -33,7 +33,7 @@ const project: ProjectDto = {
       primary: false,
     },
   ],
-  environments: [{ kind: "local", access: "readWrite", deployments: [] }],
+  environments: [{ kind: "local", access: "readWrite", urls: [] }],
 };
 
 const specialistOf = (agent: string | null): SpecialistName =>
@@ -141,7 +141,13 @@ const startRun = async (
     method: "POST",
     url: "/api/runs",
     headers: AUTH,
-    payload: { projectId: "sample-shop", environment: "local", problem: "Cart crashes", mode },
+    payload: {
+      projectId: "sample-shop",
+      environment: "local",
+      problem: "Cart crashes",
+      mode,
+      sandbox: false,
+    },
   });
   return {
     id: response.statusCode === 201 ? response.json<{ id: string }>().id : "",

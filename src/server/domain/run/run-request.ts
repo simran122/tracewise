@@ -1,8 +1,8 @@
-import type { EnvironmentKind, RunMode, SpecialistName } from "../../../shared/constants.js";
+import type { EnvironmentKind, RunMode, SpecialistName, TriggerKind } from "../../../shared/constants.js";
 import { ValidationError } from "../../core/errors.js";
 import type { Project } from "../project/project.js";
 
-export type TriggerKind = "cli" | "dashboard" | "jira" | "pipeline" | "slack";
+export type { TriggerKind };
 
 export interface RunTriggerRef {
   readonly kind: TriggerKind;
@@ -18,6 +18,8 @@ export interface RunRequest {
   readonly trigger: RunTriggerRef;
   readonly model: string;
   readonly sandbox: boolean;
+  /** Ask "Run with Claude Code's sandbox?" in the chat before triage; `sandbox` holds the pre-selected answer until then. */
+  readonly askSandbox: boolean;
   /** investigate (read-only), approve (each action outside the read-only list asks), autoEdits (repo edits auto-accepted). */
   readonly mode: RunMode;
   /** When set, triage is still run but this specialist investigates the primary repo. */
@@ -34,6 +36,7 @@ export class RunRequestBuilder {
   private trigger: RunTriggerRef = { kind: "cli" };
   private model?: string;
   private sandbox = false;
+  private askSandbox = false;
   private mode: RunMode = "approve";
   private pinnedSpecialist?: SpecialistName;
 
@@ -67,6 +70,12 @@ export class RunRequestBuilder {
     return this;
   }
 
+  /** The user answers the sandbox question in the run's chat; `withSandbox` sets the pre-selected answer. */
+  askingForSandbox(): this {
+    this.askSandbox = true;
+    return this;
+  }
+
   inMode(mode: RunMode): this {
     this.mode = mode;
     return this;
@@ -92,6 +101,7 @@ export class RunRequestBuilder {
       trigger: this.trigger,
       model,
       sandbox: this.sandbox,
+      askSandbox: this.askSandbox,
       mode: this.mode,
       ...(this.pinnedSpecialist ? { pinnedSpecialist: this.pinnedSpecialist } : {}),
     };

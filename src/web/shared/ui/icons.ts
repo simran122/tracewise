@@ -1,0 +1,98 @@
+// Line icons (Lucide, ISC) served as files and drawn with CSS mask so they take the text colour.
+import compass from "lucide-static/icons/compass.svg?url";
+import server from "lucide-static/icons/server.svg?url";
+import bug from "lucide-static/icons/bug.svg?url";
+import plug from "lucide-static/icons/plug.svg?url";
+import appWindow from "lucide-static/icons/app-window.svg?url";
+import database from "lucide-static/icons/database.svg?url";
+import gauge from "lucide-static/icons/gauge.svg?url";
+import flaskConical from "lucide-static/icons/flask-conical.svg?url";
+import wrench from "lucide-static/icons/wrench.svg?url";
+import search from "lucide-static/icons/search.svg?url";
+import house from "lucide-static/icons/house.svg?url";
+import messagesSquare from "lucide-static/icons/messages-square.svg?url";
+import listChecks from "lucide-static/icons/list-checks.svg?url";
+import folder from "lucide-static/icons/folder.svg?url";
+import settings from "lucide-static/icons/settings.svg?url";
+import plus from "lucide-static/icons/plus.svg?url";
+import arrowUp from "lucide-static/icons/arrow-up.svg?url";
+import square from "lucide-static/icons/square.svg?url";
+import chevronDown from "lucide-static/icons/chevron-down.svg?url";
+import check from "lucide-static/icons/check.svg?url";
+import x from "lucide-static/icons/x.svg?url";
+import sun from "lucide-static/icons/sun.svg?url";
+import moon from "lucide-static/icons/moon.svg?url";
+import monitor from "lucide-static/icons/monitor.svg?url";
+import triangleAlert from "lucide-static/icons/triangle-alert.svg?url";
+import circleCheck from "lucide-static/icons/circle-check.svg?url";
+import circleX from "lucide-static/icons/circle-x.svg?url";
+import loaderCircle from "lucide-static/icons/loader-circle.svg?url";
+import fileDiff from "lucide-static/icons/file-diff.svg?url";
+import fileText from "lucide-static/icons/file-text.svg?url";
+import terminal from "lucide-static/icons/terminal.svg?url";
+import copy from "lucide-static/icons/copy.svg?url";
+import clock from "lucide-static/icons/clock.svg?url";
+import trash2 from "lucide-static/icons/trash-2.svg?url";
+import menu from "lucide-static/icons/menu.svg?url";
+import refreshCw from "lucide-static/icons/refresh-cw.svg?url";
+import user from "lucide-static/icons/user.svg?url";
+import shieldCheck from "lucide-static/icons/shield-check.svg?url";
+import gitBranch from "lucide-static/icons/git-branch.svg?url";
+import play from "lucide-static/icons/play.svg?url";
+import circlePause from "lucide-static/icons/circle-pause.svg?url";
+import hand from "lucide-static/icons/hand.svg?url";
+import funnel from "lucide-static/icons/funnel.svg?url";
+import gitCommitHorizontal from "lucide-static/icons/git-commit-horizontal.svg?url";
+import keyboard from "lucide-static/icons/keyboard.svg?url";
+import smilePlus from "lucide-static/icons/smile-plus.svg?url";
+
+export const ICONS = {
+  compass: compass,
+  server: server,
+  bug: bug,
+  plug: plug,
+  "app-window": appWindow,
+  database: database,
+  gauge: gauge,
+  "flask-conical": flaskConical,
+  wrench: wrench,
+  search: search,
+  house: house,
+  "messages-square": messagesSquare,
+  "list-checks": listChecks,
+  folder: folder,
+  settings: settings,
+  plus: plus,
+  "arrow-up": arrowUp,
+  square: square,
+  "chevron-down": chevronDown,
+  check: check,
+  x: x,
+  sun: sun,
+  moon: moon,
+  monitor: monitor,
+  "triangle-alert": triangleAlert,
+  "circle-check": circleCheck,
+  "circle-x": circleX,
+  "loader-circle": loaderCircle,
+  "file-diff": fileDiff,
+  "file-text": fileText,
+  terminal: terminal,
+  copy: copy,
+  clock: clock,
+  "trash-2": trash2,
+  menu: menu,
+  "refresh-cw": refreshCw,
+  user: user,
+  "shield-check": shieldCheck,
+  "git-branch": gitBranch,
+  play: play,
+  "circle-pause": circlePause,
+  hand: hand,
+  funnel: funnel,
+  "git-commit-horizontal": gitCommitHorizontal,
+  keyboard: keyboard,
+  "smile-plus": smilePlus,
+} as const satisfies Readonly<Record<string, string>>;
+
+export type IconName = keyof typeof ICONS;

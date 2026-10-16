@@ -1,86 +1,25 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApprovalDto, RunDetail, RunSummary } from "../../src/shared/schemas/api.js";
-import type { ProjectDto } from "../../src/shared/schemas/project.js";
-import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
+import { TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
+import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.js";
 import {
-  FakeClaudeLauncher,
-  type FakeSession,
-  type PromptDecision,
-  init,
-  result,
-  toolResult,
-  toolUse,
-} from "../support/fake-claude.js";
-import { sampleFindings, sampleRca, sampleTriagePlan } from "../support/samples.js";
+  sampleShopBehaviour as behaviour,
+  decisions,
+  sampleShopProject as project,
+} from "../support/sample-shop-run.js";
+import { sampleRca } from "../support/samples.js";
 
 const TOKEN = "test-boot-token";
 const AUTH = { authorization: `Bearer ${TOKEN}` };
-const FIXTURE = resolve(import.meta.dirname, "../fixtures/sample-shop");
-
-const project: ProjectDto = {
-  id: "sample-shop",
-  name: "Sample Shop",
-  repos: [
-    {
-      id: "shop-web",
-      name: "Shop Web",
-      role: "frontend",
-      stack: "react",
-      localPath: join(FIXTURE, "shop-web"),
-      primary: true,
-    },
-    {
-      id: "shop-api",
-      name: "Shop API",
-      role: "backend",
-      stack: "node",
-      localPath: join(FIXTURE, "shop-api"),
-      primary: false,
-    },
-  ],
-  environments: [
-    {
-      kind: "local",
-      access: "readWrite",
-      deployments: [{ repoId: "shop-web", url: "http://localhost:5173" }],
-    },
-  ],
-};
-
-const specialistOf = (agent: string | null): SpecialistName =>
-  SPECIALIST_NAMES.find((name) => name === agent) ?? "dbg-debugger";
-
-/** Triage asks to run a reproduction (needs approval), then everything completes with valid structured output. */
-const decisions: PromptDecision[] = [];
-async function* behaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
-  yield init(session);
-  if (session.agent === TRIAGE_AGENT_NAME && session.resume === null) {
-    yield toolUse("toolu_repro", "Bash", { command: "node repro.js" });
-    const decision = await session.ask("Bash", { command: "node repro.js" });
-    decisions.push(decision);
-    yield toolResult(
-      "toolu_repro",
-      decision.behavior === "allow" ? "NaN" : (decision.message ?? "denied"),
-      decision.behavior === "deny",
-    );
-    yield result(session, sampleTriagePlan());
-    return;
-  }
-  if (session.agent === TRIAGE_AGENT_NAME) {
-    yield result(session, sampleRca());
-    return;
-  }
-  const repoId = session.spec.cwd.endsWith("shop-web") ? "shop-web" : "shop-api";
-  yield result(session, sampleFindings(repoId, specialistOf(session.agent)));
-}
-
 let container: ServerContainer | null = null;
 
-const start = async (): Promise<{ server: ServerContainer; launcher: FakeClaudeLauncher }> => {
+const start = async (
+  webRoot?: string,
+): Promise<{ server: ServerContainer; launcher: FakeClaudeLauncher }> => {
   decisions.length = 0;
   const launcher = new FakeClaudeLauncher(behaviour);
   const server = createServerContainer({
@@ -94,6 +33,7 @@ const start = async (): Promise<{ server: ServerContainer; launcher: FakeClaudeL
     launcher,
     databasePath: ":memory:",
     bootToken: TOKEN,
+    ...(webRoot ? { webRoot } : {}),
   });
   launcher.attach(async (token, toolName, input) => {
     const response = await server.http.inject({
@@ -115,12 +55,20 @@ const start = async (): Promise<{ server: ServerContainer; launcher: FakeClaudeL
   return { server, launcher };
 };
 
-const startRun = async (server: ServerContainer): Promise<RunSummary> => {
+const startRun = async (
+  server: ServerContainer,
+  extra: Record<string, unknown> = { sandbox: false },
+): Promise<RunSummary> => {
   const response = await server.http.inject({
     method: "POST",
     url: "/api/runs",
     headers: AUTH,
-    payload: { projectId: "sample-shop", environment: "local", problem: "Cart crashes on null.toFixed" },
+    payload: {
+      projectId: "sample-shop",
+      environment: "local",
+      problem: "Cart crashes on null.toFixed",
+      ...extra,
+    },
   });
   expect(response.statusCode).toBe(201);
   return response.json<RunSummary>();
@@ -153,7 +101,8 @@ describe("server flow: start → approval → decision → RCA", () => {
   it("pauses for approval, resumes on Approve, and finishes with an RCA", async () => {
     const { server } = await start();
     const run = await startRun(server);
-    expect(run.status).toBe("queued");
+    // Execution starts right after the run is registered, so the reply may already show triage.
+    expect(["queued", "triage"]).toContain(run.status);
 
     const approval = await waitForPendingApproval(server);
     expect(approval).toMatchObject({
@@ -177,6 +126,13 @@ describe("server flow: start → approval → decision → RCA", () => {
     const detail = await runDetail(server, run.id);
     expect(detail.status).toBe("succeeded");
     expect(detail.rca?.title).toBe(sampleRca().title);
+    const markdown = await server.http.inject({
+      method: "GET",
+      url: `/api/runs/${run.id}/rca.md`,
+      headers: AUTH,
+    });
+    expect(markdown.headers["content-type"]).toContain("text/markdown");
+    expect(markdown.body.startsWith(`# ${sampleRca().title}`)).toBe(true);
     expect(detail.investigations.map((i) => i.status)).toEqual(["completed", "completed"]);
 
     const types = server.facade.eventsSince(run.id, 0).map((stored) => stored.event.type);
@@ -317,6 +273,30 @@ describe("server security", () => {
       payload: { ...project, repos: [{ ...project.repos[0], localPath: "relative/path" }] },
     });
     expect(relative.statusCode).toBe(400);
+    const writableProduction = await server.http.inject({
+      method: "PUT",
+      url: "/api/projects/sample-shop",
+      headers: AUTH,
+      payload: { ...project, environments: [{ kind: "production", access: "readWrite", urls: [] }] },
+    });
+    expect(writableProduction.statusCode).toBe(400);
+
+    const created = await server.http.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: AUTH,
+      payload: { ...project, id: "billing", name: "Billing" },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toEqual({ id: "billing" });
+    const duplicate = await server.http.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: AUTH,
+      payload: { ...project, id: "billing", name: "Billing again" },
+    });
+    expect(duplicate.statusCode).toBe(409);
+    expect(writableProduction.json<{ error: string }>().error).toContain("production is always read-only");
   });
 });
 
@@ -351,5 +331,224 @@ describe("live events over SSE", () => {
     expect(text).toMatch(/^id: 1\nevent: run-event\ndata: /m);
     expect(text).toContain('"type":"approvalRequested"');
     expect(text).toContain('"type":"rcaReady"');
+  });
+});
+
+const finishRun = async (server: ServerContainer): Promise<RunSummary> => {
+  const run = await startRun(server);
+  const approval = await waitForPendingApproval(server);
+  await server.http.inject({
+    method: "POST",
+    url: `/api/approvals/${approval.id}/decision`,
+    headers: AUTH,
+    payload: { approve: true },
+  });
+  await server.runs.settled(run.id);
+  return run;
+};
+
+describe("chat with the Lead", () => {
+  it("reopens a finished run's Lead session and records both sides of the conversation", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    const response = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/messages`,
+      headers: AUTH,
+      payload: { text: "Why is the total null?" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ answer: "The cart total is null because the price API returns null." });
+
+    const leadTurn = launcher.launched.at(-1)?.args ?? [];
+    expect(leadTurn).toEqual(expect.arrayContaining(["--agent", TRIAGE_AGENT_NAME, "--resume"]));
+
+    const messages = server.facade
+      .eventsSince(run.id, 0)
+      .flatMap((stored) => (stored.event.type === "agentMessage" ? [stored.event] : []));
+    expect(messages.at(-2)).toMatchObject({ from: { role: "user" }, text: "Why is the total null?" });
+    expect((await runDetail(server, run.id)).status).toBe("succeeded");
+  });
+
+  it("rejects empty messages and unknown runs", async () => {
+    const { server } = await start();
+    const empty = await server.http.inject({
+      method: "POST",
+      url: "/api/runs/ghost/messages",
+      headers: AUTH,
+      payload: { text: "" },
+    });
+    expect(empty.statusCode).toBe(400);
+    const unknown = await server.http.inject({
+      method: "POST",
+      url: "/api/runs/ghost/messages",
+      headers: AUTH,
+      payload: { text: "hi" },
+    });
+    expect(unknown.statusCode).toBe(404);
+  });
+});
+
+describe("settings", () => {
+  it("returns defaults, saves changes, and uses them for new runs", async () => {
+    const { server } = await start();
+    const defaults = await server.http.inject({ method: "GET", url: "/api/settings", headers: AUTH });
+    expect(defaults.json()).toMatchObject({ defaultModel: "opus" });
+
+    const saved = await server.http.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: AUTH,
+      payload: { ...defaults.json<Record<string, unknown>>(), defaultModel: "sonnet" },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toMatchObject({ defaultModel: "sonnet" });
+
+    const run = await startRun(server);
+    expect(run.model).toBe("sonnet");
+  });
+
+  it("rejects invalid settings", async () => {
+    const { server } = await start();
+    const response = await server.http.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: AUTH,
+      payload: { defaultModel: "gpt" },
+    });
+    expect(response.statusCode).toBe(400);
+    const zone = await server.http.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: AUTH,
+      payload: {
+        defaultModel: "opus",
+        defaultMode: "approve",
+        sandboxByDefault: false,
+        timeZone: "Mars/Base",
+      },
+    });
+    expect(zone.statusCode).toBe(400);
+  });
+});
+
+describe("SSE reconnect", () => {
+  it("resumes after the Last-Event-ID the browser sends", async () => {
+    const { server } = await start();
+    const run = await finishRun(server);
+    const total = server.facade.eventsSince(run.id, 0).length;
+    const address = await server.http.listen({ host: "127.0.0.1", port: 0 });
+    const controller = new AbortController();
+    const response = await fetch(`${address}/api/runs/${run.id}/events?after=0`, {
+      headers: { ...AUTH, "last-event-id": String(total - 1) },
+      signal: controller.signal,
+    });
+    const reader = response.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let text = "";
+    while (reader && !text.includes(`id: ${total}\n`)) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += new TextDecoder().decode(chunk.value);
+    }
+    controller.abort();
+    expect(text).not.toMatch(/^id: 1\n/m);
+    expect(text).toContain(`id: ${total}\n`);
+  });
+});
+
+describe("dashboard hosting", () => {
+  it("serves the built app, falls back to index.html for app routes, and keeps API 404s as JSON", async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "dbg-web-"));
+    writeFileSync(join(webRoot, "index.html"), "<!doctype html><title>Debug Agent</title>");
+    writeFileSync(join(webRoot, "app.js"), "export {};");
+    const { server } = await start(webRoot);
+
+    const root = await server.http.inject({ method: "GET", url: "/" });
+    expect(root.statusCode).toBe(200);
+    expect(root.body).toContain("<title>Debug Agent</title>");
+    expect((await server.http.inject({ method: "GET", url: "/app.js" })).headers["content-type"]).toContain(
+      "javascript",
+    );
+    const deepLink = await server.http.inject({ method: "GET", url: "/runs/abc/conversation" });
+    expect(deepLink.statusCode).toBe(200);
+    expect(deepLink.body).toContain("<title>Debug Agent</title>");
+
+    writeFileSync(join(webRoot, "late.js"), "export {};");
+    expect((await server.http.inject({ method: "GET", url: "/late.js" })).statusCode).toBe(200);
+    expect((await server.http.inject({ method: "GET", url: "/assets/missing.css" })).statusCode).toBe(404);
+
+    const api = await server.http.inject({ method: "GET", url: "/api/nope", headers: AUTH });
+    expect(api.statusCode).toBe(404);
+    expect(api.json()).toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("sandbox question", () => {
+  const waitForStatus = async (server: ServerContainer, id: string, status: string): Promise<void> => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      if ((await runDetail(server, id)).status === status) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`Run never reached ${status}`);
+  };
+
+  it("asks before triage, pre-selects your last answer for the project, and runs with the choice", async () => {
+    const { server, launcher } = await start();
+    const first = await finishRun(server);
+    expect((await runDetail(server, first.id)).sandbox).toBe(false);
+
+    const run = await startRun(server, {});
+    await waitForStatus(server, run.id, "awaitingSandboxChoice");
+    expect(launcher.launched.filter((spec) => spec.args.includes(TRIAGE_AGENT_NAME))).toHaveLength(2);
+    const asked = server.facade
+      .eventsSince(run.id, 0)
+      .find((stored) => stored.event.type === "sandboxChoiceRequested");
+    expect(asked?.event).toMatchObject({ preselected: false, recommended: false });
+
+    const chosen = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/sandbox`,
+      headers: AUTH,
+      payload: { enabled: true },
+    });
+    expect(chosen.statusCode).toBe(204);
+    const approval = await waitForPendingApproval(server);
+    await server.http.inject({
+      method: "POST",
+      url: `/api/approvals/${approval.id}/decision`,
+      headers: AUTH,
+      payload: { approve: true },
+    });
+    await server.runs.settled(run.id);
+
+    const detail = await runDetail(server, run.id);
+    expect(detail).toMatchObject({ status: "succeeded", sandbox: true });
+    const triageArgs = launcher.launched.at(-1)?.args.join(" ") ?? "";
+    expect(triageArgs).toContain('"sandbox":{"enabled":true}');
+    const types = server.facade.eventsSince(run.id, 0).map((stored) => stored.event.type);
+    expect(types.indexOf("sandboxChosen")).toBeLessThan(types.indexOf("investigationStarted"));
+  });
+
+  it("refuses an answer when the run isn't asking, and stops cleanly while waiting", async () => {
+    const { server } = await start();
+    const answered = await startRun(server);
+    const early = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${answered.id}/sandbox`,
+      headers: AUTH,
+      payload: { enabled: true },
+    });
+    expect(early.statusCode).toBe(400);
+    await server.runs.stopAll();
+
+    const run = await startRun(server, {});
+    await waitForStatus(server, run.id, "awaitingSandboxChoice");
+    const stopped = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/stop`,
+      headers: AUTH,
+    });
+    expect(stopped.statusCode).toBe(202);
+    await waitForStatus(server, run.id, "stopped");
   });
 });

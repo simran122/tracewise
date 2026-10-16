@@ -1,0 +1,163 @@
+import { useNavigate } from "@tanstack/react-router";
+import { type ReactElement, useState } from "react";
+import type { RunDetail } from "../../../shared/schemas/api.js";
+import { errorText } from "../../shared/api/http.js";
+import {
+  useChooseSandbox,
+  useDecideApproval,
+  useSendMessage,
+  useSettings,
+  useStopRun,
+} from "../../shared/api/queries.js";
+import { useRunEvents } from "../../shared/api/run-stream.js";
+import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
+import { RUN_STATUS } from "../../shared/lib/status.js";
+import { AgentIcon } from "../../shared/ui/AgentIcon.js";
+import { EmptyState } from "../../shared/ui/Panel.js";
+import { SegmentedControl, type SegmentOption } from "../../shared/ui/SegmentedControl.js";
+import { toast } from "../../shared/ui/Toast.js";
+import { VirtualList } from "../../shared/ui/VirtualList.js";
+import { ChatRow, TypingRow } from "./ChatRow.js";
+import type { CommandActions } from "./commands.js";
+import { Composer } from "./Composer.js";
+import { type ChatItem, EVERY_LANE, LEAD_LANE, buildConversation } from "./conversation.js";
+
+const SANDBOX_ANSWERS: Readonly<Record<string, boolean>> = { on: true, yes: true, off: false, no: false };
+
+const TYPING: ChatItem = { kind: "notice", id: "typing", tone: "neutral", text: "", lane: EVERY_LANE };
+const ALL_LANES = "all";
+
+const LaneLabel = ({ agent, name }: { readonly agent: string; readonly name: string }): ReactElement => (
+  <>
+    <AgentIcon agent={agentMeta(agent)} size={14} />
+    {name}
+  </>
+);
+
+export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElement => {
+  const events = useRunEvents(run.id);
+  const timeZone = useSettings().data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const send = useSendMessage(run.id);
+  const stop = useStopRun();
+  const decide = useDecideApproval();
+  const chooseSandbox = useChooseSandbox(run.id);
+  const navigate = useNavigate();
+  const [lane, setLane] = useState(ALL_LANES);
+  const items = buildConversation(events);
+  const inLane =
+    lane === ALL_LANES ? items : items.filter((item) => item.lane === lane || item.lane === EVERY_LANE);
+  const rows = send.isPending ? [...inLane, TYPING] : inLane;
+  const lanes: SegmentOption<string>[] = [
+    { value: ALL_LANES, label: "All" },
+    { value: LEAD_LANE, label: <LaneLabel agent="lead" name="Lead" /> },
+    ...run.investigations.map((inv) => ({
+      value: inv.repoId,
+      label: <LaneLabel agent={inv.specialist} name={inv.repoId} />,
+    })),
+  ];
+  const latestPending = items.findLast((item) => item.kind === "approval" && item.decision === "pending");
+
+  const decideLatest = (approve: boolean, note?: string): void => {
+    if (latestPending?.kind !== "approval") {
+      toast("Nothing is waiting for approval.");
+      return;
+    }
+    decide.mutate(
+      { id: latestPending.approvalId, decision: note ? { approve, note } : { approve } },
+      {
+        onError: (error) => {
+          toast(errorText(error), "err");
+        },
+      },
+    );
+  };
+
+  const actions: CommandActions = {
+    stop: () => {
+      stop.mutate(run.id, {
+        onSuccess: () => {
+          toast("Stopping the run…");
+        },
+      });
+    },
+    approve: () => {
+      decideLatest(true);
+    },
+    deny: (reason) => {
+      decideLatest(false, reason || undefined);
+    },
+    openRca: () => {
+      void navigate({ to: "/runs/$runId", params: { runId: run.id }, search: { tab: "rca" } });
+    },
+    sandbox: (answer) => {
+      const enabled = SANDBOX_ANSWERS[answer.toLowerCase()];
+      if (enabled === undefined) {
+        toast("Use /sandbox on or /sandbox off.", "err");
+        return;
+      }
+      chooseSandbox.mutate(enabled, {
+        onError: (error) => {
+          toast(errorText(error), "err");
+        },
+      });
+    },
+    status: () => {
+      toast(`${RUN_STATUS[run.status].label} · ${run.investigations.length} repo investigation(s)`);
+    },
+  };
+
+  return (
+    <div className="conversation">
+      {run.investigations.length > 0 ? (
+        <div className="lanes">
+          <span className="label">Lane</span>
+          <SegmentedControl
+            label="Conversation lane"
+            size="sm"
+            options={lanes}
+            value={lane}
+            onChange={setLane}
+          />
+        </div>
+      ) : null}
+      {rows.length === 0 ? (
+        <EmptyState
+          title="The Lead is getting started"
+          art={<AgentIcon agent={leadAgent} size={30} working />}
+        >
+          Triage reads the problem, maps it to your repos and hands off to specialists. Messages appear here
+          live.
+        </EmptyState>
+      ) : (
+        <VirtualList
+          items={rows}
+          getKey={(item) => item.id}
+          label="Conversation"
+          className="messages"
+          estimateSize={90}
+          followOutput
+          renderItem={(item) =>
+            item === TYPING ? <TypingRow /> : <ChatRow item={item} ctx={{ runId: run.id, timeZone }} />
+          }
+        />
+      )}
+      <Composer
+        busy={send.isPending}
+        placeholder={
+          RUN_STATUS[run.status].active ? "Ask the Lead while it works…" : "Ask the Lead about this run…"
+        }
+        actions={actions}
+        onSend={(text) => {
+          send.mutate(text, {
+            onError: (error) => {
+              toast(errorText(error), "err");
+            },
+          });
+        }}
+        onUnknownCommand={(name) => {
+          toast(`Unknown command /${name}`, "err");
+        }}
+      />
+    </div>
+  );
+};

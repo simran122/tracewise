@@ -57,6 +57,10 @@ export class LeadInbox {
   }
 }
 
+const AGENT_FALLBACK =
+  "The Lead could not answer right now. Continue your investigation and record this as an open question.";
+const USER_FALLBACK = "The Lead could not answer right now. Try again in a moment.";
+
 /**
  * Way A messaging (hub-and-spoke): an agent asks its run's Lead; the Lead answers from its own resumed session
  * and the shared brief, and may forward notes to other agents' inboxes. Agents never talk to each other directly.
@@ -96,10 +100,50 @@ export class LeadChannel {
     this.asked.set(key, count);
 
     const from: Participant = { role: "specialist", agent: asker.specialist, repoId };
-    const previous = this.queues.get(context.runId) ?? Promise.resolve();
-    const turn = previous.then(() => this.consult(live.run, live.signal, from, question));
+    const otherRepos = live.run.investigations.map((inv) => inv.repoId).filter((id) => id !== repoId);
+    const brief = live.run.brief;
+    if (!brief) return "The Lead is not available yet.";
+    return this.enqueue(live.run.id, () =>
+      this.consult(
+        live.run,
+        live.signal,
+        from,
+        this.prompts.leadQuestion(from, question, brief, otherRepos),
+        otherRepos,
+        question,
+        AGENT_FALLBACK,
+      ),
+    );
+  }
+
+  /**
+   * You, talking to the run's Lead from the Conversation tab. Works during a run and after it finished;
+   * notes can only be forwarded to agents while the run is live.
+   */
+  async fromUser(run: Run, signal: AbortSignal, text: string, live: boolean): Promise<string> {
+    const brief = run.brief;
+    if (!run.triageSessionId || !brief)
+      return "This run has no Lead session to talk to (it ended before triage finished).";
+    const you: Participant = { role: "user", agent: "you", repoId: null };
+    const otherRepos = live ? run.investigations.map((inv) => inv.repoId) : [];
+    return this.enqueue(run.id, () =>
+      this.consult(
+        run,
+        signal,
+        you,
+        this.prompts.userMessage(text, brief, run, otherRepos),
+        otherRepos,
+        text,
+        USER_FALLBACK,
+      ),
+    );
+  }
+
+  private enqueue(runId: string, work: () => Promise<string>): Promise<string> {
+    const previous = this.queues.get(runId) ?? Promise.resolve();
+    const turn = previous.then(work);
     this.queues.set(
-      context.runId,
+      runId,
       turn.catch(() => undefined),
     );
     return turn;
@@ -116,12 +160,20 @@ export class LeadChannel {
     for (const key of this.asked.keys()) if (key.startsWith(`${runId}|`)) this.asked.delete(key);
   }
 
-  private async consult(run: Run, signal: AbortSignal, from: Participant, question: string): Promise<string> {
+  private async consult(
+    run: Run,
+    signal: AbortSignal,
+    from: Participant,
+    prompt: string,
+    otherRepos: readonly string[],
+    question: string,
+    fallback: string,
+  ): Promise<string> {
     this.events.publish(
       new AgentMessageSent(
         run.id,
         this.clock.now(),
-        { phase: "repoInvestigation", ...(from.repoId ? { repoId: from.repoId } : {}) },
+        from.repoId ? { phase: "repoInvestigation", repoId: from.repoId } : { phase: "run" },
         from,
         lead(),
         question,
@@ -131,13 +183,8 @@ export class LeadChannel {
     const brief = run.brief;
     if (!sessionId || !brief) return "The Lead is not available yet.";
     const { request } = run;
-    const otherRepos = run.investigations.map((inv) => inv.repoId).filter((id) => id !== from.repoId);
 
-    const builder = new ClaudeCommandBuilder(
-      request.project.primaryRepo.localPath,
-      this.prompts.leadQuestion(from, question, brief, otherRepos),
-      request.model,
-    )
+    const builder = new ClaudeCommandBuilder(request.project.primaryRepo.localPath, prompt, request.model)
       .asAgent(TRIAGE_AGENT_NAME, this.catalog.definitions(request.model))
       .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
       .resume(sessionId);
@@ -174,7 +221,7 @@ export class LeadChannel {
       answer = result.value;
     } catch (error: unknown) {
       this.logger.warn("The Lead could not answer", { runId: run.id, error: errorMessage(error) });
-      return "The Lead could not answer right now. Continue your investigation and record this as an open question.";
+      return fallback;
     }
 
     for (const note of answer.forward) {

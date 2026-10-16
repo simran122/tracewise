@@ -1,0 +1,75 @@
+import { join, resolve } from "node:path";
+import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
+import type { ProjectDto } from "../../src/shared/schemas/project.js";
+import { type FakeSession, type PromptDecision, init, result, toolResult, toolUse } from "./fake-claude.js";
+import { sampleFindings, sampleRca, sampleTriagePlan } from "./samples.js";
+
+/** The sample-shop fixture as a dashboard project, and a scripted run over it (integration + E2E tests). */
+const FIXTURE = resolve(import.meta.dirname, "../fixtures/sample-shop");
+
+export const sampleShopProject: ProjectDto = {
+  id: "sample-shop",
+  name: "Sample Shop",
+  repos: [
+    {
+      id: "shop-web",
+      name: "Shop Web",
+      role: "frontend",
+      stack: "react",
+      localPath: join(FIXTURE, "shop-web"),
+      primary: true,
+    },
+    {
+      id: "shop-api",
+      name: "Shop API",
+      role: "backend",
+      stack: "node",
+      localPath: join(FIXTURE, "shop-api"),
+      primary: false,
+    },
+  ],
+  environments: [
+    {
+      kind: "local",
+      access: "readWrite",
+      urls: [{ label: "Web app", url: "http://localhost:5173" }],
+    },
+  ],
+};
+
+const specialistOf = (agent: string | null): SpecialistName =>
+  SPECIALIST_NAMES.find((name) => name === agent) ?? "dbg-debugger";
+
+/** Every approval decision the fake CLI received, in order. */
+export const decisions: PromptDecision[] = [];
+
+/** Triage asks to run a reproduction (needs approval), then everything completes with valid structured output. */
+export async function* sampleShopBehaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
+  yield init(session);
+  if (session.agent === TRIAGE_AGENT_NAME && session.resume === null) {
+    yield toolUse("toolu_repro", "Bash", { command: "node repro.js" });
+    const decision = await session.ask("Bash", { command: "node repro.js" });
+    decisions.push(decision);
+    yield toolResult(
+      "toolu_repro",
+      decision.behavior === "allow" ? "NaN" : (decision.message ?? "denied"),
+      decision.behavior === "deny",
+    );
+    yield result(session, sampleTriagePlan());
+    return;
+  }
+  if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("# Message from the user")) {
+    yield result(session, {
+      answer: "The cart total is null because the price API returns null.",
+      forward: [],
+      openQuestion: null,
+    });
+    return;
+  }
+  if (session.agent === TRIAGE_AGENT_NAME) {
+    yield result(session, sampleRca());
+    return;
+  }
+  const repoId = session.spec.cwd.endsWith("shop-web") ? "shop-web" : "shop-api";
+  yield result(session, sampleFindings(repoId, specialistOf(session.agent)));
+}

@@ -27,6 +27,11 @@ export class NotFoundError extends DomainError {
   readonly code = "NOT_FOUND";
 }
 
+/** The thing being created already exists (e.g. a project id taken by another project). */
+export class ConflictError extends DomainError {
+  readonly code = "CONFLICT";
+}
+
 export class ClaudeSessionError extends DomainError {
   readonly code = "CLAUDE_SESSION_FAILED";
 

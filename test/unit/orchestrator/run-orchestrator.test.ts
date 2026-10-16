@@ -12,6 +12,7 @@ import {
   RunStatusChanged,
 } from "../../../src/server/domain/run/run-events.js";
 import type { RunRequest } from "../../../src/server/domain/run/run-request.js";
+import { noSandboxQuestion } from "../../../src/server/orchestrator/sandbox-gate.js";
 import { RunOrchestrator } from "../../../src/server/orchestrator/run-orchestrator.js";
 import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
@@ -46,6 +47,7 @@ const setup = (script: Script, retries = 2, crossCheckRounds = 0) => {
   bus.subscribe({ notify: (event) => events.push(event) });
   const prompts = new PhasePromptFactory();
   const orchestrator = new RunOrchestrator({
+    sandboxGate: noSandboxQuestion,
     structured: new StructuredSessionExecutor(runner, prompts, retries),
     catalog: new AgentCatalog(),
     prompts,

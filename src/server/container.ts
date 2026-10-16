@@ -8,6 +8,7 @@ import { CommandBus } from "./application/command-bus.js";
 import { DebugAgentFacade } from "./application/debug-agent-facade.js";
 import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
 import { RunManager } from "./application/run-manager.js";
+import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
 import {
   LoggingSessionRunner,
   TimeoutSessionRunner,
@@ -28,13 +29,21 @@ import {
   RunWorkspaces,
 } from "./orchestrator/guarded-session-policy.js";
 import { RunOrchestrator } from "./orchestrator/run-orchestrator.js";
+import { type SandboxGate, noSandboxQuestion } from "./orchestrator/sandbox-gate.js";
 import { ReadOnlyInvestigationPolicy, type SessionPolicy } from "./orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "./orchestrator/structured-session.js";
 import { ApprovalBroker } from "./permissions/approval-broker.js";
 import { PermissionGate } from "./permissions/permission-gate.js";
 import { PermissionSessionRegistry } from "./permissions/permission-sessions.js";
 import { Database } from "./persistence/database.js";
-import { AuditLog, ProjectStore, RunEventLog, RunStore, SqliteApprovalStore } from "./persistence/stores.js";
+import {
+  AuditLog,
+  ProjectStore,
+  RunEventLog,
+  RunStore,
+  SettingsStore,
+  SqliteApprovalStore,
+} from "./persistence/stores.js";
 import { MarkdownRcaRenderer } from "./reporting/markdown-rca-renderer.js";
 
 export interface ContainerOptions {
@@ -46,6 +55,8 @@ export interface ContainerOptions {
   readonly ids?: IdGenerator;
   readonly databasePath?: string;
   readonly bootToken?: string;
+  /** Built dashboard folder; defaults to dist/web. */
+  readonly webRoot?: string;
 }
 
 interface Core {
@@ -100,8 +111,14 @@ const buildAgentParts = (core: Core): AgentParts => {
   };
 };
 
-const buildOrchestrator = (core: Core, policy: SessionPolicy, parts: AgentParts): RunOrchestrator =>
+const buildOrchestrator = (
+  core: Core,
+  policy: SessionPolicy,
+  parts: AgentParts,
+  sandboxGate: SandboxGate,
+): RunOrchestrator =>
   new RunOrchestrator({
+    sandboxGate,
     structured: parts.structured,
     catalog: parts.catalog,
     prompts: parts.prompts,
@@ -131,7 +148,12 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
     config: core.config,
     logger: core.logger,
     events: core.events,
-    orchestrator: buildOrchestrator(core, new ReadOnlyInvestigationPolicy(), buildAgentParts(core)),
+    orchestrator: buildOrchestrator(
+      core,
+      new ReadOnlyInvestigationPolicy(),
+      buildAgentParts(core),
+      noSandboxQuestion,
+    ),
     projects: new ProjectFileLoader(),
     markdown: new MarkdownRcaRenderer(),
   };
@@ -171,6 +193,18 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const approvalStore = new SqliteApprovalStore(database);
   const eventLog = new RunEventLog(database, clock);
   const approvals = new ApprovalBroker(approvalStore, events, ids, clock, config.approvalTimeoutMs);
+  const settings = new SettingsStore(database, {
+    defaultModel: config.defaultModel === "sonnet" ? "sonnet" : "opus",
+    defaultMode: "approve",
+    sandboxByDefault: false,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  const sandboxChoices = new SandboxChoiceBroker(
+    runStore,
+    () => settings.get().sandboxByDefault,
+    events,
+    clock,
+  );
   const registry = new PermissionSessionRegistry();
   const workspaces = new RunWorkspaces();
   const policy = new GuardedSessionPolicy(registry, workspaces, {
@@ -183,7 +217,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
   const runs = new RunManager(
-    buildOrchestrator(core, policy, parts),
+    buildOrchestrator(core, policy, parts, sandboxChoices),
     runStore,
     approvals,
     [
@@ -233,13 +267,25 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     gate: new PermissionGate(approvals),
     sessions: registry,
     lead,
-    defaultModel: config.defaultModel,
+    settings,
+    sandboxChoices,
+    markdown: new MarkdownRcaRenderer(),
+    releaseRun: (runId) => {
+      registry.revokeRun(runId);
+      workspaces.release(runId);
+    },
   });
   const origins = [
     `http://127.0.0.1:${config.port}`,
     `http://localhost:${config.port}`,
     "http://localhost:5173",
   ];
-  const http = buildHttpApp({ facade, bootToken, allowedOrigins: origins, logger });
+  const http = buildHttpApp({
+    facade,
+    bootToken,
+    allowedOrigins: origins,
+    logger,
+    webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
+  });
   return { config, logger, bootToken, http, facade, runs, database };
 };
