@@ -7,7 +7,8 @@ import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
-import { DataToolService, dataSourcesListTool } from "./data/data-tools.js";
+import { DataToolService, dataSourcesListTool, memorySearchTool } from "./data/data-tools.js";
+import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
 import { connectorTools, testerFor } from "./data/connectors/connector.js";
 import { corootConnector } from "./data/connectors/coroot.js";
 import { mongodbConnector } from "./data/connectors/mongodb.js";
@@ -137,9 +138,11 @@ const buildOrchestrator = (
   policy: SessionPolicy,
   parts: AgentParts,
   sandboxGate: SandboxGate,
+  memory: PastFixLookup,
 ): RunOrchestrator =>
   new RunOrchestrator({
     sandboxGate,
+    memory,
     structured: parts.structured,
     catalog: parts.catalog,
     prompts: parts.prompts,
@@ -174,6 +177,7 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
       new ReadOnlyInvestigationPolicy(),
       buildAgentParts(core),
       noSandboxQuestion,
+      NO_FIX_MEMORY,
     ),
     projects: new ProjectFileLoader(),
     markdown: new MarkdownRcaRenderer(),
@@ -214,6 +218,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const runStore = new RunStore(database, clock);
   const approvalStore = new SqliteApprovalStore(database);
   const eventLog = new RunEventLog(database, clock);
+  const memory = new FixMemory(database);
   const approvals = new ApprovalBroker(approvalStore, events, ids, clock, config.approvalTimeoutMs);
   const settings = new SettingsStore(database, {
     defaultModel: config.defaultModel === "sonnet" ? "sonnet" : "opus",
@@ -244,7 +249,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
   const runs = new RunManager(
-    buildOrchestrator(core, policy, parts, sandboxChoices),
+    buildOrchestrator(core, policy, parts, sandboxChoices, memory),
     runStore,
     approvals,
     [
@@ -282,6 +287,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   events.subscribe(eventLog);
   events.subscribe(runs);
+  // After RunManager: it saves the run's RCA on the same event, and the indexer reads it from there.
+  events.subscribe(new FixMemoryIndexer(memory, logger));
 
   const interrupted = runStore.failInterrupted("The app stopped while this run was in progress.");
   if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
@@ -306,6 +313,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const dataTools = new DataToolService(
     [
       dataSourcesListTool,
+      memorySearchTool(memory),
       ...connectorTools(postgresConnector, connections),
       ...connectorTools(mongodbConnector, connections),
       ...connectorTools(redisConnector, connections),
@@ -349,6 +357,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   const http = buildHttpApp({
     facade,
+    memory,
     data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands },
     auth,
     canonicalOrigin: dashboard,

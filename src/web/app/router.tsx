@@ -13,7 +13,7 @@ import { errorText } from "../shared/api/http.js";
 import { Button } from "../shared/ui/Button.js";
 import { EmptyState } from "../shared/ui/Panel.js";
 import { Icon } from "../shared/ui/Icon.js";
-import { projectSearchSchema, runSearchSchema } from "./routes.js";
+import { memorySearchSchema, projectSearchSchema, runSearchSchema } from "./routes.js";
 import { Shell } from "./Shell.js";
 
 interface RouterContext {
@@ -103,6 +103,13 @@ const projectRoute = createRoute({
   ),
 });
 
+const memoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/memory",
+  validateSearch: (search) => memorySearchSchema.parse(search),
+  component: lazyRouteComponent(() => import("../features/memory/MemoryPage.js"), "MemoryPage"),
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -115,6 +122,7 @@ const routeTree = rootRoute.addChildren([
   approvalsRoute,
   projectsRoute,
   projectRoute,
+  memoryRoute,
   settingsRoute,
 ]);
 

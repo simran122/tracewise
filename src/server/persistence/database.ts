@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { z } from "zod";
 import { ValidationError } from "../core/errors.js";
+import { FIX_MEMORY_TABLE_SQL, indexExistingRuns } from "../memory/fix-memory.js";
 import { migrateProjectUrls } from "./migrations/project-urls.js";
 
 /** Ordered, append-only schema migrations. Never edit an applied one: add a new version. */
@@ -147,6 +148,14 @@ const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE data_sources ADD COLUMN host_key TEXT;
       ALTER TABLE data_sources ADD COLUMN log_targets_json TEXT NOT NULL DEFAULT '[]';
     `,
+  },
+  {
+    // Past-fix memory: full-text index over finished RCAs (FTS5), filled with the RCAs saved so far.
+    version: 7,
+    apply: (db) => {
+      db.exec(FIX_MEMORY_TABLE_SQL);
+      indexExistingRuns(db);
+    },
   },
 ];
 

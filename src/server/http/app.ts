@@ -29,12 +29,16 @@ import type { DataToolService } from "../data/data-tools.js";
 import type { ConnectionTester } from "../data/connection-tester.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import { openEventStream } from "./sse.js";
+import type { MemoryCatalog } from "../memory/fix-memory.js";
+import { memoryPageSchema, memoryQuerySchema } from "../../shared/schemas/memory.js";
 import type { RunEventDto } from "../../shared/schemas/events.js";
 import { LoopbackOnlyGuard, OriginGuard, SessionGuard, runGuards } from "./guards.js";
 
 export interface HttpOptions {
   readonly facade: DebugAgentFacade;
   readonly auth: AuthService;
+  /** Fix memory: past RCAs per project. */
+  readonly memory: MemoryCatalog;
   readonly data: {
     readonly sources: DataSourceService;
     readonly tools: DataToolService;
@@ -136,6 +140,12 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     api.get("/api/health", () => ({ ok: true }));
     registerAccountRoutes(plugin, options.auth);
     registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester);
+
+    api.get(
+      "/api/memory",
+      { schema: { querystring: memoryQuerySchema, response: { 200: memoryPageSchema } } },
+      (request) => options.memory.browse(request.query),
+    );
 
     // ----------------------------------------------------------- projects
     api.get("/api/projects", { schema: { response: { 200: z.array(projectSchema) } } }, () =>

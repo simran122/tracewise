@@ -10,6 +10,7 @@ import flaskConical from "lucide-static/icons/flask-conical.svg?url";
 import wrench from "lucide-static/icons/wrench.svg?url";
 import search from "lucide-static/icons/search.svg?url";
 import house from "lucide-static/icons/house.svg?url";
+import brain from "lucide-static/icons/brain.svg?url";
 import messagesSquare from "lucide-static/icons/messages-square.svg?url";
 import listChecks from "lucide-static/icons/list-checks.svg?url";
 import folder from "lucide-static/icons/folder.svg?url";
@@ -18,6 +19,10 @@ import plus from "lucide-static/icons/plus.svg?url";
 import arrowUp from "lucide-static/icons/arrow-up.svg?url";
 import square from "lucide-static/icons/square.svg?url";
 import chevronDown from "lucide-static/icons/chevron-down.svg?url";
+import chevronUp from "lucide-static/icons/chevron-up.svg?url";
+import chevronLeft from "lucide-static/icons/chevron-left.svg?url";
+import chevronRight from "lucide-static/icons/chevron-right.svg?url";
+import chevronsUpDown from "lucide-static/icons/chevrons-up-down.svg?url";
 import check from "lucide-static/icons/check.svg?url";
 import x from "lucide-static/icons/x.svg?url";
 import sun from "lucide-static/icons/sun.svg?url";
@@ -64,6 +69,7 @@ export const ICONS = {
   wrench: wrench,
   search: search,
   house: house,
+  brain: brain,
   "messages-square": messagesSquare,
   "list-checks": listChecks,
   folder: folder,
@@ -72,6 +78,10 @@ export const ICONS = {
   "arrow-up": arrowUp,
   square: square,
   "chevron-down": chevronDown,
+  "chevron-up": chevronUp,
+  "chevron-left": chevronLeft,
+  "chevron-right": chevronRight,
+  "chevrons-up-down": chevronsUpDown,
   check: check,
   x: x,
   sun: sun,

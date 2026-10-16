@@ -18,19 +18,20 @@ import { ALL_PROJECTS, openNewRun, projectFilter, setProjectFilter } from "./ui-
 type NavBadge = "runs" | "approvals";
 
 interface NavItem {
-  readonly to: "/" | "/runs" | "/approvals" | "/projects" | "/settings";
+  readonly to: "/" | "/runs" | "/approvals" | "/projects" | "/memory" | "/settings";
   readonly label: string;
   readonly icon: IconName;
   readonly badge?: NavBadge;
   readonly exact?: boolean;
 }
 
-/** My work, Machines, Integrations, Skills and Memory join the rail in the phases that build them (PLAN §16). */
+/** My work, Machines, Integrations and Skills join the rail in the phases that build them (PLAN §16). */
 const NAV: readonly NavItem[] = [
   { to: "/", label: "Overview", icon: "house", exact: true },
   { to: "/runs", label: "Runs", icon: "messages-square", badge: "runs" },
   { to: "/approvals", label: "Approvals", icon: "list-checks", badge: "approvals" },
   { to: "/projects", label: "Projects", icon: "folder" },
+  { to: "/memory", label: "Memory", icon: "brain" },
   { to: "/settings", label: "Settings", icon: "settings" },
 ];
 

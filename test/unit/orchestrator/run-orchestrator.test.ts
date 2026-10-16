@@ -1,3 +1,4 @@
+import { NO_FIX_MEMORY } from "../../../src/server/memory/fix-memory.js";
 import { describe, expect, it } from "vitest";
 import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../../src/shared/constants.js";
 import { AgentCatalog } from "../../../src/server/agents/agent-catalog.js";
@@ -48,6 +49,7 @@ const setup = (script: Script, retries = 2, crossCheckRounds = 0) => {
   const prompts = new PhasePromptFactory();
   const orchestrator = new RunOrchestrator({
     sandboxGate: noSandboxQuestion,
+    memory: NO_FIX_MEMORY,
     structured: new StructuredSessionExecutor(runner, prompts, retries),
     catalog: new AgentCatalog(),
     prompts,

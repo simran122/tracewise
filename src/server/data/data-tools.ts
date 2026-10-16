@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { EnvironmentKind } from "../../shared/constants.js";
 import { DATA_SOURCE_LABELS } from "../../shared/schemas/data-source.js";
+import type { PastFixLookup } from "../memory/fix-memory.js";
 import type { DataSourceService } from "./data-source-service.js";
 import { Redactor } from "./redactor.js";
 import type { StoredDataSource } from "../persistence/data-source-store.js";
@@ -108,3 +109,41 @@ export class DataToolService {
     }
   }
 }
+
+/** Past RCAs of this run's project (fix memory). The current run is never returned. */
+export const memorySearchTool = (memory: PastFixLookup): DataTool => ({
+  name: "memory_search",
+  description:
+    "Searches this project's past RCAs (fix memory) by words: symptoms, error messages, file names, components. " +
+    "Returns what broke, the root cause location and the fix, with the run id. Past fixes are leads to verify, not proof.",
+  input: z.strictObject({
+    query: z
+      .string()
+      .trim()
+      .min(2)
+      .max(300)
+      .describe("Words to look for, e.g. an error message or a file name"),
+    limit: z.number().int().min(1).max(5).default(3),
+  }),
+  run: (raw, context) => {
+    const { query, limit } = raw as { readonly query: string; readonly limit: number };
+    const found = memory.search(context.projectId, query, { limit, excludeRunId: context.runId });
+    return Promise.resolve(
+      found.length === 0
+        ? "No similar past RCAs in this project."
+        : JSON.stringify(
+            found.map((fix) => ({
+              runId: fix.runId,
+              when: fix.createdAt,
+              environment: fix.environment,
+              title: fix.title,
+              rootCause: fix.rootCause,
+              fixStatus: fix.fixStatus,
+              fixes: fix.fixes,
+            })),
+            null,
+            2,
+          ),
+    );
+  },
+});

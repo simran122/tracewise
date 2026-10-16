@@ -126,6 +126,49 @@ test("a denied action tells the agent why and the run still finishes", async ({ 
   await expect(conversation(page).getByRole("link", { name: "Open the RCA" })).toBeVisible();
 });
 
+test("Memory is a table: sort, filter, search and page through finished RCAs; each opens its RCA", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page
+    .getByRole("complementary", { name: "Main navigation" })
+    .getByRole("link", { name: "Memory" })
+    .click();
+  const table = page.getByRole("table", { name: "Past RCAs" });
+  await expect(table.getByRole("row").nth(1)).toBeVisible();
+  const finished = await table.getByRole("row").count();
+  await expect(page.getByRole("navigation", { name: "Pages" })).toContainText(
+    `1–${finished - 1} of ${finished - 1}`,
+  );
+
+  const when = table.getByRole("columnheader", { name: "When" });
+  await expect(when).toHaveAttribute("aria-sort", "descending");
+  await when.getByRole("button").click();
+  await expect(when).toHaveAttribute("aria-sort", "ascending");
+  await expect(page).toHaveURL(/sort=date&dir=asc|dir=asc.*sort=date/);
+  await table.getByRole("columnheader", { name: "Severity" }).getByRole("button").click();
+  await expect(table.getByRole("columnheader", { name: "Severity" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+
+  await page.getByRole("combobox", { name: "Severity" }).click();
+  await page.getByRole("option", { name: "SEV1" }).click();
+  await expect(page.getByRole("heading", { name: "No past RCA matches" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Severity" }).click();
+  await page.getByRole("option", { name: "All severities" }).click();
+
+  await page.getByLabel("Search past RCAs").fill("quote quantity");
+  await expect(page.getByText("Best match first.")).toBeVisible();
+  await expect(table.getByText("shop-web:src/api/quote.js:6").first()).toBeVisible();
+  await page.getByLabel("Search past RCAs").fill("kubernetes eviction");
+  await expect(page.getByRole("heading", { name: "No past RCA matches" })).toBeVisible();
+  await page.getByLabel("Search past RCAs").fill("qty");
+  await table.getByRole("link", { name: sampleRca().title }).first().click();
+  await expect(page).toHaveURL(/\/runs\/[^/?]+\?tab=rca/);
+  await expect(page.getByRole("tab", { name: /RCA/ })).toHaveAttribute("aria-selected", "true");
+});
+
 test("keyboard: command palette and shortcuts", async ({ page }) => {
   await signIn(page);
   await page.keyboard.press("ControlOrMeta+k");
@@ -175,6 +218,7 @@ test.describe("accessibility", () => {
         "/approvals",
         "/projects",
         "/projects/sample-shop",
+        "/memory",
         "/settings",
       ]) {
         await page.goto(path);
@@ -272,6 +316,7 @@ test("pages load without console errors (including Content-Security-Policy refus
     "/approvals",
     "/projects",
     "/projects/sample-shop?tab=environments",
+    "/memory",
     "/settings",
   ]) {
     await page.goto(path);

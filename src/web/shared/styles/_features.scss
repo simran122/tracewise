@@ -1121,3 +1121,34 @@ kbd {
     min-width: 0;
   }
 }
+
+// ---------- memory ----------
+.memory-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+
+  @media (width <= 900px) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+
+    > :first-child {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+// Table takes the rest of the page; pagination sits at its bottom.
+.memory-table {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.memory-order {
+  margin: 0;
+  font-size: 12.5px;
+}

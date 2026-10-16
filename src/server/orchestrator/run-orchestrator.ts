@@ -33,6 +33,7 @@ import {
   RunStatusChanged,
 } from "../domain/run/run-events.js";
 import type { RunRequest } from "../domain/run/run-request.js";
+import type { PastFixLookup } from "../memory/fix-memory.js";
 import { Run } from "../domain/run/run.js";
 import type { SessionPolicy } from "./session-policy.js";
 import type { StructuredSessionExecutor } from "./structured-session.js";
@@ -47,6 +48,8 @@ export interface RunOrchestratorDeps {
   readonly ids: IdGenerator;
   readonly logger: Logger;
   readonly sandboxGate: SandboxGate;
+  /** Fix memory: triage starts with the top similar past RCAs of the project. */
+  readonly memory: PastFixLookup;
   readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "crossCheckRounds">;
 }
 
@@ -89,7 +92,10 @@ export class RunOrchestrator {
     const primary = project.primaryRepo;
     const builder = new ClaudeCommandBuilder(
       primary.localPath,
-      this.deps.prompts.triage(request),
+      this.deps.prompts.triage(
+        request,
+        this.deps.memory.search(project.id, request.problem, { limit: 3, excludeRunId: run.id }),
+      ),
       request.model,
     )
       .asAgent(TRIAGE_AGENT_NAME, this.deps.catalog.definitions(request.model))

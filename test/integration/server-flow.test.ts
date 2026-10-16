@@ -14,6 +14,7 @@ import {
 } from "../support/sample-shop-run.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 import { sampleRca } from "../support/samples.js";
+import type { MemoryPage } from "../../src/shared/schemas/memory.js";
 
 /** Signed-in headers for the current test's server (set by `start`). */
 let AUTH: { readonly cookie: string } = { cookie: "" };
@@ -152,6 +153,53 @@ describe("server flow: start → approval → decision → RCA", () => {
       "rcaSynthesis",
       "succeeded",
     ]);
+  });
+
+  it("remembers each RCA and gives the next run's triage the similar past fix", async () => {
+    const { server, launcher } = await start();
+    const finish = async (): Promise<RunSummary> => {
+      const run = await startRun(server);
+      const approval = await waitForPendingApproval(server);
+      await server.http.inject({
+        method: "POST",
+        url: `/api/approvals/${approval.id}/decision`,
+        headers: AUTH,
+        payload: { approve: true },
+      });
+      await server.runs.settled(run.id);
+      return run;
+    };
+    const first = await finish();
+    const found = await server.http.inject({
+      method: "GET",
+      url: "/api/memory?projectId=sample-shop&q=quote%20quantity&sort=relevance",
+      headers: AUTH,
+    });
+    expect(found.json<MemoryPage>()).toMatchObject({ total: 1, page: 1, pageSize: 20 });
+    expect(found.json<MemoryPage>().items).toEqual([
+      expect.objectContaining({
+        runId: first.id,
+        title: sampleRca().title,
+        rootCause: sampleRca().rootCause,
+        fixes: ["shop-web: Rename to qty"],
+      }),
+    ]);
+    const otherProject = await server.http.inject({
+      method: "GET",
+      url: "/api/memory?projectId=another&q=quote",
+      headers: AUTH,
+    });
+    expect(otherProject.json<MemoryPage>()).toMatchObject({ total: 0, items: [] });
+    const badSize = await server.http.inject({ method: "GET", url: "/api/memory?pageSize=7", headers: AUTH });
+    expect(badSize.statusCode).toBe(400);
+
+    const before = launcher.launched.length;
+    await finish();
+    const triage = launcher.launched
+      .slice(before)
+      .find((spec) => spec.args.includes(TRIAGE_AGENT_NAME) && !spec.args.includes("--resume"));
+    expect(triage?.stdin).toContain("<past_rcas>");
+    expect(triage?.stdin).toContain(`run ${first.id}`);
   });
 
   it("tells the session the user denied, and the run still completes", async () => {

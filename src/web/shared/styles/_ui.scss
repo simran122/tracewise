@@ -863,3 +863,116 @@ a.list-item:hover {
     }
   }
 }
+
+// ---------- data table ----------
+.table-scroll {
+  display: block;
+  min-width: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+  @include hidden-scrollbar;
+}
+
+// Fixed-height table: fills its flex column, scrolls inside, header row pinned.
+.table-fill {
+  flex: 1;
+  min-height: 240px;
+  overflow: auto;
+
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+}
+
+.data-table {
+  width: 100%;
+  min-width: 860px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+
+  th,
+  td {
+    padding: 9px 12px;
+    text-align: left;
+    vertical-align: middle;
+  }
+
+  th {
+    border-bottom: 1px solid var(--hairline);
+    background: var(--raised);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  tbody tr + tr td {
+    border-top: 1px solid var(--hairline);
+  }
+
+  tbody tr:hover td {
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+  }
+}
+
+.data-table-busy tbody {
+  opacity: 0.6;
+}
+
+.sort-button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--fg);
+  }
+
+  .icon {
+    opacity: 0.55;
+  }
+}
+
+.sort-button-active {
+  color: var(--fg);
+
+  .icon {
+    opacity: 1;
+  }
+}
+
+.cell-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.pagination-size {
+  display: block;
+  width: 150px;
+}
+
+.pagination-page {
+  font-variant-numeric: tabular-nums;
+}
