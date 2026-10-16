@@ -5,15 +5,19 @@ import { ENVIRONMENT_KINDS } from "../../shared/constants.js";
 import {
   connectionTestResultSchema,
   dataSourceDtoSchema,
+  pinHostKeyRequestSchema,
   saveCredentialRequestSchema,
   saveDataSourceRequestSchema,
+  saveLogTargetsRequestSchema,
 } from "../../shared/schemas/data-source.js";
 import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
 import {
   ClearCredentialCommand,
+  PinHostKeyCommand,
   RemoveDataSourceCommand,
   SaveCredentialCommand,
+  SaveLogTargetsCommand,
 } from "../data/data-source-commands.js";
 import type { DataToolService } from "../data/data-tools.js";
 import type { ConnectionTester } from "../data/connection-tester.js";
@@ -84,9 +88,35 @@ export const registerDataSourceRoutes = (
     "/api/projects/:projectId/environments/:environment/data-sources/:id/test",
     { schema: { params: sourceParams, response: { 200: connectionTestResultSchema } } },
     async (request) => {
-      const result = await tester.test(request.params.projectId, request.params.environment, request.params.id);
-      return { ...result, warnings: [...result.warnings] };
+      const { discovered, warnings, ...result } = await tester.test(
+        request.params.projectId,
+        request.params.environment,
+        request.params.id,
+      );
+      return { ...result, warnings: [...warnings], ...(discovered ? { discovered: [...discovered] } : {}) };
     },
+  );
+
+  typed.put(
+    "/api/projects/:projectId/environments/:environment/data-sources/:id/host-key",
+    {
+      schema: { params: sourceParams, body: pinHostKeyRequestSchema, response: { 200: dataSourceDtoSchema } },
+    },
+    (request) =>
+      commands.execute(new PinHostKeyCommand(sources, request.params, request.body.fingerprint), "dashboard"),
+  );
+
+  typed.put(
+    "/api/projects/:projectId/environments/:environment/data-sources/:id/log-targets",
+    {
+      schema: {
+        params: sourceParams,
+        body: saveLogTargetsRequestSchema,
+        response: { 200: dataSourceDtoSchema },
+      },
+    },
+    (request) =>
+      commands.execute(new SaveLogTargetsCommand(sources, request.params, request.body.targets), "dashboard"),
   );
 
   typed.put(

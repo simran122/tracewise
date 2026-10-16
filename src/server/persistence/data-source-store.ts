@@ -1,6 +1,11 @@
 import { z } from "zod";
 import type { EnvironmentKind } from "../../shared/constants.js";
-import { type DataSourceConfig, dataSourceConfigSchema } from "../../shared/schemas/data-source.js";
+import {
+  type DataSourceConfig,
+  type LogTarget,
+  dataSourceConfigSchema,
+  logTargetSchema,
+} from "../../shared/schemas/data-source.js";
 import type { Database } from "./database.js";
 
 export interface StoredDataSource {
@@ -9,7 +14,13 @@ export interface StoredDataSource {
   readonly id: string;
   readonly name: string;
   readonly config: DataSourceConfig;
+  /** Servers: the trusted SSH host key fingerprint. */
+  readonly hostKey: string | null;
+  /** Servers: the log targets agents may read. */
+  readonly logTargets: readonly LogTarget[];
 }
+
+type SourceRef = Pick<StoredDataSource, "projectId" | "environment" | "id">;
 
 const row = z.object({
   project_id: z.string(),
@@ -18,6 +29,8 @@ const row = z.object({
   name: z.string(),
   kind: z.string(),
   settings_json: z.string(),
+  host_key: z.string().nullable(),
+  log_targets_json: z.string(),
 });
 
 const toSource = (r: z.infer<typeof row>): StoredDataSource => ({
@@ -26,6 +39,14 @@ const toSource = (r: z.infer<typeof row>): StoredDataSource => ({
   id: r.id,
   name: r.name,
   config: dataSourceConfigSchema.parse({ kind: r.kind, settings: JSON.parse(r.settings_json) as unknown }),
+  hostKey: r.host_key,
+  logTargets: z.array(logTargetSchema).parse(JSON.parse(r.log_targets_json)),
+});
+
+const refParams = (ref: SourceRef): Record<string, string> => ({
+  project: ref.projectId,
+  env: ref.environment,
+  id: ref.id,
 });
 
 /** Data source definitions (no secrets) and when each secret was last saved. */
@@ -67,6 +88,21 @@ export class DataSourceStore {
         settings: JSON.stringify(source.config.settings),
         now: now.toISOString(),
       },
+    );
+  }
+
+  setHostKey(ref: SourceRef, fingerprint: string | null): void {
+    this.db.run(
+      "UPDATE data_sources SET host_key = :key WHERE project_id = :project AND environment = :env AND id = :id",
+      { ...refParams(ref), key: fingerprint },
+    );
+  }
+
+  setLogTargets(ref: SourceRef, targets: readonly LogTarget[]): void {
+    this.db.run(
+      `UPDATE data_sources SET log_targets_json = :targets
+       WHERE project_id = :project AND environment = :env AND id = :id`,
+      { ...refParams(ref), targets: JSON.stringify(targets) },
     );
   }
 

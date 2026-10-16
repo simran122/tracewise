@@ -43,7 +43,7 @@ export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("server"),
-    settings: z.strictObject({
+    settings: piiSettingsSchema.extend({
       host: hostSchema,
       port: z.number().int().min(1).max(65_535),
       username: z
@@ -58,12 +58,79 @@ export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
 
 export type DataSourceConfig = z.infer<typeof dataSourceConfigSchema>;
 
+/**
+ * One log stream on a server that agents may read. Only targets you choose are readable: a Docker container, a PM2
+ * app (its default log files), a systemd unit (journald), or one absolute file path. Refs are restricted to plain
+ * names/paths here and are also shell-quoted when commands are built.
+ */
+export const LOG_TARGET_TYPES = ["docker", "pm2", "journal", "file"] as const;
+export type LogTargetType = (typeof LOG_TARGET_TYPES)[number];
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+export const LOG_TARGET_REFS: Readonly<
+  Record<LogTargetType, { readonly pattern: RegExp; readonly hint: string }>
+> = {
+  docker: { pattern: NAME, hint: "a container name" },
+  pm2: { pattern: NAME, hint: "a PM2 app name" },
+  journal: {
+    pattern: /^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,250}\.service$/,
+    hint: "a systemd unit like nginx.service",
+  },
+  file: {
+    pattern: /^\/(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._@+/-]{1,1023}$/,
+    hint: "an absolute file path like /var/log/nginx/error.log",
+  },
+};
+
+export const LOG_TARGET_LABELS: Readonly<Record<LogTargetType, string>> = {
+  docker: "Docker",
+  pm2: "PM2",
+  journal: "systemd",
+  file: "File",
+};
+
+/** Files that hold secrets, never logs: refused even when you add them yourself. */
+const SECRET_FILE =
+  /^\/etc\/g?shadow$|\/\.ssh\/|(?:^|\/)\.env(?:\.|$)|\.(?:pem|key|p12|pfx|kdbx)$|\/\.(?:aws|docker|kube|gnupg)\//;
+
+export const logTargetSchema = z
+  .strictObject({ type: z.enum(LOG_TARGET_TYPES), ref: z.string().trim().min(1).max(1024) })
+  .refine((t) => LOG_TARGET_REFS[t.type].pattern.test(t.ref), {
+    message: "Not a valid log target",
+    path: ["ref"],
+  })
+  .refine((t) => t.type !== "file" || !SECRET_FILE.test(t.ref), {
+    message: "That file holds secrets, not logs",
+    path: ["ref"],
+  });
+export type LogTarget = z.infer<typeof logTargetSchema>;
+
+/** How agents name a target: `docker:api`, `pm2:worker`, `journal:nginx.service`, `file:/var/log/app.log`. */
+export const logTargetId = (target: LogTarget): string => `${target.type}:${target.ref}`;
+
+export const saveLogTargetsRequestSchema = z.strictObject({
+  targets: z
+    .array(logTargetSchema)
+    .max(100)
+    .refine((ts) => new Set(ts.map(logTargetId)).size === ts.length, "Each log target once"),
+});
+
+/** An SSH host key fingerprint as `ssh-keygen -l` prints it (SHA-256, base64 without padding). */
+export const hostKeyFingerprintSchema = z
+  .string()
+  .regex(/^SHA256:[A-Za-z0-9+/]{43}$/, "Not an SSH fingerprint");
+export const pinHostKeyRequestSchema = z.strictObject({ fingerprint: hostKeyFingerprintSchema });
+
 export interface SecretFieldSpec {
   readonly field: string;
   readonly label: string;
   readonly placeholder: string;
-  /** At least one of the kind's `oneOf` fields must be saved before the source can be used. */
+  /**
+   * Required fields must all be saved. When a kind has none, at least one of its other fields must be, except
+   * `optional` ones, which never count on their own (a key's passphrase).
+   */
   readonly required: boolean;
+  readonly optional?: boolean;
   readonly multiline?: boolean;
 }
 
@@ -98,8 +165,24 @@ export const SECRET_FIELDS: Readonly<Record<DataSourceKind, readonly SecretField
       required: false,
       multiline: true,
     },
+    {
+      field: "passphrase",
+      label: "Key passphrase",
+      placeholder: "Only if the key has one",
+      required: false,
+      optional: true,
+    },
     { field: "password", label: "Password", placeholder: "••••••••", required: false },
   ],
+};
+
+/** Whether a source has the secrets it needs (servers: a key or a password). One rule for the API and connectors. */
+export const hasRequiredSecrets = (kind: DataSourceKind, saved: (field: string) => boolean): boolean => {
+  const fields = SECRET_FIELDS[kind];
+  const required = fields.filter((f) => f.required);
+  return required.length > 0
+    ? required.every((f) => saved(f.field))
+    : fields.some((f) => !f.optional && saved(f.field));
 };
 
 /** Defaults for a new source of each kind, so the form starts valid where it can. */
@@ -110,7 +193,7 @@ export const DEFAULT_SETTINGS: {
   mongodb: { database: "", maskPii: true, piiFields: [] },
   redis: { maskPii: true, piiFields: [] },
   coroot: { url: "", project: "", maskPii: true, piiFields: [] },
-  server: { host: "", port: 22, username: "root" },
+  server: { host: "", port: 22, username: "root", maskPii: true, piiFields: [] },
 };
 
 export const DATA_SOURCE_LABELS: Readonly<Record<DataSourceKind, string>> = {
@@ -139,6 +222,10 @@ export const dataSourceDtoSchema = z
     credentials: z.record(z.string(), credentialStatusSchema),
     /** Every required secret is saved (for servers: a key or a password). */
     ready: z.boolean(),
+    /** Servers: the pinned SSH host key fingerprint (not secret), null until you trust it. */
+    hostKey: z.string().nullable(),
+    /** Servers: the log targets agents may read. */
+    logTargets: z.array(logTargetSchema),
   })
   .and(dataSourceConfigSchema);
 
@@ -147,6 +234,10 @@ export const connectionTestResultSchema = z.strictObject({
   ok: z.boolean(),
   summary: z.string(),
   warnings: z.array(z.string()),
+  /** Servers: a host key that isn't trusted yet (first connection) or that changed since it was pinned. */
+  hostKey: z.strictObject({ fingerprint: hostKeyFingerprintSchema, changed: z.boolean() }).optional(),
+  /** Servers: log targets found on the machine, to choose from. */
+  discovered: z.array(logTargetSchema).optional(),
 });
 
 export type ConnectionTestResultDto = z.infer<typeof connectionTestResultSchema>;

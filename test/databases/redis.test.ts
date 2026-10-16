@@ -106,7 +106,15 @@ describe("Redis connector (real server)", () => {
       { ...source, secrets: { url: url.replace(PASSWORD, "Wrong-PW-123") } },
     ]);
     const opened = await redisConnector.open(
-      { projectId: "shop", environment: "staging", id: "x", name: "x", config: source.body },
+      {
+        projectId: "shop",
+        environment: "staging",
+        id: "x",
+        name: "x",
+        config: source.body,
+        hostKey: null,
+        logTargets: [],
+      },
       { url },
       { environment: "staging" },
     );

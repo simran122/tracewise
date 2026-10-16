@@ -115,6 +115,82 @@ describe("data sources", () => {
     expect(await secrets.get("sample-shop/local/orders-db/connectionString")).toBeNull();
   });
 
+  it("pins a server's host key and its log targets, audited, and a new address needs trusting again", async () => {
+    const { s, headers } = await start();
+    const settings = { host: "10.0.0.5", port: 22, username: "deploy" };
+    await s.http.inject({
+      method: "POST",
+      url: base,
+      headers,
+      payload: { name: "Web box", kind: "server", settings },
+    });
+    const fingerprint = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
+
+    const pinned = await s.http.inject({
+      method: "PUT",
+      url: `${base}/web-box/host-key`,
+      headers,
+      payload: { fingerprint },
+    });
+    expect(pinned.json<DataSourceDto>()).toMatchObject({ hostKey: fingerprint, logTargets: [] });
+    expect(
+      (
+        await s.http.inject({
+          method: "PUT",
+          url: `${base}/web-box/host-key`,
+          headers,
+          payload: { fingerprint: "nope" },
+        })
+      ).statusCode,
+    ).toBe(400);
+
+    const targets = [
+      { type: "docker", ref: "shop-api" },
+      { type: "file", ref: "/var/log/nginx/error.log" },
+    ];
+    const saved = await s.http.inject({
+      method: "PUT",
+      url: `${base}/web-box/log-targets`,
+      headers,
+      payload: { targets },
+    });
+    expect(saved.json<DataSourceDto>().logTargets).toEqual(targets);
+    const secretFile = await s.http.inject({
+      method: "PUT",
+      url: `${base}/web-box/log-targets`,
+      headers,
+      payload: { targets: [{ type: "file", ref: "/root/.ssh/id_rsa" }] },
+    });
+    expect(secretFile.statusCode).toBe(400);
+
+    // Renaming keeps the pin and targets; a new host drops the pin (targets stay: they're names on the box).
+    const renamed = await s.http.inject({
+      method: "PUT",
+      url: `${base}/web-box`,
+      headers,
+      payload: { name: "Web", kind: "server", settings },
+    });
+    expect(renamed.json<DataSourceDto>()).toMatchObject({ hostKey: fingerprint, logTargets: targets });
+    const moved = await s.http.inject({
+      method: "PUT",
+      url: `${base}/web-box`,
+      headers,
+      payload: { name: "Web", kind: "server", settings: { ...settings, host: "10.0.0.6" } },
+    });
+    expect(moved.json<DataSourceDto>()).toMatchObject({ hostKey: null, logTargets: targets });
+
+    const audit = s.database
+      .all(
+        "SELECT command, payload_json FROM audit_log",
+        z.object({ command: z.string(), payload_json: z.string() }),
+      )
+      .map((r) => `${r.command} ${r.payload_json}`)
+      .join("\n");
+    expect(audit).toContain(`dataSource.hostKey.pin`);
+    expect(audit).toContain(fingerprint);
+    expect(audit).toContain("docker:shop-api");
+  });
+
   it("needs a session and a real environment", async () => {
     const { s, headers } = await start();
     expect(

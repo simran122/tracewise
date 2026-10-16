@@ -10,6 +10,7 @@ import type { EnvironmentKind } from "../../../shared/constants.js";
 import {
   type ConnectionTestResultDto,
   type DataSourceDto,
+  type LogTarget,
   type SaveDataSourceRequest,
   connectionTestResultSchema,
   dataSourceDtoSchema,
@@ -101,3 +102,25 @@ export const useTestConnection = (
         method: "POST",
       }),
   });
+
+/** Trust the host key Test connection showed (servers). */
+export const usePinHostKey = (
+  projectId: string,
+): UseMutationResult<DataSourceDto, Error, SourceRef & { readonly fingerprint: string }> =>
+  useSourceMutation(projectId, ({ environment, id, fingerprint }) =>
+    request(`${sourcePath(projectId, environment, id)}/host-key`, dataSourceDtoSchema, {
+      method: "PUT",
+      body: { fingerprint },
+    }),
+  );
+
+/** Which logs agents may read on a server. */
+export const useSaveLogTargets = (
+  projectId: string,
+): UseMutationResult<DataSourceDto, Error, SourceRef & { readonly targets: readonly LogTarget[] }> =>
+  useSourceMutation(projectId, ({ environment, id, targets }) =>
+    request(`${sourcePath(projectId, environment, id)}/log-targets`, dataSourceDtoSchema, {
+      method: "PUT",
+      body: { targets },
+    }),
+  );

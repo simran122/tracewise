@@ -20,9 +20,7 @@ import { Pill } from "../../../shared/ui/Pill.js";
 import { SecretField } from "../../../shared/ui/SecretField.js";
 import { DataSourceDialog } from "./DataSourceDialog.js";
 import { summary } from "./fields.js";
-
-/** Kinds with a Test connection (servers arrive with SSH log support). */
-const TESTABLE: ReadonlySet<string> = new Set(["postgres", "mongodb", "redis", "coroot"]);
+import { HostKeyPrompt, LogTargetsPanel } from "./ServerAccess.js";
 
 const SourceCard = ({
   projectId,
@@ -50,20 +48,18 @@ const SourceCard = ({
         <Pill tone={source.ready ? "ok" : "warn"} dot>
           {source.ready ? "Ready" : "Needs credentials"}
         </Pill>
-        {TESTABLE.has(source.kind) ? (
-          <Button
-            variant="quiet"
-            size="sm"
-            icon="activity"
-            busy={test.isPending}
-            disabled={!source.ready}
-            onClick={() => {
-              test.mutate(ref);
-            }}
-          >
-            Test connection
-          </Button>
-        ) : null}
+        <Button
+          variant="quiet"
+          size="sm"
+          icon="activity"
+          busy={test.isPending}
+          disabled={!source.ready}
+          onClick={() => {
+            test.mutate(ref);
+          }}
+        >
+          Test connection
+        </Button>
         <Button variant="ghost" size="sm" icon="pencil" aria-label={`Edit ${source.name}`} onClick={onEdit} />
         <Button
           variant={confirming ? "danger" : "ghost"}
@@ -79,7 +75,22 @@ const SourceCard = ({
           {confirming ? "Remove" : undefined}
         </Button>
       </header>
-      {test.data || test.error ? (
+      {source.kind === "server" && source.hostKey ? (
+        <span className="muted host-key-trusted">
+          <Icon name="shield-check" size={14} /> Host key trusted · <code>{source.hostKey}</code>
+        </span>
+      ) : null}
+      {test.data?.hostKey ? (
+        <HostKeyPrompt
+          projectId={projectId}
+          source={source}
+          fingerprint={test.data.hostKey.fingerprint}
+          changed={test.data.hostKey.changed}
+          onTrusted={() => {
+            test.mutate(ref);
+          }}
+        />
+      ) : test.data || test.error ? (
         <div className="test-result" role="status">
           {test.data ? (
             <>
@@ -98,6 +109,9 @@ const SourceCard = ({
             <span className="test-fail">{errorText(test.error)}</span>
           )}
         </div>
+      ) : null}
+      {source.kind === "server" && source.hostKey ? (
+        <LogTargetsPanel projectId={projectId} source={source} discovered={test.data?.discovered ?? []} />
       ) : null}
       <div className="form-grid">
         {SECRET_FIELDS[source.kind].map((spec) => {

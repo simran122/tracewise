@@ -4,7 +4,8 @@ import {
   DATA_SOURCE_LABELS,
   type DataSourceConfig,
   type DataSourceKind,
-  SECRET_FIELDS,
+  type LogTarget,
+  hasRequiredSecrets,
 } from "../../../shared/schemas/data-source.js";
 import type { StoredDataSource } from "../../persistence/data-source-store.js";
 import type { DataTool } from "../data-tools.js";
@@ -21,6 +22,24 @@ export interface ConnectionTestResult {
   readonly summary: string;
   /** E.g. "this production user can write": read-only is still enforced, but a read-only user is safer. */
   readonly warnings: readonly string[];
+  /** Servers: a host key to confirm (first connection) or that changed. */
+  readonly hostKey?: { readonly fingerprint: string; readonly changed: boolean };
+  /** Servers: log targets found on the machine. */
+  readonly discovered?: readonly LogTarget[];
+}
+
+/** The server presented a host key you haven't trusted (or a different one): nothing was sent to it. */
+export class UntrustedHostKeyError extends Error {
+  constructor(
+    readonly fingerprint: string,
+    readonly changed: boolean,
+  ) {
+    super(
+      changed
+        ? `The server's host key changed (now ${fingerprint}). If the server was rebuilt, trust the new key; otherwise someone may be intercepting the connection.`
+        : `Confirm this server's host key before connecting: ${fingerprint}.`,
+    );
+  }
 }
 
 export interface ToolScope {
@@ -61,13 +80,7 @@ const settingsPii = (
 export const missingSecrets = (
   source: StoredDataSource,
   secrets: Readonly<Record<string, string>>,
-): boolean => {
-  const fields = SECRET_FIELDS[source.config.kind];
-  const required = fields.filter((f) => f.required);
-  return required.length > 0
-    ? required.some((f) => !secrets[f.field])
-    : !fields.some((f) => secrets[f.field]);
-};
+): boolean => !hasRequiredSecrets(source.config.kind, (field) => Boolean(secrets[field]));
 
 /**
  * Turns a connector's tools into agent tools: the agent names a source; the wrapper finds it in this run's

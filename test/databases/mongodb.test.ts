@@ -159,7 +159,15 @@ describe("MongoDB connector (real database)", () => {
       },
     ]);
     const opened = await mongodbConnector.open(
-      { projectId: "shop", environment: "staging", id: "x", name: "x", config: source("staging").body },
+      {
+        projectId: "shop",
+        environment: "staging",
+        id: "x",
+        name: "x",
+        config: source("staging").body,
+        hostKey: null,
+        logTargets: [],
+      },
       { connectionString: url },
       { environment: "staging" },
     );

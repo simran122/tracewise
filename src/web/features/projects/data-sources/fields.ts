@@ -38,4 +38,10 @@ export const summary = (config: DataSourceConfig): string =>
   (SUMMARIES[config.kind] as (settings: DataSourceConfig["settings"]) => string)(config.settings);
 
 /** Kinds whose results can contain personal data and get PII masking settings. */
-export const PII_KINDS: ReadonlySet<DataSourceKind> = new Set(["postgres", "mongodb", "redis", "coroot"]);
+export const PII_KINDS: ReadonlySet<DataSourceKind> = new Set([
+  "postgres",
+  "mongodb",
+  "redis",
+  "coroot",
+  "server",
+]);

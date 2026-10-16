@@ -1,5 +1,5 @@
 import type { EnvironmentKind } from "../../shared/constants.js";
-import type { DataSourceDto } from "../../shared/schemas/data-source.js";
+import { type DataSourceDto, type LogTarget, logTargetId } from "../../shared/schemas/data-source.js";
 import type { Command } from "../application/command-bus.js";
 import type { DataSourceService } from "./data-source-service.js";
 
@@ -67,5 +67,43 @@ export class RemoveDataSourceCommand implements Command<void> {
 
   execute(): Promise<void> {
     return this.service.remove(this.ref.projectId, this.ref.environment, this.ref.id);
+  }
+}
+
+/** Trusting a server's host key is a security decision: audited with the fingerprint. */
+export class PinHostKeyCommand implements Command<DataSourceDto> {
+  readonly name = "dataSource.hostKey.pin";
+
+  constructor(
+    private readonly service: DataSourceService,
+    private readonly ref: SourceRef,
+    private readonly fingerprint: string,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { ...this.ref, fingerprint: this.fingerprint };
+  }
+
+  execute(): DataSourceDto {
+    return this.service.pinHostKey(this.ref.projectId, this.ref.environment, this.ref.id, this.fingerprint);
+  }
+}
+
+/** Which logs agents may read on a server. */
+export class SaveLogTargetsCommand implements Command<DataSourceDto> {
+  readonly name = "dataSource.logTargets.save";
+
+  constructor(
+    private readonly service: DataSourceService,
+    private readonly ref: SourceRef,
+    private readonly targets: readonly LogTarget[],
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { ...this.ref, targets: this.targets.map(logTargetId) };
+  }
+
+  execute(): DataSourceDto {
+    return this.service.setLogTargets(this.ref.projectId, this.ref.environment, this.ref.id, this.targets);
   }
 }

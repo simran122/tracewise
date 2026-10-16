@@ -13,6 +13,7 @@ import { corootConnector } from "./data/connectors/coroot.js";
 import { mongodbConnector } from "./data/connectors/mongodb.js";
 import { postgresConnector } from "./data/connectors/postgres.js";
 import { redisConnector } from "./data/connectors/redis.js";
+import { serverConnector } from "./data/connectors/server.js";
 import { RunConnections } from "./data/run-connections.js";
 import { ConnectionTester } from "./data/connection-tester.js";
 import { DataSourceStore } from "./persistence/data-source-store.js";
@@ -298,6 +299,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       testerFor(mongodbConnector),
       testerFor(redisConnector),
       testerFor(corootConnector),
+      testerFor(serverConnector),
     ],
     dataSources,
   );
@@ -308,6 +310,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       ...connectorTools(mongodbConnector, connections),
       ...connectorTools(redisConnector, connections),
       ...connectorTools(corootConnector, connections),
+      ...connectorTools(serverConnector, connections),
     ],
     dataSources,
   );

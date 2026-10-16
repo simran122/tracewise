@@ -1022,3 +1022,80 @@ kbd {
 .test-warning {
   color: var(--warn);
 }
+
+// ---------- servers: host key + log targets ----------
+.host-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+
+  > span {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+  }
+}
+
+.host-key-fingerprint {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.host-key-trusted {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+
+  code {
+    overflow-wrap: anywhere;
+  }
+}
+
+.log-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.log-target-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  list-style: none;
+}
+
+.log-target {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
+
+  & + & {
+    border-top: 1px solid var(--hairline);
+  }
+}
+
+.log-target-ref {
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.log-target-add {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+
+  > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+}

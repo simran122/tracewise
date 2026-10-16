@@ -139,6 +139,15 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Servers: the SSH host key you trusted, and the log targets agents may read. Set by their own endpoints, so
+    // editing a source's settings never drops them.
+    version: 6,
+    sql: `
+      ALTER TABLE data_sources ADD COLUMN host_key TEXT;
+      ALTER TABLE data_sources ADD COLUMN log_targets_json TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

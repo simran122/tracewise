@@ -1,9 +1,12 @@
 import type { EnvironmentKind } from "../../shared/constants.js";
 import {
   type CredentialStatus,
+  type DataSourceConfig,
   type DataSourceDto,
+  type LogTarget,
   SECRET_FIELDS,
   type SaveDataSourceRequest,
+  hasRequiredSecrets,
 } from "../../shared/schemas/data-source.js";
 import { uniqueSlug } from "../../shared/slug.js";
 import { NotFoundError, ValidationError } from "../core/errors.js";
@@ -18,6 +21,12 @@ export interface ProjectLookup {
 /** Keychain account for one secret field: `<project>/<environment>/<source>/<field>`. */
 const account = (source: Pick<StoredDataSource, "projectId" | "environment" | "id">, field: string): string =>
   `${source.projectId}/${source.environment}/${source.id}/${field}`;
+
+/** A server's host key belongs to its address: a new host or port must be trusted again. */
+const sameAddress = (a: DataSourceConfig, b: DataSourceConfig): boolean =>
+  a.kind !== "server" ||
+  b.kind !== "server" ||
+  (a.settings.host === b.settings.host && a.settings.port === b.settings.port);
 
 /**
  * Data sources and their write-only credentials. Secrets go straight to the SecretStore (Keychain) and are only
@@ -47,7 +56,15 @@ export class DataSourceService {
     const id = uniqueSlug(input.name, taken);
     if (!id) throw new ValidationError("Use at least one letter or digit in the name.");
     const { name, ...config } = input;
-    const source: StoredDataSource = { projectId, environment, id, name, config };
+    const source: StoredDataSource = {
+      projectId,
+      environment,
+      id,
+      name,
+      config,
+      hostKey: null,
+      logTargets: [],
+    };
     this.store.save(source, this.clock.now());
     return this.toDto(source);
   }
@@ -61,9 +78,34 @@ export class DataSourceService {
     const existing = this.require(projectId, environment, id);
     if (existing.config.kind !== input.kind) throw new ValidationError("A data source's kind can't change.");
     const { name, ...config } = input;
-    const source: StoredDataSource = { ...existing, name, config };
+    const moved = !sameAddress(existing.config, config);
+    const source: StoredDataSource = { ...existing, name, config, hostKey: moved ? null : existing.hostKey };
     this.store.save(source, this.clock.now());
+    if (moved) this.store.setHostKey(source, null);
     return this.toDto(source);
+  }
+
+  /** You confirmed this fingerprint is your server's (shown by Test connection). */
+  pinHostKey(
+    projectId: string,
+    environment: EnvironmentKind,
+    id: string,
+    fingerprint: string,
+  ): DataSourceDto {
+    const source = this.requireServer(projectId, environment, id);
+    this.store.setHostKey(source, fingerprint);
+    return this.toDto({ ...source, hostKey: fingerprint });
+  }
+
+  setLogTargets(
+    projectId: string,
+    environment: EnvironmentKind,
+    id: string,
+    targets: readonly LogTarget[],
+  ): DataSourceDto {
+    const source = this.requireServer(projectId, environment, id);
+    this.store.setLogTargets(source, targets);
+    return this.toDto({ ...source, logTargets: targets });
   }
 
   async remove(projectId: string, environment: EnvironmentKind, id: string): Promise<void> {
@@ -127,18 +169,14 @@ export class DataSourceService {
       const updatedAt = this.store.credentialSavedAt(account(source, field));
       credentials[field] = { saved: updatedAt !== null, updatedAt };
     }
-    const required = fields.filter((f) => f.required);
-    // Servers need a key or a password; other kinds need every required field.
-    const ready =
-      required.length > 0
-        ? required.every((f) => credentials[f.field]?.saved)
-        : fields.some((f) => credentials[f.field]?.saved);
     return {
       id: source.id,
       name: source.name,
       environment: source.environment,
       credentials,
-      ready,
+      ready: hasRequiredSecrets(source.config.kind, (field) => credentials[field]?.saved ?? false),
+      hostKey: source.hostKey,
+      logTargets: [...source.logTargets],
       ...source.config,
     };
   }
@@ -157,6 +195,13 @@ export class DataSourceService {
   private require(projectId: string, environment: EnvironmentKind, id: string): StoredDataSource {
     const source = this.store.get(projectId, environment, id);
     if (!source) throw new NotFoundError(`No data source ${id} in ${environment}.`);
+    return source;
+  }
+
+  private requireServer(projectId: string, environment: EnvironmentKind, id: string): StoredDataSource {
+    const source = this.require(projectId, environment, id);
+    if (source.config.kind !== "server")
+      throw new ValidationError("Only servers have host keys and log targets.");
     return source;
   }
 

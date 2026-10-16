@@ -1,6 +1,11 @@
 import type { EnvironmentKind } from "../../shared/constants.js";
 import { DATA_SOURCE_LABELS, type DataSourceKind } from "../../shared/schemas/data-source.js";
-import { type ConnectionTestResult, type SourceTester, missingSecrets } from "./connectors/connector.js";
+import {
+  type ConnectionTestResult,
+  type SourceTester,
+  UntrustedHostKeyError,
+  missingSecrets,
+} from "./connectors/connector.js";
 import type { DataSourceService } from "./data-source-service.js";
 import { Redactor } from "./redactor.js";
 
@@ -24,7 +29,7 @@ export class ConnectionTester {
     if (!tester) {
       return {
         ok: false,
-        summary: `Testing ${DATA_SOURCE_LABELS[source.config.kind]} sources arrives with log support.`,
+        summary: `Testing ${DATA_SOURCE_LABELS[source.config.kind]} sources isn't supported yet.`,
         warnings: [],
       };
     }
@@ -36,6 +41,14 @@ export class ConnectionTester {
     try {
       return await tester.test(source, secrets, scope);
     } catch (error: unknown) {
+      if (error instanceof UntrustedHostKeyError) {
+        return {
+          ok: false,
+          summary: error.message,
+          warnings: [],
+          hostKey: { fingerprint: error.fingerprint, changed: error.changed },
+        };
+      }
       return {
         ok: false,
         summary: redactor.redact(error instanceof Error ? error.message : String(error)),
