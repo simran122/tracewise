@@ -1,0 +1,19 @@
+# debug-agent
+
+Personal, project-scoped debugging app that drives the headless Claude Code CLI (subscription auth) and produces an RCA per run. Plan: `docs/PLAN.md`. Spike findings: `docs/spikes.md`.
+
+## Rules
+
+- TypeScript strict, **no `any`**. External data enters as `unknown` and is parsed with zod at the boundary.
+- OOP: domain logic lives in classes behind interfaces. Constructor injection only. `src/server/container.ts` is the only place that instantiates collaborators.
+- Design patterns are mapped in PLAN §6. Extend a pattern (new class, new registry entry) instead of adding `switch`/`if` chains.
+- Lookup maps over 3+ branch conditionals.
+- DRY: shared zod schemas live in `src/shared` and are used by server, CLI, and web.
+- **Never** put secrets in argv, env, files, logs, events, or tool output (PLAN §9.5).
+- **Never** let agents write to Jira without an explicit user approval (PLAN §9.3).
+- Imports use `.js` suffixes (NodeNext ESM).
+
+## Commands
+
+- `npm run check` — typecheck + lint + tests (must be green before done)
+- `npm run cli -- --project <file> --env <kind> "<problem>"` — smoke RCA run

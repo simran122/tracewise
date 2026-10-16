@@ -1,0 +1,43 @@
+{
+  "name": "debug-agent",
+  "version": "0.1.0",
+  "description": "Personal project-scoped debugging agents with RCA, on Claude Code",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test:watch": "vitest",
+    "cli": "tsx src/cli/main.ts",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "server": "tsx src/server/main.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.301",
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@slack/bolt": "^5.1.0",
+    "fastify": "^5.12.7",
+    "fastify-type-provider-zod": "^7.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "concurrently": "^10.0.6",
+    "eslint": "^10.12.0",
+    "prettier": "^3.9.10",
+    "sass-embedded": "^1.105.2",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0",
+    "typescript-eslint": "^8.71.2",
+    "vite": "^8.3.4",
+    "vitest": "^5.0.5"
+  },
+  "private": true
+}
