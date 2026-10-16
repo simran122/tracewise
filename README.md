@@ -15,7 +15,7 @@ A personal debugging app that runs a team of Claude Code agents on your own proj
 | P0 | Spikes against the real Claude Code CLI | done |
 | P1 | RCA engine: triage → per-repo investigations → RCA | done |
 | P2 | Safety + server: permission chain, approvals, SQLite, HTTP API, live events, Lead messaging | done |
-| P3 | Dashboard (React) | next |
+| P3 | Dashboard (React): runs, conversation, RCA, approvals, projects, settings | in review |
 
 Full plan: [`docs/PLAN.md`](docs/PLAN.md) · spike findings: [`docs/spikes.md`](docs/spikes.md) · how agents work: [`docs/design/agent-teams.html`](docs/design/agent-teams.html)
 
@@ -28,16 +28,22 @@ Full plan: [`docs/PLAN.md`](docs/PLAN.md) · spike findings: [`docs/spikes.md`](
 
 ```bash
 npm install
-npm run check        # typecheck + lint + tests
+npm run check        # typecheck (server + web) + lint + tests + bundle budget
+npm run e2e          # browser tests (Playwright; fake Claude CLI, no subscription use)
 ```
 
 ## Run
 
-**Server** (local only, prints an access token):
+**Dashboard + server** (local only):
 
 ```bash
-npm run server
+npm run build        # builds the dashboard into dist/web
+npm run server       # prints http://127.0.0.1:4317/#token=…  (open it once; the token becomes a cookie)
 ```
+
+For UI work, `npm run dev` runs the server and Vite. Open `http://localhost:5173/#token=…` with the token the server printed; API calls are proxied to the server.
+
+**API** (same token):
 
 ```bash
 TOKEN=<printed token>

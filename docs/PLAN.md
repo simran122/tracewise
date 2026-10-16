@@ -4,6 +4,17 @@
 >
 > Progress:
 > - ✅ **P0 spikes** (`docs/spikes.md`)
+> - 🟡 **P3 dashboard** (built; waiting on the browser acceptance run with you + your UX review): `npm run check` (typecheck, lint incl. react-hooks 7 + jsx-a11y, **225 tests**, bundle budget) and `npm run e2e` (**6 Playwright tests**, fake Claude CLI) green.
+>   - **Server:** settings, chat with a live or finished run's Lead, SSE resume via `Last-Event-ID`, dashboard hosting with SPA fallback (missing files stay 404), sign-in link, RCA as Markdown (`/api/runs/:id/rca.md`), history filters on `GET /api/runs` (environment, status list, trigger), `trigger` in run summaries.
+>   - **Sandbox question (§14):** runs started without an answer wait in `awaitingSandboxChoice`; the Lead asks in chat with your last answer for the project pre-selected and a per-environment recommendation; Yes/No or `/sandbox on|off`. CLI runs fix it up front.
+>   - **Fixes found on the way:** production read-only enforced in the project schema; runs are registered before execution starts (early events were missed); SSE frames parsed in the right shape; a chat message no longer gets the agent-facing fallback.
+>   - **Web:** shell + rail, Overview, Runs (server-side filters, search, lanes per repo, Conversation / RCA / Evidence / Changes, approvals and sandbox cards inline, usage meter + limit in the header, copy RCA as Markdown), New run, Approvals, Projects + editor, Settings, ⌘K command palette, `n`, `g` + key, `?` shortcuts.
+>   - **Components from scratch (WAI-ARIA):** Select, Tabs, SegmentedControl, Switch, Dialog, Toast, fields, palette combobox. Libraries: Floating UI, TanStack Virtual, react-markdown + rehype-sanitize. Shiki deferred.
+>   - **Accessibility:** axe in component tests, and in the browser on every page in light and dark **including colour contrast**; light and dark tones retuned to WCAG AA.
+>   - **Bundle:** main chunk 123 kB gzip (budget 150 kB, checked by `npm run size`); the New run form and the palette load on demand.
+>   - **Projects:** ids are generated from names (unique, never typed; saved ids stay fixed); General holds the project and its repos. **App URLs belong to the project's environment**, each with a generic label ("Web app", "Admin panel", "API"), as many as needed; migration 3 converted the old per-repo URLs.
+>   - **Deviations:** global SCSS partials with flat hyphenated class names instead of CSS Modules; code-based routes.
+>   - **Moved:** Memory search to P4 (it needs the FTS5 index built there). Message reactions not built (no server concept for them yet).
 > - ✅ **P2 safety + server**: typecheck + lint + **197 tests** green.
 >   - **Real-run acceptance (Opus, subscription):** agents paused for approval, approved `node` reproductions ran, everything else was denied, and the RCA came back with **high** confidence and the correct root cause.
 >   - **Leak check:** a planted secret appeared **0** times in stored events and approvals; the agent refused to read it.
