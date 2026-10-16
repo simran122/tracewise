@@ -6,6 +6,10 @@
 >
 > Progress:
 > - ✅ **P0 spikes** (`docs/spikes.md`)
+> - 🟡 **P4 data sources** (in progress, milestones M1–M5; machines, fixes and skills follow as P4b)
+>   - ✅ **M1 foundation:** data sources per environment (PostgreSQL, MongoDB, Redis, Coroot, SSH server) in the project editor with write-only credential fields (Keychain; "Saved ✓ · updated …", Replace, Clear; audited without values); migration 5; `dbg-data` MCP bridge in every agent session with `data_sources_list`; every result redacted (exact secrets + credential shapes) and size-capped; leak checks on argv, env, MCP config, API responses and audit log.
+>   - **Design change vs §9.5 (2026-10-16):** secrets never leave the Tracewise server. `dbg-data` is a thin forwarder (like the approval bridge) that holds only the session token; the server reads the Keychain and runs every connector itself. Same guarantee (agents never see secrets) without the per-run socket, one-time tokens, or a second process holding credentials.
+>   - Next: M2 databases (PostgreSQL, MongoDB, Redis read-only tools, PII masking, Test connection) → M3 logs (Coroot + SSH) → M4 fix memory → M5 Chrome + acceptance.
 > - 🟡 **P3 dashboard** (built; waiting on the browser acceptance run with you + your UX review): `npm run check` (typecheck, lint incl. react-hooks 7 + jsx-a11y, **225 tests**, bundle budget) and `npm run e2e` (**6 Playwright tests**, fake Claude CLI) green.
 >   - **Server:** settings, chat with a live or finished run's Lead, SSE resume via `Last-Event-ID`, dashboard hosting with SPA fallback (missing files stay 404), sign-in link, RCA as Markdown (`/api/runs/:id/rca.md`), history filters on `GET /api/runs` (environment, status list, trigger), `trigger` in run summaries.
 >   - **Sandbox question (§14):** runs started without an answer wait in `awaitingSandboxChoice`; the Lead asks in chat with your last answer for the project pre-selected and a per-environment recommendation; Yes/No or `/sandbox on|off`. CLI runs fix it up front.
