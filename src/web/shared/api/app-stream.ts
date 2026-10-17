@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { z } from "zod";
 import type { RunEventDto } from "../../../shared/schemas/events.js";
 import { claudeStatusSchema } from "../../../shared/schemas/claude.js";
+import { InvalidationBatch } from "./invalidation-batch.js";
 import { queryKeys } from "./keys.js";
 
 const changeSchema = z.object({ runId: z.string(), type: z.string() });
@@ -31,9 +32,11 @@ const STALE: Readonly<Partial<Record<ChangeType, (runId: string) => readonly Que
  */
 export class AppStreamObserver {
   private readonly source: EventSource;
+  private readonly stale: InvalidationBatch;
   private connectedBefore = false;
 
   constructor(private readonly client: QueryClient) {
+    this.stale = new InvalidationBatch(client);
     this.source = new EventSource("/api/events");
     this.source.addEventListener("ready", this.onReady);
     this.source.addEventListener("change", this.onChange);
@@ -45,6 +48,7 @@ export class AppStreamObserver {
     this.source.removeEventListener("change", this.onChange);
     this.source.removeEventListener("claude", this.onClaude);
     this.source.close();
+    this.stale.dispose();
   }
 
   private readonly onReady = (): void => {
@@ -65,7 +69,7 @@ export class AppStreamObserver {
   };
 
   private refresh(keys: readonly QueryKey[]): void {
-    for (const key of keys) void this.client.invalidateQueries({ queryKey: key });
+    this.stale.add(keys);
   }
 }
 

@@ -1,15 +1,22 @@
 import { Link } from "@tanstack/react-router";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 import { agentMeta, userAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
-import { clockTime } from "../../shared/lib/format.js";
+import { clockTime, duration } from "../../shared/lib/format.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import type { IconName } from "../../shared/ui/icons.js";
 import { Markdown } from "../../shared/ui/Markdown.js";
 import { ApprovalCard } from "../approvals/ApprovalCard.js";
-import type { ChatItem, NoticeTone, StepStatus, ToolStep } from "./conversation.js";
-import { toolLabel } from "./conversation.js";
+import type {
+  ChatItem,
+  FindingStage,
+  HandoffPurpose,
+  NoticeTone,
+  StepStatus,
+  ToolStep,
+} from "./conversation.js";
+import { toolLabel, toolSummary } from "./conversation.js";
 import { SandboxCard } from "./SandboxCard.js";
 
 type Item<K extends ChatItem["kind"]> = Extract<ChatItem, { kind: K }>;
@@ -86,6 +93,11 @@ const StepLine = ({ step }: { readonly step: ToolStep }): ReactElement => {
         <span className="ellipsis">
           <b>{toolLabel(step.toolName)}</b> <span className="muted">→ {step.target}</span>
         </span>
+        {step.autoApproved ? (
+          <span className="step-auto" title="Approved automatically (Auto mode)">
+            auto-approved
+          </span>
+        ) : null}
       </button>
       {open ? (
         <pre className="step-detail">
@@ -97,20 +109,74 @@ const StepLine = ({ step }: { readonly step: ToolStep }): ReactElement => {
   );
 };
 
-const StepsRow = ({ item }: { readonly item: Item<"steps"> }): ReactElement => (
-  <div className="chat-group">
-    <Sender agent={item.agent} />
-    <ul className="bubble checklist" aria-label={`${agentMeta(item.agent).name} tool calls`}>
-      {item.steps.map((step) => (
-        <StepLine key={step.id} step={step} />
-      ))}
-    </ul>
-  </div>
-);
+const FAILED: ReadonlySet<StepStatus> = new Set(["error", "denied"]);
+
+/**
+ * A burst of tool calls is one line, like Claude Code: the step running now, or "Used 8 tools · Chrome ×7, Bash ×1"
+ * once they're done. Click to see each step.
+ */
+const StepsRow = ({ item }: { readonly item: Item<"steps"> }): ReactElement => {
+  const [open, setOpen] = useState(false);
+  const running = item.steps.findLast((step) => step.status === "running");
+  const failed = item.steps.filter((step) => FAILED.has(step.status)).length;
+  const count = item.steps.length;
+  const icon: IconName = running ? "loader-circle" : failed > 0 ? "triangle-alert" : "check";
+  return (
+    <div className="chat-group">
+      <Sender agent={item.agent} />
+      <div className="bubble checklist">
+        <button
+          type="button"
+          className="step"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          <Icon
+            name={icon}
+            size={15}
+            className={running ? "step-running spin" : failed > 0 ? "step-error" : "step-ok"}
+          />
+          <span className="ellipsis">
+            {running ? (
+              <>
+                <b>{toolLabel(running.toolName)}</b> <span className="muted">→ {running.target}</span>
+              </>
+            ) : (
+              <>
+                <b>{count === 1 ? "Used 1 tool" : `Used ${String(count)} tools`}</b>{" "}
+                <span className="muted">
+                  · {toolSummary(item.steps)}
+                  {failed > 0 ? ` · ${String(failed)} failed` : ""}
+                </span>
+              </>
+            )}
+          </span>
+          <Icon name={open ? "chevron-up" : "chevron-down"} size={14} className="muted" />
+        </button>
+        {open ? (
+          <ul className="step-list" aria-label={`${agentMeta(item.agent).name} tool calls`}>
+            {item.steps.map((step) => (
+              <StepLine key={step.id} step={step} />
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
+/** How each hand-off reads (lookup map). */
+const HANDOFF_LABEL: Readonly<Record<HandoffPurpose, string>> = {
+  investigate: "The Lead handed off to",
+  crossCheck: "The Lead asked for a cross-check from",
+  fix: "The Lead asked for the fix from",
+};
 
 const HandoffRow = ({ item }: { readonly item: Item<"handoff"> }): ReactElement => (
   <div className="handoff" role="separator" aria-label="Hand-off to specialists">
-    <span>The Lead handed off to</span>
+    <span>{HANDOFF_LABEL[item.purpose]}</span>
     {item.agents.map((a) => (
       <span key={a.repoId} className="handoff-agent" title={a.focus}>
         <AgentIcon agent={agentMeta(a.agent)} size={16} />
@@ -158,6 +224,46 @@ const RcaRow = ({ item, ctx }: { readonly item: Item<"rca">; readonly ctx: RowCo
   </div>
 );
 
+/** How each kind of early answer looks (lookup map). */
+const FINDING: Readonly<
+  Record<
+    FindingStage,
+    { readonly icon: IconName; readonly label: (agent: string) => string; readonly tone: string }
+  >
+> = {
+  likely: { icon: "lightbulb", label: () => "Likely cause · verifying", tone: "finding-likely" },
+  found: {
+    icon: "circle-check",
+    label: (agent) => `Found by ${agentMeta(agent).name}`,
+    tone: "finding-found",
+  },
+  clear: {
+    icon: "check",
+    label: (agent) => `${agentMeta(agent).name} found nothing wrong`,
+    tone: "finding-clear",
+  },
+};
+
+/** The answer as soon as it's known, before the full RCA: one short card. */
+const FindingRow = ({ item }: { readonly item: Item<"finding"> }): ReactElement => {
+  const view = FINDING[item.stage];
+  return (
+    <div className="chat-group">
+      <Sender agent={item.agent} />
+      <article className={cx("card", "finding-card", view.tone)} aria-label={view.label(item.agent)}>
+        <Icon name={view.icon} size={16} />
+        <span className="grow">
+          <span className="label">
+            {view.label(item.agent)} · {item.confidence} confidence
+          </span>
+          <span className="finding-statement">{item.statement}</span>
+          {item.location ? <code className="finding-location">{item.location}</code> : null}
+        </span>
+      </article>
+    </div>
+  );
+};
+
 const SandboxRow = ({
   item,
   ctx,
@@ -168,6 +274,29 @@ const SandboxRow = ({
   <div className="chat-group">
     <Sender agent="lead" />
     <SandboxCard item={item} runId={ctx.runId} />
+  </div>
+);
+
+/** Seconds since `since`, ticking: a quiet stretch shows as time passing, not as a frozen chat. */
+const Elapsed = ({ since }: { readonly since: string }): ReactElement => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, []);
+  return <span className="muted">{duration(Math.max(0, now - Date.parse(since)))}</span>;
+};
+
+const ActivityRow = ({ item }: { readonly item: Item<"activity"> }): ReactElement => (
+  <div className="activity" role="status">
+    <AgentIcon agent={agentMeta(item.agent)} size={16} working />
+    <b>{agentMeta(item.agent).name}</b>
+    <span>{item.doing}…</span>
+    <Elapsed since={item.since} />
   </div>
 );
 
@@ -199,7 +328,9 @@ const ROWS: {
   approval: ApprovalRow,
   sandbox: SandboxRow,
   rca: RcaRow,
+  finding: FindingRow,
   notice: NoticeRow,
+  activity: ActivityRow,
 };
 
 export const ChatRow = ({

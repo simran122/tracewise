@@ -19,6 +19,7 @@ import listChecks from "lucide-static/icons/list-checks.svg?url";
 import folder from "lucide-static/icons/folder.svg?url";
 import settings from "lucide-static/icons/settings.svg?url";
 import plus from "lucide-static/icons/plus.svg?url";
+import arrowDown from "lucide-static/icons/arrow-down.svg?url";
 import arrowUp from "lucide-static/icons/arrow-up.svg?url";
 import square from "lucide-static/icons/square.svg?url";
 import chevronDown from "lucide-static/icons/chevron-down.svg?url";
@@ -84,6 +85,7 @@ export const ICONS = {
   folder: folder,
   settings: settings,
   plus: plus,
+  "arrow-down": arrowDown,
   "arrow-up": arrowUp,
   square: square,
   "chevron-down": chevronDown,

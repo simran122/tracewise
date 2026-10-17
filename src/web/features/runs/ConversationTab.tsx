@@ -11,11 +11,11 @@ import {
   useSettings,
   useStopRun,
 } from "../../shared/api/queries.js";
-import { useRunEvents } from "../../shared/api/run-stream.js";
+import { useRunDrafts, useRunEvents } from "../../shared/api/run-stream.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
 import { RUN_MODES } from "../../../shared/constants.js";
 import { MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
-import { RUN_STATUS } from "../../shared/lib/status.js";
+import { RUN_STATUS, isLive } from "../../shared/lib/status.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { EmptyState } from "../../shared/ui/Panel.js";
 import { SegmentedControl, type SegmentOption } from "../../shared/ui/SegmentedControl.js";
@@ -31,6 +31,8 @@ import {
   type LocalNote,
   type NoticeTone,
   buildConversation,
+  currentActivity,
+  draftItems,
   withNotes,
 } from "./conversation.js";
 
@@ -48,6 +50,7 @@ const LaneLabel = ({ agent, name }: { readonly agent: string; readonly name: str
 
 export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElement => {
   const events = useRunEvents(run.id);
+  const drafts = useRunDrafts(run.id);
   const timeZone = useSettings().data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const send = useSendMessage(run.id);
   const stop = useStopRun();
@@ -72,8 +75,18 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const fail = (error: unknown): void => {
     say(errorText(error), "err");
   };
+  // Who is working now goes last, so a quiet stretch (thinking, writing findings) never looks stuck.
+  const working = isLive(run.status) ? currentActivity(events) : [];
+  const activity: ChatItem[] = working.map(({ lane: activityLane, ...rest }) => ({
+    kind: "activity",
+    id: `activity-${activityLane}`,
+    lane: activityLane,
+    ...rest,
+  }));
+  // Text still being written shows as it streams in, before the activity line (like Claude Code).
+  const visible = [...items, ...draftItems(drafts, working), ...activity];
   const inLane =
-    lane === ALL_LANES ? items : items.filter((item) => item.lane === lane || item.lane === EVERY_LANE);
+    lane === ALL_LANES ? visible : visible.filter((item) => item.lane === lane || item.lane === EVERY_LANE);
   const rows = send.isPending ? [...inLane, TYPING] : inLane;
   const lanes: SegmentOption<string>[] = [
     { value: ALL_LANES, label: "All" },

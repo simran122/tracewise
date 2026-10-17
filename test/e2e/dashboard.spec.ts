@@ -1,4 +1,6 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { TEST_USER } from "../support/auth.js";
@@ -10,6 +12,37 @@ import { sampleRca } from "../support/samples.js";
 
 const AXE = fileURLToPath(import.meta.resolve("axe-core/axe.min.js"));
 const AXE_RUN = `axe.run(document).then((r) => r.violations.map((v) => v.id + ": " + v.nodes.map((n) => JSON.stringify(n.target)).join(" ")))`;
+
+/**
+ * Runs in the page: after layout and just before paint, every frame (a ResizeObserver on a probe resized each frame),
+ * records how far any chat row runs into the next one. A row painted at its estimated height overlaps the row below:
+ * that's the flicker. Installed once the chat list exists, so it runs after the list's own ResizeObserver in each
+ * frame and sees what is actually painted.
+ */
+const OVERLAP_SAMPLER = `
+  window.overlaps = [];
+  {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;left:0;top:0;height:1px;visibility:hidden";
+    document.body.append(probe);
+    new ResizeObserver(() => {
+      const rows = [...document.querySelectorAll('[aria-label="Conversation"] .virtual-row')]
+        .map((row) => row.getBoundingClientRect())
+        .sort((a, b) => a.top - b.top);
+      for (let i = 0; i + 1 < rows.length; i++) {
+        const overlap = rows[i].bottom - rows[i + 1].top;
+        if (overlap > 1) window.overlaps.push(Math.round(overlap));
+      }
+    }).observe(probe);
+    let width = 1;
+    const tick = () => {
+      width = width === 1 ? 2 : 1;
+      probe.style.width = width + "px";
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+`;
 
 const signIn = async (page: Page): Promise<void> => {
   await page.goto("/");
@@ -113,6 +146,94 @@ test("asks about the sandbox, waits for approval, and delivers the RCA; then the
 
   await page.getByRole("tab", { name: /Evidence/ }).click();
   await expect(page.getByText(/\d+ items/)).toBeVisible();
+});
+
+test("the chat never paints rows on top of each other while messages arrive", async ({ page }) => {
+  // Bursts like a real run's (P4d): text, tool calls and tall approval cards tens of milliseconds apart, while the
+  // chat follows the bottom. That's when rows were painted at their estimated height (the flicker you saw).
+  const at = "2026-10-17T11:18:20.000Z";
+  const base = { runId: "burst", at, phase: "triage" } as const;
+  // A live session: its "working" row trails the chat, under each new message (as in your run).
+  const burst: Record<string, unknown>[] = [
+    { ...base, type: "sessionStarted", sessionId: "s1", model: "opus", cwd: "/repos/shop-web" },
+    { ...base, type: "agentText", text: "Starting." },
+  ];
+  for (let i = 0; i < 18; i++) {
+    burst.push({
+      ...base,
+      type: "agentText",
+      text: `Step ${String(i)}: checking the quote request and the API response.`,
+    });
+    burst.push({
+      ...base,
+      type: "toolCall",
+      toolUseId: `t${String(i)}`,
+      toolName: "Bash",
+      input: { command: `node repro-${String(i)}.js` },
+    });
+    burst.push({
+      ...base,
+      type: "approvalRequested",
+      approvalId: `a${String(i)}`,
+      toolName: "Bash",
+      input: { command: `node repro-${String(i)}.js`, description: "Reproduce the crash" },
+      reason: "Bash is outside the read-only list.",
+      toolUseId: null,
+    });
+    burst.push({
+      ...base,
+      type: "approvalResolved",
+      approvalId: `a${String(i)}`,
+      decision: "approved",
+      note: null,
+    });
+  }
+  const stream = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    burst.forEach((event, index) => {
+      setTimeout(
+        () => {
+          response.write(`id: ${String(index + 1)}\nevent: run-event\ndata: ${JSON.stringify(event)}\n\n`);
+        },
+        // The first two open the chat; the burst starts once the sampler is in.
+        index < 2 ? 200 : 1500 + index * 40,
+      );
+    });
+  });
+  await new Promise<void>((resolve) => stream.listen(0, "127.0.0.1", resolve));
+  const { port } = stream.address() as AddressInfo;
+
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await signIn(page);
+  await startRun(page, "Overlap check on the cart");
+  // The same answer as the run before, so the next test still finds it pre-selected.
+  await conversation(page)
+    .getByRole("article", { name: "Sandbox question" })
+    .getByRole("button", { name: "Yes, use the sandbox" })
+    .click();
+  await conversation(page)
+    .getByRole("article", { name: "Approval for Bash" })
+    .getByRole("button", { name: "Approve" })
+    .click();
+  await expect(conversation(page).getByRole("link", { name: "Open the RCA" })).toBeVisible();
+  const runUrl = page.url();
+
+  // The same run page, shown as still running, with its event stream replaced by the burst.
+  await page.route(/\/api\/runs\/[^/]+\/events/, (route) =>
+    route.continue({ url: `http://127.0.0.1:${String(port)}/` }),
+  );
+  await page.route(/\/api\/runs\/[^/?]+(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const detail = z.looseObject({}).parse(await response.json());
+    await route.fulfill({ response, json: { ...detail, status: "triage" } });
+  });
+  await page.goto(runUrl);
+  await expect(conversation(page).getByText("Starting.")).toBeVisible();
+  await page.evaluate(OVERLAP_SAMPLER);
+  await expect(conversation(page).getByText("Step 17: checking")).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  stream.close();
+  expect(await page.evaluate("window.overlaps")).toEqual([]);
 });
 
 test("a denied action tells the agent why and the run still finishes", async ({ page }) => {

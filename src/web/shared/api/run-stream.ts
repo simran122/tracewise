@@ -1,6 +1,13 @@
 import { type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { type RunEventDto, type StoredRunEvent, runEventDtoSchema } from "../../../shared/schemas/events.js";
+import {
+  type RunEventDto,
+  type StoredRunEvent,
+  type TextDraft,
+  runEventDtoSchema,
+  textDraftSchema,
+} from "../../../shared/schemas/events.js";
+import { InvalidationBatch } from "./invalidation-batch.js";
 import { queryKeys } from "./keys.js";
 
 type EventType = RunEventDto["type"];
@@ -25,19 +32,24 @@ const INVALIDATES: Readonly<Partial<Record<EventType, (runId: string) => readonl
  */
 export class RunStreamObserver {
   private readonly source: EventSource;
+  private readonly stale: InvalidationBatch;
 
   constructor(
     private readonly client: QueryClient,
     private readonly runId: string,
   ) {
+    this.stale = new InvalidationBatch(client);
     const after = this.events().at(-1)?.seq ?? 0;
     this.source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events?after=${after}`);
     this.source.addEventListener("run-event", this.onEvent);
+    this.source.addEventListener("draft", this.onDraft);
   }
 
   close(): void {
     this.source.removeEventListener("run-event", this.onEvent);
+    this.source.removeEventListener("draft", this.onDraft);
     this.source.close();
+    this.stale.dispose();
   }
 
   /** Wire format: `id:` carries the sequence number, `data:` the event. */
@@ -54,9 +66,22 @@ export class RunStreamObserver {
       ...current,
       { seq, event: parsed.data },
     ]);
-    for (const key of INVALIDATES[parsed.data.type]?.(this.runId) ?? []) {
-      void this.client.invalidateQueries({ queryKey: key });
-    }
+    this.stale.add(INVALIDATES[parsed.data.type]?.(this.runId) ?? []);
+  };
+
+  /** Text still being written, one per lane; an empty text means it's finished (the stored message follows). */
+  private readonly onDraft = (message: MessageEvent<string>): void => {
+    const parsed = textDraftSchema.safeParse(JSON.parse(message.data));
+    if (!parsed.success) return;
+    const draft = parsed.data;
+    const key = `${draft.phase}/${draft.repoId ?? ""}`;
+    this.client.setQueryData<Readonly<Record<string, TextDraft>>>(
+      queryKeys.runDrafts(this.runId),
+      (current = {}) =>
+        draft.text === ""
+          ? Object.fromEntries(Object.entries(current).filter(([lane]) => lane !== key))
+          : { ...current, [key]: draft },
+    );
   };
 
   private events(): StoredRunEvent[] {
@@ -91,4 +116,19 @@ export const useRunEvents = (runId: string): readonly StoredRunEvent[] => {
     gcTime: 5 * 60_000,
   });
   return data ?? [];
+};
+
+const NO_DRAFTS: Readonly<Record<string, TextDraft>> = {};
+
+/** Text the run's agents are writing right now (live; empty when nobody is mid-message). */
+export const useRunDrafts = (runId: string): readonly TextDraft[] => {
+  const client = useQueryClient();
+  useEffect(() => acquire(client, runId), [client, runId]);
+  const { data } = useQuery<Readonly<Record<string, TextDraft>>>({
+    queryKey: queryKeys.runDrafts(runId),
+    queryFn: () =>
+      client.getQueryData<Readonly<Record<string, TextDraft>>>(queryKeys.runDrafts(runId)) ?? NO_DRAFTS,
+    staleTime: Infinity,
+  });
+  return Object.values(data ?? NO_DRAFTS);
 };

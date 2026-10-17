@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunEventDto, StoredRunEvent } from "../../../shared/schemas/events.js";
-import { buildConversation, withNotes } from "./conversation.js";
+import { buildConversation, currentActivity, toolSummary, toolTarget, withNotes } from "./conversation.js";
 
 const AT = "2026-10-16T10:00:00.000Z";
 /** Omit distributed over the union, so each event type keeps its own fields. */
@@ -161,7 +161,7 @@ describe("withNotes", () => {
     expect(items[1]).toMatchObject({ agent: "dbg-frontend-debugger" });
     expect(items[2]).toMatchObject({
       tone: "warn",
-      text: "Partly fixed shop-web (2 files): Renamed; lint still fails",
+      text: "Partly fixed shop-web (2 files). Details in Changes.",
     });
   });
 
@@ -183,5 +183,278 @@ describe("withNotes", () => {
       "n-c",
     ]);
     expect(merged[1]).toMatchObject({ kind: "notice", tone: "run", lane: "*" });
+  });
+});
+
+const investigate = (repoId: string): StoredRunEvent =>
+  ev({
+    type: "investigationStarted",
+    phase: "repoInvestigation",
+    repoId,
+    specialist: "dbg-api-debugger",
+    focus: "contract",
+  });
+
+describe("Auto mode and cross-checks in the chat", () => {
+  it("shows an Auto approval as a mark on its tool step, not as a card", () => {
+    const items = buildConversation([
+      ev({
+        type: "toolCall",
+        phase: "triage",
+        toolUseId: "t1",
+        toolName: "Bash",
+        input: { command: "node repro.js" },
+      }),
+      ev({
+        type: "approvalRequested",
+        phase: "triage",
+        approvalId: "a1",
+        toolName: "Bash",
+        input: { command: "node repro.js" },
+        reason: "Bash is outside the read-only list.",
+        toolUseId: "t1",
+      }),
+      ev({
+        type: "approvalResolved",
+        phase: "triage",
+        approvalId: "a1",
+        decision: "approved",
+        note: null,
+        via: "auto",
+      }),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual(["steps"]);
+    expect(items[0]).toMatchObject({ steps: [{ id: "t1", autoApproved: true }] });
+  });
+
+  it("keeps the card when you decided it, or for older events that don't say who did", () => {
+    const requested = ev({
+      type: "approvalRequested",
+      phase: "triage",
+      approvalId: "a2",
+      toolName: "Bash",
+      input: { command: "npm test" },
+      reason: "Bash is outside the read-only list.",
+      toolUseId: null,
+    });
+    const items = buildConversation([
+      requested,
+      ev({ type: "approvalResolved", phase: "triage", approvalId: "a2", decision: "approved", note: null }),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual(["approval"]);
+  });
+
+  it("labels the second hand-off to a repo as the cross-check round", () => {
+    const items = buildConversation([
+      investigate("shop-api"),
+      ev({ type: "investigationCompleted", phase: "repoInvestigation", repoId: "shop-api", summary: "done" }),
+      investigate("shop-api"),
+    ]);
+    expect(items.map((item) => (item.kind === "handoff" ? item.purpose : item.kind))).toEqual([
+      "investigate",
+      "crossCheck",
+    ]);
+  });
+});
+
+describe("currentActivity", () => {
+  const at = (iso: string, stored: StoredRunEvent): StoredRunEvent => ({
+    ...stored,
+    event: { ...stored.event, at: iso },
+  });
+
+  it("says who is working on what, so quiet stretches never look stuck", () => {
+    const activity = currentActivity([
+      investigate("shop-web"),
+      ev({
+        type: "sessionStarted",
+        phase: "repoInvestigation",
+        repoId: "shop-web",
+        sessionId: "s1",
+        model: "opus",
+        cwd: "/w",
+      }),
+      at(
+        "2026-10-16T10:01:00.000Z",
+        ev({
+          type: "toolCall",
+          phase: "repoInvestigation",
+          repoId: "shop-web",
+          toolUseId: "t1",
+          toolName: "StructuredOutput",
+          input: {},
+        }),
+      ),
+      ev({ type: "sessionStarted", phase: "rcaSynthesis", sessionId: "s2", model: "opus", cwd: "/w" }),
+    ]);
+    expect(activity).toEqual([
+      {
+        lane: "shop-web",
+        agent: "dbg-api-debugger",
+        doing: "Writing findings",
+        since: "2026-10-16T10:01:00.000Z",
+      },
+      { lane: "lead", agent: "dbg-triage", doing: "Writing the RCA", since: AT },
+    ]);
+  });
+
+  it("goes back to the tool after an approval, and stays until the lane's work is over", () => {
+    const events = [
+      ev({ type: "sessionStarted", phase: "triage", sessionId: "s1", model: "opus", cwd: "/w" }),
+      ev({ type: "toolCall", phase: "triage", toolUseId: "t1", toolName: "Bash", input: { command: "ls" } }),
+      ev({
+        type: "approvalRequested",
+        phase: "triage",
+        approvalId: "a1",
+        toolName: "Bash",
+        input: { command: "ls" },
+        reason: "r",
+        toolUseId: "t1",
+      }),
+    ];
+    expect(currentActivity(events)[0]?.doing).toBe("Waiting for your approval");
+    const resolved = [
+      ...events,
+      ev({
+        type: "approvalResolved",
+        phase: "triage",
+        approvalId: "a1",
+        decision: "approved",
+        note: null,
+        via: "auto",
+      }),
+    ];
+    expect(currentActivity(resolved)[0]?.doing).toBe("Running Bash");
+    // A finished session alone keeps the row (it's often resumed at once): no jump in the chat.
+    const finished = [
+      ...resolved,
+      ev({
+        type: "sessionCompleted",
+        phase: "triage",
+        sessionId: "s1",
+        numTurns: 2,
+        isError: false,
+        durationMs: 9,
+      }),
+    ];
+    expect(currentActivity(finished)).toHaveLength(1);
+    // The next phase starting ends the Lead's triage work.
+    expect(
+      currentActivity([...finished, ev({ type: "status", phase: "run", status: "repoInvestigation" })]),
+    ).toEqual([]);
+  });
+
+  it("keeps a specialist's row across a resumed session, and drops it when its findings are in", () => {
+    const events = [
+      investigate("shop-web"),
+      ev({
+        type: "sessionStarted",
+        phase: "repoInvestigation",
+        repoId: "shop-web",
+        sessionId: "s1",
+        model: "o",
+        cwd: "/w",
+      }),
+      ev({
+        type: "sessionCompleted",
+        phase: "repoInvestigation",
+        repoId: "shop-web",
+        sessionId: "s1",
+        numTurns: 9,
+        isError: false,
+        durationMs: 9,
+      }),
+    ];
+    expect(currentActivity(events).map((a) => a.lane)).toEqual(["shop-web"]);
+    const done = ev({
+      type: "investigationCompleted",
+      phase: "repoInvestigation",
+      repoId: "shop-web",
+      summary: "…",
+    });
+    expect(currentActivity([...events, done])).toEqual([]);
+  });
+});
+
+describe("tool calls in the chat", () => {
+  const call = (toolUseId: string, toolName: string, input: Record<string, unknown>): StoredRunEvent =>
+    ev({ type: "toolCall", phase: "repoInvestigation", repoId: "shop-web", toolUseId, toolName, input });
+
+  it("leaves out plumbing and names browser steps by what they're about", () => {
+    const items = buildConversation([
+      call("t1", "ToolSearch", { query: "select:navigate" }),
+      call("t2", "mcp__claude-in-chrome__tabs_context_mcp", {}),
+      call("t3", "mcp__claude-in-chrome__navigate", { tabId: 17, url: "http://localhost:5180/" }),
+      call("t4", "mcp__claude-in-chrome__read_console_messages", { tabId: 17, onlyErrors: true }),
+      call("t5", "Bash", { command: "node repro.js" }),
+      call("t6", "mcp__claude-in-chrome__tabs_close_mcp", { tabId: 17 }),
+    ]);
+    expect(items).toHaveLength(1);
+    const steps = items[0]?.kind === "steps" ? items[0].steps : [];
+    expect(steps.map((step) => [step.toolName.split("__").at(-1), step.target])).toEqual([
+      ["navigate", "http://localhost:5180/"],
+      ["read_console_messages", "errors"],
+      ["Bash", "node repro.js"],
+    ]);
+    expect(toolSummary(steps)).toBe("Chrome ×2, Bash");
+  });
+
+  it("drops ids that mean nothing to you from unknown tools", () => {
+    expect(toolTarget("mcp__claude-in-chrome__upload_image", { tabId: 3, ref: "img" })).toBe('{"ref":"img"}');
+  });
+});
+
+describe("answers before the RCA", () => {
+  it("shows triage's likely cause, then each specialist's conclusion in its lane", () => {
+    const items = buildConversation([
+      ev({
+        type: "likelyCause",
+        phase: "triage",
+        cause: {
+          statement: "shop-web sends quantity",
+          location: "shop-web:src/api/quote.js:6",
+          confidence: "medium",
+        },
+      }),
+      investigate("shop-web"),
+      investigate("shop-api"),
+      ev({
+        type: "investigationCompleted",
+        phase: "repoInvestigation",
+        repoId: "shop-web",
+        summary: "…",
+        rootCause: {
+          location: "shop-web:src/api/quote.js:6",
+          mechanism: "Sends quantity; the API reads qty",
+        },
+        confidence: "high",
+      }),
+      ev({
+        type: "investigationCompleted",
+        phase: "repoInvestigation",
+        repoId: "shop-api",
+        summary: "…",
+        rootCause: null,
+        confidence: "medium",
+      }),
+    ]);
+    const findings = items.flatMap((item) => (item.kind === "finding" ? [item] : []));
+    expect(findings.map((f) => [f.lane, f.stage, f.location, f.confidence])).toEqual([
+      ["lead", "likely", "shop-web:src/api/quote.js:6", "medium"],
+      ["shop-web", "found", "shop-web:src/api/quote.js:6", "high"],
+      ["shop-api", "clear", null, "medium"],
+    ]);
+    expect(findings[1]).toMatchObject({
+      agent: "dbg-api-debugger",
+      statement: "Sends quantity; the API reads qty",
+    });
+  });
+
+  it("shows nothing extra for a finished investigation stored before conclusions were recorded", () => {
+    const items = buildConversation([
+      investigate("shop-web"),
+      ev({ type: "investigationCompleted", phase: "repoInvestigation", repoId: "shop-web", summary: "old" }),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual(["handoff"]);
   });
 });

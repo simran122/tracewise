@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppStreamObserver } from "./app-stream.js";
 import { queryKeys } from "./keys.js";
 
@@ -30,9 +30,19 @@ class FakeEventSource {
   }
 }
 
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+/** Lists refresh a moment after a change, once per burst. */
+const settle = (): void => {
+  vi.advanceTimersByTime(150);
+};
 
 describe("AppStreamObserver", () => {
   it("refreshes only what a change affects, and everything after a reconnect", () => {
@@ -45,9 +55,11 @@ describe("AppStreamObserver", () => {
 
     // First connect: the page just loaded these lists, so nothing is refetched.
     source?.emit("ready", {});
+    settle();
     expect(invalidate).not.toHaveBeenCalled();
     // Reconnect (woke from sleep, server restarted): refresh once to catch anything missed.
     source?.emit("ready", {});
+    settle();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       queryKeys.runs(),
       queryKeys.approvals(),
@@ -56,10 +68,12 @@ describe("AppStreamObserver", () => {
 
     invalidate.mockClear();
     source?.emit("change", { runId: "r1", type: "approvalRequested" });
+    settle();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([queryKeys.approvals()]);
 
     invalidate.mockClear();
     source?.emit("change", { runId: "r1", type: "status" });
+    settle();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       queryKeys.runs(),
       queryKeys.run("r1"),
@@ -67,7 +81,23 @@ describe("AppStreamObserver", () => {
 
     invalidate.mockClear();
     source?.emit("change", { runId: "r1", type: "agentText" });
+    settle();
     expect(invalidate).not.toHaveBeenCalled();
+    observer.close();
+  });
+
+  it("refreshes a list once for a burst of changes (Auto mode asks and approves at once)", () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const observer = new AppStreamObserver(client);
+    for (const type of ["approvalRequested", "approvalResolved", "approvalRequested", "approvalResolved"])
+      FakeEventSource.last?.emit("change", { runId: "r1", type });
+    settle();
+    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+      queryKeys.approvals(),
+      queryKeys.run("r1"),
+    ]);
     observer.close();
   });
 

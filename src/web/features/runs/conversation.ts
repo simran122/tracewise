@@ -1,6 +1,11 @@
-import { TRIAGE_AGENT_NAME } from "../../../shared/constants.js";
+import { type ConfidenceLevel, TRIAGE_AGENT_NAME } from "../../../shared/constants.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
-import type { ApprovalDecisionDto, RunEventDto, StoredRunEvent } from "../../../shared/schemas/events.js";
+import type {
+  ApprovalDecisionDto,
+  RunEventDto,
+  StoredRunEvent,
+  TextDraft,
+} from "../../../shared/schemas/events.js";
 
 /** One row of the Conversation tab, derived from the run's event stream. */
 export type ChatItemBody =
@@ -19,7 +24,12 @@ export type ChatItemBody =
       readonly agent: string;
       readonly steps: readonly ToolStep[];
     }
-  | { readonly kind: "handoff"; readonly id: string; readonly agents: readonly HandoffAgent[] }
+  | {
+      readonly kind: "handoff";
+      readonly id: string;
+      readonly purpose: HandoffPurpose;
+      readonly agents: readonly HandoffAgent[];
+    }
   | {
       readonly kind: "approval";
       readonly id: string;
@@ -40,6 +50,16 @@ export type ChatItemBody =
       readonly chosen: boolean | null;
     }
   | { readonly kind: "rca"; readonly id: string; readonly title: string }
+  | {
+      readonly kind: "finding";
+      readonly id: string;
+      readonly agent: string;
+      readonly stage: FindingStage;
+      readonly statement: string;
+      readonly location: string | null;
+      readonly confidence: ConfidenceLevel;
+    }
+  | ({ readonly kind: "activity"; readonly id: string } & Omit<Activity, "lane">)
   | { readonly kind: "notice"; readonly id: string; readonly tone: NoticeTone; readonly text: string };
 
 /**
@@ -80,7 +100,18 @@ export interface ToolStep {
   readonly input: Readonly<Record<string, unknown>>;
   readonly status: StepStatus;
   readonly result: string | null;
+  /** Approved without asking because the run is in Auto mode (shown on the step, not as a card). */
+  readonly autoApproved: boolean;
 }
+
+/**
+ * An answer before the RCA: triage's likely cause (being verified), or what a specialist concluded in its repo — the
+ * root cause it found there, or that it found nothing wrong.
+ */
+export type FindingStage = "likely" | "found" | "clear";
+
+/** Why the Lead hands repos to their specialists: the first look, the cross-check round, or the fix. */
+export type HandoffPurpose = "investigate" | "crossCheck" | "fix";
 
 export interface HandoffAgent {
   readonly agent: string;
@@ -90,29 +121,72 @@ export interface HandoffAgent {
 
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
-/** What a tool call is about, in one line (lookup map; unknown tools fall back to compact JSON). */
-const TARGETS: Readonly<Record<string, (input: Readonly<Record<string, unknown>>) => string | null>> = {
-  Bash: (input) => str(input["command"]),
-  Read: (input) => str(input["file_path"]),
-  Edit: (input) => str(input["file_path"]),
-  Write: (input) => str(input["file_path"]),
-  Grep: (input) => str(input["pattern"]),
-  Glob: (input) => str(input["pattern"]),
-  WebFetch: (input) => str(input["url"]),
-  WebSearch: (input) => str(input["query"]),
+type Input = Readonly<Record<string, unknown>>;
+
+const CHROME = "mcp__claude-in-chrome__";
+
+/** How each tool reads in the chat: a short name and what it's about (lookup map). */
+const TOOLS: Readonly<
+  Record<string, { readonly label: string; readonly target: (input: Input) => string | null }>
+> = {
+  Bash: { label: "Bash", target: (input) => str(input["command"]) },
+  Read: { label: "Read", target: (input) => str(input["file_path"]) },
+  Edit: { label: "Edit", target: (input) => str(input["file_path"]) },
+  Write: { label: "Write", target: (input) => str(input["file_path"]) },
+  Grep: { label: "Search", target: (input) => str(input["pattern"]) },
+  Glob: { label: "Find files", target: (input) => str(input["pattern"]) },
+  WebFetch: { label: "Fetch", target: (input) => str(input["url"]) },
+  WebSearch: { label: "Web search", target: (input) => str(input["query"]) },
+  [`${CHROME}navigate`]: { label: "Open page", target: (input) => str(input["url"]) },
+  [`${CHROME}read_console_messages`]: {
+    label: "Console",
+    target: (input) => (input["onlyErrors"] === true ? "errors" : "messages"),
+  },
+  [`${CHROME}read_network_requests`]: {
+    label: "Network",
+    target: (input) => str(input["urlPattern"]) ?? "requests",
+  },
+  [`${CHROME}javascript_tool`]: { label: "Run in page", target: (input) => str(input["text"]) },
+  [`${CHROME}get_page_text`]: { label: "Read page", target: () => "page text" },
+  [`${CHROME}read_page`]: { label: "Read page", target: () => "page structure" },
+  [`${CHROME}find`]: { label: "Find on page", target: (input) => str(input["query"]) },
+  [`${CHROME}computer`]: { label: "Use page", target: (input) => str(input["action"]) },
+  [`${CHROME}form_input`]: { label: "Fill field", target: (input) => str(input["ref"]) },
 };
 
 /**
- * The CLI's own plumbing, not work you need to follow: `StructuredOutput` is how a phase returns its schema-checked
- * result (triage plan, findings, RCA), which already shows as the hand-off, the RCA card and the RCA tab.
+ * Plumbing, not work you need to follow: `StructuredOutput` returns a phase's schema-checked result (it shows as the
+ * hand-off, the RCA card and the RCA tab); the rest load tools, manage browser tabs, or carry messages that already
+ * show as chat bubbles.
  */
-const HIDDEN_TOOLS: ReadonlySet<string> = new Set(["StructuredOutput"]);
+const HIDDEN_TOOLS: ReadonlySet<string> = new Set([
+  "StructuredOutput",
+  "ToolSearch",
+  `${CHROME}tabs_context_mcp`,
+  `${CHROME}tabs_create_mcp`,
+  `${CHROME}tabs_close_mcp`,
+  "mcp__dbg-bridge__ask_lead",
+  "mcp__dbg-bridge__check_lead_messages",
+]);
 
-export const toolTarget = (toolName: string, input: Readonly<Record<string, unknown>>): string =>
-  TARGETS[toolName]?.(input) ?? JSON.stringify(input).slice(0, 140);
+/** Unknown tools: their input without ids that mean nothing to you. */
+const compactInput = (input: Input): string =>
+  JSON.stringify(Object.fromEntries(Object.entries(input).filter(([key]) => key !== "tabId"))).slice(0, 140);
 
-/** Short tool label: `mcp__dbg-lead__ask_lead` → `ask_lead`. */
-export const toolLabel = (toolName: string): string => toolName.split("__").at(-1) ?? toolName;
+export const toolTarget = (toolName: string, input: Input): string =>
+  TOOLS[toolName]?.target(input) ?? compactInput(input);
+
+/** Short tool label: `Read`, `Open page`; unknown MCP tools by their last part (`…__memory_search` → `memory_search`). */
+export const toolLabel = (toolName: string): string =>
+  TOOLS[toolName]?.label ?? toolName.split("__").at(-1) ?? toolName;
+
+/** Which family a tool belongs to, for the one-line summary of a burst ("Chrome ×7, Bash ×1"). */
+export const toolFamily = (toolName: string): string =>
+  toolName.startsWith(CHROME)
+    ? "Chrome"
+    : toolName.startsWith("mcp__dbg-data__")
+      ? "Data"
+      : toolLabel(toolName);
 
 interface Builder {
   readonly items: ChatItem[];
@@ -121,6 +195,10 @@ interface Builder {
   /** toolUseId → [item index, step index]. */
   readonly steps: Map<string, readonly [number, number]>;
   readonly approvals: Map<string, number>;
+  /** Approvals Auto mode decided: they show as a mark on their tool step instead of a card. */
+  readonly autoApproved: ReadonlySet<string>;
+  /** Repos whose investigation finished once: a second hand-off to them is the cross-check round. */
+  readonly investigated: Set<string>;
   /** Index of the open sandbox question, if any. */
   sandboxAt: number | null;
 }
@@ -128,7 +206,7 @@ interface Builder {
 /** Phases whose events belong to one repo's specialist (its investigation, then its fix). */
 const REPO_PHASES: ReadonlySet<RunEventDto["phase"]> = new Set(["repoInvestigation", "fix"]);
 
-const laneOf = (event: RunEventDto): string =>
+const laneOf = (event: Pick<RunEventDto, "phase" | "repoId">): string =>
   REPO_PHASES.has(event.phase) && event.repoId ? event.repoId : LEAD_LANE;
 
 const push = (b: Builder, lane: string, item: ChatItemBody): void => {
@@ -191,6 +269,7 @@ const HANDLERS: Handlers = {
       input: event.input,
       status: "running",
       result: null,
+      autoApproved: false,
     };
     const last = b.items.at(-1);
     if (last?.kind === "steps" && last.agent === agent) {
@@ -210,33 +289,56 @@ const HANDLERS: Handlers = {
   investigationStarted: (b, event, seq) => {
     if (!event.repoId) return;
     b.specialists.set(event.repoId, event.specialist);
-    const agent: HandoffAgent = { agent: event.specialist, repoId: event.repoId, focus: event.focus };
-    const last = b.items.at(-1);
-    if (last?.kind === "handoff")
-      replace(b, b.items.length - 1, { ...last, agents: [...last.agents, agent] });
-    else push(b, EVERY_LANE, { kind: "handoff", id: `h${seq}`, agents: [agent] });
+    handOff(b, seq, b.investigated.has(event.repoId) ? "crossCheck" : "investigate", {
+      agent: event.specialist,
+      repoId: event.repoId,
+      focus: event.focus,
+    });
+  },
+  investigationCompleted: (b, event, seq) => {
+    if (!event.repoId) return;
+    b.investigated.add(event.repoId);
+    // Events stored before conclusions were recorded have no `confidence`: nothing to show.
+    if (event.confidence === undefined || event.rootCause === undefined) return;
+    push(b, event.repoId, {
+      kind: "finding",
+      id: `f${seq}`,
+      agent: speaker(b, event),
+      stage: event.rootCause ? "found" : "clear",
+      statement: event.rootCause?.mechanism ?? `Nothing wrong found in ${event.repoId}.`,
+      location: event.rootCause?.location ?? null,
+      confidence: event.confidence,
+    });
+  },
+  likelyCause: (b, event, seq) => {
+    push(b, LEAD_LANE, {
+      kind: "finding",
+      id: `f${seq}`,
+      agent: TRIAGE_AGENT_NAME,
+      stage: "likely",
+      statement: event.cause.statement,
+      location: event.cause.location,
+      confidence: event.cause.confidence,
+    });
   },
   fixStarted: (b, event, seq) => {
     if (!event.repoId) return;
     b.specialists.set(event.repoId, event.specialist);
-    const agent: HandoffAgent = {
+    handOff(b, seq, "fix", {
       agent: event.specialist,
       repoId: event.repoId,
       focus: "Apply the fix and run the repo's checks",
-    };
-    const last = b.items.at(-1);
-    if (last?.kind === "handoff")
-      replace(b, b.items.length - 1, { ...last, agents: [...last.agents, agent] });
-    else push(b, EVERY_LANE, { kind: "handoff", id: `h${seq}`, agents: [agent] });
+    });
   },
   fixFinished: (b, event, seq) => {
+    // One line: the fix report (what changed, checks, rollback) lives in the RCA and Changes tabs.
     const { tone, verb } = FIX_NOTICE[event.outcome];
     const files = event.filesChanged === 1 ? "1 file" : `${String(event.filesChanged)} files`;
     push(b, event.repoId ?? LEAD_LANE, {
       kind: "notice",
       id: `n${seq}`,
       tone,
-      text: `${verb} ${event.repoId ?? "the repo"} (${files}): ${event.summary}`,
+      text: `${verb} ${event.repoId ?? "the repo"} (${files}). Details in Changes.`,
     });
   },
   investigationFailed: (b, event, seq) => {
@@ -248,6 +350,11 @@ const HANDLERS: Handlers = {
     });
   },
   approvalRequested: (b, event, seq) => {
+    const step = event.toolUseId ? b.steps.get(event.toolUseId) : undefined;
+    if (b.autoApproved.has(event.approvalId) && event.toolUseId && step) {
+      updateStep(b, event.toolUseId, { autoApproved: true });
+      return;
+    }
     b.approvals.set(event.approvalId, b.items.length);
     push(b, laneOf(event), {
       kind: "approval",
@@ -299,7 +406,19 @@ const HANDLERS: Handlers = {
   },
 };
 
-const updateStep = (b: Builder, toolUseId: string, patch: Pick<ToolStep, "status" | "result">): void => {
+/** Consecutive hand-offs for the same purpose share one row. */
+const handOff = (b: Builder, seq: number, purpose: HandoffPurpose, agent: HandoffAgent): void => {
+  const last = b.items.at(-1);
+  if (last?.kind === "handoff" && last.purpose === purpose)
+    replace(b, b.items.length - 1, { ...last, agents: [...last.agents, agent] });
+  else push(b, EVERY_LANE, { kind: "handoff", id: `h${seq}`, purpose, agents: [agent] });
+};
+
+const updateStep = (
+  b: Builder,
+  toolUseId: string,
+  patch: Partial<Pick<ToolStep, "status" | "result" | "autoApproved">>,
+): void => {
   const at = b.steps.get(toolUseId);
   if (!at) return;
   const [itemIndex, stepIndex] = at;
@@ -338,8 +457,143 @@ export const buildConversation = (events: readonly StoredRunEvent[]): ChatItem[]
     specialists: new Map(),
     steps: new Map(),
     approvals: new Map(),
+    autoApproved: new Set(
+      events.flatMap(({ event }) =>
+        event.type === "approvalResolved" && event.via === "auto" ? [event.approvalId] : [],
+      ),
+    ),
+    investigated: new Set(),
     sandboxAt: null,
   };
   for (const { seq, event } of events) dispatch(builder, event, seq);
   return builder.items;
+};
+
+/** Someone working right now: shown under the chat so a quiet stretch never looks stuck. */
+export interface Activity {
+  readonly lane: string;
+  readonly agent: string;
+  /** What they're doing, in a few words ("Running Bash", "Writing findings"). */
+  readonly doing: string;
+  /** When they started doing it: the row counts up from here. */
+  readonly since: string;
+}
+
+type Phase = RunEventDto["phase"];
+
+/** What a session is doing between tool calls, by phase (lookup map). */
+const THINKING: Readonly<Record<Phase, string>> = {
+  triage: "Triaging",
+  repoInvestigation: "Investigating",
+  rcaSynthesis: "Writing the RCA",
+  fix: "Applying the fix",
+  run: "Working",
+};
+
+/** The hidden `StructuredOutput` step: the phase's result being written. */
+const WRITING: Readonly<Record<Phase, string>> = {
+  triage: "Writing the plan",
+  repoInvestigation: "Writing findings",
+  rcaSynthesis: "Writing the RCA",
+  fix: "Writing the fix report",
+  run: "Writing the answer",
+};
+
+/** Statuses that start a new phase: whatever the Lead was doing before is over. */
+const NEW_PHASE: ReadonlySet<string> = new Set(["repoInvestigation", "rcaSynthesis", "fixing"]);
+
+/**
+ * When a lane's work is over. A finished session alone isn't: its phase often resumes it at once (to correct its
+ * output, or for the next step), and dropping the row in between made the chat jump.
+ */
+const ENDS_LANE: Readonly<Partial<Record<RunEventDto["type"], (event: RunEventDto) => boolean>>> = {
+  investigationCompleted: () => true,
+  investigationFailed: () => true,
+  fixFinished: () => true,
+  rcaReady: () => true,
+  status: (event) => event.type === "status" && NEW_PHASE.has(event.status),
+  agentMessage: (event) => event.type === "agentMessage" && event.from.role === "lead",
+};
+const ENDS_RUN: ReadonlySet<RunEventDto["type"]> = new Set(["runFailed"]);
+
+const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["succeeded", "failed", "stopped", "timedOut"]);
+
+/** What a tool call means to you: the hidden `StructuredOutput` step is the phase's result being written. */
+const toolActivity = (phase: Phase, toolName: string): string =>
+  toolName === "StructuredOutput"
+    ? WRITING[phase]
+    : HIDDEN_TOOLS.has(toolName)
+      ? THINKING[phase]
+      : `Running ${toolLabel(toolName)}`;
+
+/** Who is working in each lane now, from the event stream. O(n). */
+export const currentActivity = (events: readonly StoredRunEvent[]): Activity[] => {
+  const specialists = new Map<string, string>();
+  const working = new Map<string, Activity>();
+  /** What a lane was doing before it asked you, so an answered approval goes back to it. */
+  const beforeApproval = new Map<string, string>();
+  for (const { event } of events) {
+    if ((event.type === "investigationStarted" || event.type === "fixStarted") && event.repoId)
+      specialists.set(event.repoId, event.specialist);
+    const lane = laneOf(event);
+    if (ENDS_RUN.has(event.type) || (event.type === "status" && TERMINAL_STATUSES.has(event.status))) {
+      working.clear();
+      continue;
+    }
+    if (ENDS_LANE[event.type]?.(event)) {
+      working.delete(lane);
+      continue;
+    }
+    const current = working.get(lane);
+    if (event.type !== "sessionStarted" && !current) continue;
+    const thinking = THINKING[event.phase];
+    const doing: Partial<Record<RunEventDto["type"], () => string>> = {
+      sessionStarted: () => thinking,
+      agentText: () => thinking,
+      toolResult: () => thinking,
+      toolCall: () => (event.type === "toolCall" ? toolActivity(event.phase, event.toolName) : thinking),
+      approvalRequested: () => {
+        beforeApproval.set(lane, current?.doing ?? thinking);
+        return "Waiting for your approval";
+      },
+      approvalResolved: () => beforeApproval.get(lane) ?? thinking,
+    };
+    const next = doing[event.type]?.();
+    if (next === undefined) continue;
+    const agent = lane === LEAD_LANE ? TRIAGE_AGENT_NAME : (specialists.get(lane) ?? "dbg-debugger");
+    working.set(lane, { lane, agent, doing: next, since: event.at });
+  }
+  return [...working.values()];
+};
+
+/** "Chrome ×7, Bash ×1": the families in a burst of tool calls, most used first. O(steps). */
+export const toolSummary = (steps: readonly ToolStep[]): string => {
+  const counts = new Map<string, number>();
+  for (const step of steps)
+    counts.set(toolFamily(step.toolName), (counts.get(toolFamily(step.toolName)) ?? 0) + 1);
+  return [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .map(([family, count]) => (count === 1 ? family : `${family} ×${String(count)}`))
+    .join(", ");
+};
+
+/**
+ * Messages still being written, as chat bubbles at the end of their lane (like Claude Code streaming its answer).
+ * The speaker comes from who is working in that lane; the stored message replaces the bubble when it's done.
+ */
+export const draftItems = (drafts: readonly TextDraft[], activity: readonly Activity[]): ChatItem[] => {
+  const agents = new Map(activity.map((entry) => [entry.lane, entry.agent]));
+  return drafts.map((draft) => {
+    const lane = laneOf(draft);
+    return {
+      kind: "message",
+      id: `draft-${lane}`,
+      lane,
+      agent: agents.get(lane) ?? TRIAGE_AGENT_NAME,
+      mine: false,
+      text: `${draft.text}▍`,
+      at: new Date().toISOString(),
+      toAgent: null,
+    };
+  });
 };

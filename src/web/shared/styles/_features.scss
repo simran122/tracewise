@@ -217,6 +217,25 @@
   min-height: 0;
 }
 
+// Shown while you read further up and new messages arrive; takes you back to the newest.
+.jump-latest {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--raised);
+  box-shadow: var(--shadow-sm);
+  color: var(--fg);
+  font-size: 12.5px;
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+
 .chat-width-handle {
   position: absolute;
   top: 0;
@@ -301,7 +320,7 @@
 
 .step {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px;
   width: 100%;
@@ -354,6 +373,73 @@
   color: var(--muted);
   font-size: 13.5px;
   text-align: center;
+}
+
+// An answer before the RCA: the likely cause after triage, a specialist's conclusion when it lands.
+.finding-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 720px;
+  padding: 10px 12px;
+
+  .icon {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  .label {
+    display: block;
+  }
+}
+
+.finding-statement {
+  display: block;
+  margin-top: 2px;
+}
+
+.finding-location {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.finding-likely .icon {
+  color: var(--warn);
+}
+
+.finding-found .icon {
+  color: var(--ok);
+}
+
+.finding-clear .icon {
+  color: var(--muted);
+}
+
+.step-list {
+  margin: 2px 0 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+
+.step-auto {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+// Who is working now, under the chat: a quiet stretch shows as time passing.
+.activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px var(--gutter) 4px;
+  color: var(--fg-soft);
+  font-size: 13px;
 }
 
 .handoff-agent {

@@ -8,6 +8,8 @@ export const queryKeys = {
   runHistory: (query: unknown): QueryKey => ["runs", "history", query],
   run: (id: string) => ["run", id] as const,
   runEvents: (id: string) => ["run", id, "events"] as const,
+  /** Text agents are still writing (live only, never fetched). */
+  runDrafts: (id: string) => ["drafts", id] as const,
   approvals: (status?: string): QueryKey =>
     status ? (["approvals", { status }] as const) : (["approvals"] as const),
   settings: ["settings"] as const,

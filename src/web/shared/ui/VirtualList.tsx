@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactElement, type ReactNode, useEffect, useRef } from "react";
+import { type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { cx } from "../lib/cx.js";
+import { Icon } from "./Icon.js";
 
 export interface VirtualListProps<T> {
   readonly items: readonly T[];
@@ -29,7 +30,11 @@ export const VirtualList = <T,>({
 }: VirtualListProps<T>): ReactElement => {
   "use no memo"; // TanStack Virtual returns fresh functions each render; the compiler must not memoize around them.
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const pinned = useRef(true);
+  /** Only your scrolling changes this; new or growing rows never do. */
+  const [atBottom, setAtBottom] = useState(true);
+  /** Rows you've seen: the rest are counted on the "new" button while you read further up. */
+  const [seen, setSeen] = useState(items.length);
+  if (atBottom && seen !== items.length) setSeen(items.length);
   // Known and intended: the compiler skips this component (see "use no memo" above).
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -42,44 +47,69 @@ export const VirtualList = <T,>({
     },
     overscan: 6,
     gap,
+    // Chat: a row at the bottom measured late keeps the end pinned.
+    anchorTo: followOutput ? "end" : "start",
+    // Row positions and the list height are written to the DOM by the virtualizer the moment a row is measured
+    // (also when the ResizeObserver measures it just before paint), instead of waiting for a React re-render that
+    // lands after paint: a row is never painted at its estimated height on top of the next one.
+    directDomUpdates: true,
   });
 
-  useEffect(() => {
-    if (followOutput && pinned.current && items.length > 0)
-      virtualizer.scrollToIndex(items.length - 1, { align: "end" });
-  }, [followOutput, items.length, virtualizer]);
+  const totalSize = virtualizer.getTotalSize();
+  /**
+   * Always through the virtualizer, never a raw `scrollTop` write: TanStack Virtual takes any other scroll for yours
+   * and doesn't measure rows that mount during it, so a new row was painted at its estimate for a frame (a tall card
+   * on top of the next row: the flicker). A virtualizer scroll command keeps measuring.
+   */
+  const scrollToEnd = (): void => {
+    virtualizer.scrollToEnd();
+  };
+  // Before paint, after every new row and every change of the measured total, while you're at the bottom.
+  useLayoutEffect(() => {
+    if (followOutput && atBottom && items.length > 0 && !virtualizer.isAtEnd()) virtualizer.scrollToEnd();
+  }, [followOutput, atBottom, items.length, totalSize, virtualizer]);
+  const unseen = followOutput ? items.length - seen : 0;
 
   return (
-    <div
-      ref={scrollRef}
-      className={cx("virtual-scroll", className)}
-      role="region"
-      aria-label={label}
-      // Scrollable regions must be reachable by keyboard.
-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-      tabIndex={0}
-      onScroll={(event) => {
-        const el = event.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-      }}
-    >
-      <div className="virtual-inner" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((row) => {
-          const item = items[row.index];
-          if (item === undefined) return null;
-          return (
-            <div
-              key={row.key}
-              ref={virtualizer.measureElement}
-              data-index={row.index}
-              className="virtual-row"
-              style={{ transform: `translateY(${row.start}px)` }}
-            >
-              {renderItem(item)}
-            </div>
-          );
-        })}
+    <>
+      <div
+        ref={scrollRef}
+        className={cx("virtual-scroll", className)}
+        role="region"
+        aria-label={label}
+        // Scrollable regions must be reachable by keyboard.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+          if (bottom !== atBottom) setAtBottom(bottom);
+        }}
+      >
+        {/* Its height and the rows' positions belong to the virtualizer (`directDomUpdates`). */}
+        <div className="virtual-inner" ref={virtualizer.containerRef}>
+          {virtualizer.getVirtualItems().map((row) => {
+            const item = items[row.index];
+            if (item === undefined) return null;
+            return (
+              <div
+                key={row.key}
+                ref={virtualizer.measureElement}
+                data-index={row.index}
+                className="virtual-row"
+              >
+                {renderItem(item)}
+              </div>
+            );
+          })}
+        </div>
       </div>
-    </div>
+      {unseen > 0 ? (
+        <button type="button" className="jump-latest" onClick={scrollToEnd}>
+          <Icon name="arrow-down" size={14} />
+          {unseen === 1 ? "1 new" : `${String(unseen)} new`}
+        </button>
+      ) : null}
+    </>
   );
 };
