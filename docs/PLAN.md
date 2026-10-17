@@ -28,6 +28,7 @@
 >   - ✅ **M1 machine diagnostics:** `server_diagnose(source, check, target?)` on every server source (saved SSH keys work): system (overview, memory, disk + inodes, top processes by name, open files, clock drift), OS (kernel log, OOM kills, failed units, unit state + restarts), network (listening ports, sockets), Docker (containers incl. exited, inspect with env values dropped, stats, events since T, Compose projects), runtimes (PM2 apps without env, `nginx -t`). A fixed catalog builds every command; the only variable part (container, unit, time) is validated and quoted; read-only, so no approval in any environment. New specialist **`dbg-infra-debugger`** (server icon) for problems below the app. Proven on real OpenSSH (checks run, Docker absence reported plainly, injection refused).
 >   - ✅ **M2 Kubernetes (read-only):** a **Kubernetes** data source (kubeconfig in the Keychain and in server memory only; context + default namespace). Agent tools: `k8s_pods` (unhealthy first: CrashLoopBackOff, last exit OOMKilled), `k8s_events`, `k8s_describe` (pod, deployment, statefulset, daemonset, service, ingress, hpa, node; env names only, Secret references by name, exec-probe commands hidden), `k8s_logs` (incl. previous), `k8s_rollout_history`, `k8s_resource_usage` (requests/limits vs metrics API), `k8s_hpa`, `k8s_nodes`. Never reads `Secret` objects or ConfigMap contents; every call has a 20 s deadline. Test connection reports the version and pod count and warns when the credentials can delete pods, patch deployments, create pods or read Secrets (no warning for a `view` role). Proven on real k3s (testcontainers) with canaries in a Secret and an env value; the leak test covers a kubeconfig token. Data-tool errors now include their cause ("fetch failed: …").
 >   - ✅ **M3 fix actions (local, dev, staging; each approved):** `server_fix` (restart/start a container, empty a container log, prune stopped containers + dangling images + build cache, restart/reload a systemd unit, restart/reload a PM2 app, stop a process with SIGTERM or kill it with SIGKILL as a separate approval, vacuum the journal) and `k8s_fix` (rollout restart, rollout undo, delete a pod that has a controller, scale 1–50 with the old count returned). The app builds every command; agent values are validated and quoted. The approval shows the action, the exact command (kubectl equivalent for Kubernetes) and how to undo it. Three walls: fix tools are never in `--allowedTools`; the chain's new **FixActionHandler** denies them in production and in investigate-only runs and asks in every other mode (auto-edits included); the data tool service runs one only against a matching approval it consumes once (same run, same arguments, within 10 min) and refuses production itself. Each run records the check before and after (`docker_inspect`, `unit_status`, `pm2_list`, `top_processes`, `disk`, new `docker_disk`; Kubernetes waits for the rollout or the replacement pod) and the real exit code, and is written to `audit_log` (who approved, approval id, command, result). Kubernetes Test connection now warns about write rights only in production (staging needs them for fixes). Proven on real OpenSSH (unapproved call refused, approved SIGTERM stops the process, exit code 127 reported, production refused) and real k3s (scale, rollout restart, rollout undo, delete pod). Not yet: config-file edits, ownership fixes, Mac launchd/brew actions, Compose recreate, custom command (38t).
+> - ⬜ **P4c run modes + model effort (your request, 2026-10-17; §9.6, §9.7):** the Lead runs in **Manual** or **Auto** mode (Auto never asks you; hard blocks stay), and Settings sets the model's **effort** (`--effort`).
 > - 🟡 **P3 dashboard** (built; waiting on the browser acceptance run with you + your UX review): `npm run check` (typecheck, lint incl. react-hooks 7 + jsx-a11y, **225 tests**, bundle budget) and `npm run e2e` (**6 Playwright tests**, fake Claude CLI) green.
 >   - **Server:** settings, chat with a live or finished run's Lead, SSE resume via `Last-Event-ID`, dashboard hosting with SPA fallback (missing files stay 404), sign-in link, RCA as Markdown (`/api/runs/:id/rca.md`), history filters on `GET /api/runs` (environment, status list, trigger), `trigger` in run summaries.
 >   - **Sandbox question (§14):** runs started without an answer wait in `awaitingSandboxChoice`; the Lead asks in chat with your last answer for the project pre-selected and a per-environment recommendation; Yes/No or `/sandbox on|off`. CLI runs fix it up front.
@@ -253,7 +254,7 @@ It must feel as polished as the best developer tools: dense but calm, keyboard-f
 |---------|-----------|----------|
 | **Observer** (health) | `IntegrationHealthMonitor` publishes `IntegrationStatusChanged` → status bar (SSE), `SlackNotifier`, `RunQueue` (pause/resume), `JiraActionQueue` | Logouts are handled in one place |
 | **Observer** | `EventBus<RunEvent>` → `SseBroadcaster`, `RunEventStore`, `SlackNotifier`, `JiraDraftObserver`, **`FixMemoryIndexer`** (indexes each finished RCA), **`UsageLimitWatcher`** (pauses runs on `rate_limit_event` rejection) | New reactions to events without touching the runner |
-| **Strategy** | `PermissionModeStrategy` (Investigate / ApproveEach / AutoEdits); `WorkspaceStrategy` (InPlace / GitWorktree); **`LogReadStrategy`** registry → `DockerLogStrategy`, `Pm2LogStrategy`, `JournalLogStrategy`, `FileLogStrategy` | Selected per run or per log target, with no scattered conditionals |
+| **Strategy** | `PermissionModeStrategy` (Manual / Auto, §9.6); `WorkspaceStrategy` (InPlace / GitWorktree); **`LogReadStrategy`** registry → `DockerLogStrategy`, `Pm2LogStrategy`, `JournalLogStrategy`, `FileLogStrategy` | Selected per run or per log target, with no scattered conditionals |
 | **Command** | `StartRunCommand`, `ChooseSandboxCommand`, `SendChatMessageCommand`, `DecideApprovalCommand`, `StopRunCommand`, `RegenerateRcaCommand`, `ExecuteJiraActionCommand`, `SaveProjectCommand`, executed by `CommandBus` (audited); chat slash-commands are parsed into these same commands | Dashboard and Slack issue identical commands; every action is audited |
 | **State** | `RunState`: `Queued` → **`AwaitingSandboxChoice`** → `Triage` → `RepoInvestigation` → `RcaSynthesis` → `RcaReady` → (on "fix it") **`Fixing`** → **`Verifying`** → `Succeeded`; side states `AwaitingApproval`, **`AwaitingUserReply`** (chat), **`PausedForUsageLimit`**, `Failed`, `Stopped`, `TimedOut` | The RCA phases and pause/resume become explicit; illegal transitions impossible |
 | **Chain of Responsibility** | Permission chain (§9.2); HTTP guard chain `TokenGuard → OriginGuard → SchemaGuard`; Slack guard chain `UserIdGuard → DmOnlyGuard` | Each rule is a small, testable class |
@@ -506,7 +507,7 @@ sequenceDiagram
 | Capability | Local | Staging | Production |
 |-----------|-------|---------|------------|
 | Read code, grep, git log/diff | ✅ auto | ✅ auto | ✅ auto |
-| Edit code in local repo / worktree | approve (or auto-edits mode) | approve (or auto-edits) | approve (or auto-edits) |
+| Edit code in local repo / worktree | approve (Auto mode: runs) | approve (Auto mode: runs) | approve (Auto mode: runs) |
 | Shell: read-only commands (allowlist) | ✅ auto | ✅ auto | ✅ auto |
 | Shell: other commands | approve | approve | approve; **non-GET requests to prod hosts denied** |
 | Coroot logs / errors / traces / health | ✅ auto (read-only tool) | ✅ auto | ✅ auto |
@@ -514,7 +515,7 @@ sequenceDiagram
 | Shell on a server / arbitrary remote command | ❌ no such tool | ❌ | ❌ |
 | Machine diagnostics catalog (Linux, Docker, Kubernetes, local, runtimes) | ✅ auto | ✅ auto | ✅ auto |
 | Attach-to-process diagnostics (`py-spy`, `jcmd`) | approve | approve | approve (rate-limited) |
-| Machine fix actions (restart, free disk, stop process, config edit, k8s rollout restart/undo, …) | approve | approve | ❌ not available |
+| Machine fix actions (restart, free disk, stop process, config edit, k8s rollout restart/undo, …) | approve (Auto mode: runs) | approve (Auto mode: runs) | ❌ not available |
 | Custom fix command | approve (exact command shown) | approve (exact command shown) | ❌ not available |
 | Deploy / delete data / delete volumes / change prod anything | ❌ | ❌ | ❌ |
 | `ssh` / `scp` / `sftp` / `rsync` from your Mac, reading `~/.ssh` | ❌ denied | ❌ denied | ❌ denied |
@@ -585,6 +586,43 @@ Agents only ever have **read** Jira tools. Writes are drafted as `Approval(kind=
 **Strongest guarantee:** use **read-only database users** for staging and production. The app enforces read-only anyway (no write tools, `ReadOnlyQueryProxy`, `BEGIN READ ONLY` for Postgres), but a read-only DB role makes a write impossible even if every app check failed. The Test connection button warns if a production credential has write privileges.
 
 **Web-app logins:** Claude in Chrome uses the sessions already logged in in your Chrome. Agents never type passwords into login forms; if a login page appears, the run pauses and asks you to log in yourself.
+
+### 9.6 Run modes: Manual and Auto (your decision, 2026-10-17)
+
+The Lead (and every specialist it starts) runs in one of two modes. They replace Investigate / Approve each / Auto-edits.
+
+| | **Manual** (default) | **Auto** |
+|---|---|---|
+| Read-only actions (reads, read-only shell, data tools, diagnostics) | run | run |
+| Anything the chain would ask about (repo edits, other shell commands, untrusted WebFetch, browser clicks on dev/staging, **fix actions** on local/dev/staging) | asks you (dashboard / Slack) | **runs without asking**; shown in chat as "Auto-approved" and written to `audit_log` (actor `auto`) |
+| Hard blocks (chain **deny**) | denied | **still denied** |
+
+**What Auto never unlocks** (these are deny verdicts, not questions, so no mode changes them):
+- **Production stays read-only:** no fix actions, no browser interaction, no non-GET requests to production hosts.
+- **Secrets:** Keychain, `~/.ssh`, `.env` files, env/process dumps.
+- **No `ssh`, `scp` or `kubectl exec` from your Mac.**
+- **Destructive commands:** `rm -rf`, `git push --force`, `git reset --hard`, `DROP`, …
+- **Scope:** files outside the project's repos, browser outside the project's URLs.
+- **Web search guard:** queries carrying secrets or personal data.
+- **Jira writes (§9.3):** drafts still wait for your Approve in both modes.
+
+**How it works:**
+- `RUN_MODES = ["manual", "auto"]`.
+- `ModePolicyHandler` gets an `AutoStrategy` that turns every "ask" into "allow"; "deny" verdicts never reach it.
+- **Fix actions:** in Auto the gate still grants the call to the data tool service (`FixApprovals`, via `auto`). Its server-side check still applies: the call runs once and never in production.
+- **Choosing a mode:**
+  - New run form: mode (default from Settings → "Default run mode", Manual unless changed).
+  - Chat: `/mode manual|auto` switches the live run. It applies from the next permission prompt (the session registry holds the mode); pending approvals stay pending.
+  - Header: a mode pill.
+- **Migration:** stored runs map `investigate`, `approve` and `autoEdits` to `manual`. `FixActionHandler` drops its investigate-only rule; `InvestigateStrategy` and `AutoEditsStrategy` are removed.
+
+### 9.7 Model effort (your request, 2026-10-17)
+
+- **Settings → Model effort:** Default (no flag; the CLI decides), Low, Medium, High, Extra high, Max.
+- Every session the app starts (triage, Lead, specialists, RCA, chat turns) gets `--effort <level>`. `ClaudeCommandBuilder.effort()` is validated against `["low","medium","high","xhigh","max"]`.
+- The setting is read when each session starts, so a change applies to the next session of a live run.
+- The setting's hint says "Higher effort is slower and uses more of your plan's limits."
+- The chosen effort is recorded on each run (`runs.effort`) and shown in the run header next to the model.
 
 ## 10. Integrations
 
@@ -942,7 +980,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 4. **Approvals inbox:** all pending items across runs (tool calls and Jira drafts, with the exact payload).
 5. **My work:** your Jira tickets and failed pipelines per project, with **Debug this**.
 6. **History:** filter by project, environment, status, and trigger.
-7. **Settings:** defaults, **time zone**, **retention days**, **PII defaults**, run concurrency, Slack setup + user ID, Jira status map, model per agent, **auto-start at login** toggle, preflight status.
+7. **Settings:** defaults (incl. **default run mode** Manual/Auto and **model effort**), **time zone**, **retention days**, **PII defaults**, run concurrency, Slack setup + user ID, Jira status map, model per agent, **auto-start at login** toggle, preflight status.
 
 ## 15. Testing strategy
 
@@ -1026,6 +1064,7 @@ Sizing: S ≤ ½ day · M ≈ 1 day · L ≈ 2 days.
 - **E4+ Fixing:** 38q `FixReport` schema + fix phase (resume the repo session, edits per mode, tests/lint/build) (M) · 38r UI fix verification in Chrome (before/after) (M) · 38s RemediationCommand catalog + preview/backup/post-check, local + staging only, prod hard-denied (L) · 38t custom fix command with approval (S) · 38u RCA merge of fix reports (S)
 - **E4+ Machines:** 38j Target + Workload domain, discovery (M) · 38k DiagnosticCommand catalog + strategies for linuxHost / dockerHost / localMachine (L) · 38l Kubernetes target via `@kubernetes/client-node` in memory (M) · 38m runtime checks Node / Python / Go / Java / PHP + attach-approval tier (M) · 38n machine redaction + leak tests (M) · 38o `dbg-infra-debugger` agent + triage routing (S) · 38p test rigs: Docker + kind (local k8s) fixtures with planted OOM / crash-loop / disk-full bugs (M)
 - **E4+ Skills:** 38e spike: `--plugin-dir` skills + `AgentDefinition.skills` in `-p` mode (S) · 38f SkillSourceAdapter (GitHub) + search (M) · 38g review/approve/pin flow + `InstallSkillCommand` + `skill_suggest` tool (M) · 38h per-agent assignment + plugin packaging (S) · 38i update check + diff approval (S)
+- **E4+ Modes & effort (P4c):** 38v `RunMode` manual/auto + migration + `AutoStrategy` + remove investigate/auto-edits strategies (M) · 38w auto-approved chat card + audit actor `auto` + `/mode` command + mode pill + new-run field (M) · 38x Settings → model effort + `--effort` on every session + `runs.effort` (S)
 - **E7 Ops:** 45a IntegrationHealthMonitor + `McpListAdapter` + auth-status adapter + integration State (M) · 45b status chips + banner + Settings → Integrations (server choice, Reconnect) (M) · 45c reconnect commands + `--no-browser` fallback (S) · 45d queued Jira actions + "send now?" confirmation (S) · 46a launchd install/uninstall scripts + Settings toggle (S) · 46b UsageLimitWatcher + PausedForUsageLimit + auto-resume (M) · 46c retention job (S)
 - **E7 Hardening:** 43 fixture project ×8 bugs (M) · 44 fake-`claude` integration tests (M) · 45 failure modes (M) · 46 README + Slack manifest (S)
 - **E8 Docker (future, §19):** 47a `DEBUG_AGENT_HOST` + bind (S) · 47b Dockerfile + compose + non-root user (M) · 47c Claude login volume + `claude login` flow (S) · 47d `SecretStore` for Docker secrets / encrypted file (M) · 47e headless Playwright browser default in Docker (M) · 47f repo mount checks in editor + run start (S) · 47g README "Run with Docker" (S)
