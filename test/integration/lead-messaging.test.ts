@@ -34,7 +34,7 @@ const project: ProjectDto = {
       primary: false,
     },
   ],
-  environments: [{ kind: "local", access: "readWrite", urls: [] }],
+  environments: [{ kind: "local", access: "readWrite", urls: [], sites: [] }],
 };
 
 const specialistOf = (agent: string | null): SpecialistName =>

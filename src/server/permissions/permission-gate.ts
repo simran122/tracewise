@@ -1,4 +1,5 @@
 import type { FixActionCatalog, FixApprovals } from "../data/fix-actions.js";
+import type { LookOnlyTabs } from "../browser/look-only-tabs.js";
 import type { ApprovalBroker } from "./approval-broker.js";
 import {
   BrowserScopeHandler,
@@ -40,6 +41,8 @@ export class PermissionGate {
   constructor(
     private readonly approvals: ApprovalBroker,
     private readonly fixes: FixActionGate,
+    /** Which of a run's browser tabs show a look-only site (cleared when the run ends). */
+    tabs: LookOnlyTabs,
   ) {
     const handlers: PermissionHandler[] = [
       new SecretAccessHandler(),
@@ -47,7 +50,7 @@ export class PermissionGate {
       new JiraWriteBlockHandler(),
       new FixActionHandler(fixes.catalog),
       new ProductionGuardHandler(),
-      new BrowserScopeHandler(),
+      new BrowserScopeHandler(tabs),
       new PathScopeHandler(),
       new DangerousCommandHandler(),
       new WebQueryGuardHandler(),

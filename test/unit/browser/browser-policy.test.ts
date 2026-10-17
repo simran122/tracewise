@@ -11,7 +11,12 @@ import { sampleProject, sampleRequest } from "../../support/samples.js";
 const withUrls = new Project({
   ...sampleProject().toDto(),
   environments: [
-    { kind: "local", access: "readWrite", urls: [{ label: "Web app", url: "http://localhost:5180" }] },
+    {
+      kind: "local",
+      access: "readWrite",
+      urls: [{ label: "Web app", url: "http://localhost:5180" }],
+      sites: [{ label: "Grafana", url: "https://grafana.example.com/d/shop" }],
+    },
   ],
 });
 
@@ -23,6 +28,7 @@ describe("ClaudeInChromePolicy", () => {
     expect(on.access(request, { phase: "triage" })).toEqual({
       tools: CHROME_TOOLS,
       urls: [{ label: "Web app", url: "http://localhost:5180" }],
+      sites: [{ label: "Grafana", url: "https://grafana.example.com/d/shop" }],
     });
     expect(on.access(request, { phase: "repoInvestigation", repoId: "shop-web" })).not.toBeNull();
     expect(on.access(request, { phase: "repoInvestigation", repoId: "shop-api" })).toBeNull();

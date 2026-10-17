@@ -36,10 +36,11 @@ export const CHROME_DENIED_TOOLS: readonly string[] = [
   "gif_creator",
 ].map(chrome);
 
-/** What a session gets: the browser tools and the app URLs it may open. */
+/** What a session gets: the browser tools, the app URLs it may open, and other sites it may only look at. */
 export interface BrowserAccess {
   readonly tools: readonly string[];
   readonly urls: readonly AppUrlDto[];
+  readonly sites: readonly AppUrlDto[];
 }
 
 /**
@@ -62,13 +63,13 @@ export class ClaudeInChromePolicy implements BrowserPolicy {
 
   access(request: RunRequest, source: EventSource): BrowserAccess | null {
     if (!this.enabled()) return null;
-    const urls = request.project.environment(request.environment).urls;
-    if (urls.length === 0) return null;
+    const { urls, sites } = request.project.environment(request.environment);
+    if (urls.length === 0 && sites.length === 0) return null;
     const needsBrowser =
       source.phase === "triage" ||
       ((source.phase === "repoInvestigation" || source.phase === "fix") &&
         source.repoId !== undefined &&
         request.project.repo(source.repoId).role === "frontend");
-    return needsBrowser ? { tools: CHROME_TOOLS, urls } : null;
+    return needsBrowser ? { tools: CHROME_TOOLS, urls, sites } : null;
   }
 }

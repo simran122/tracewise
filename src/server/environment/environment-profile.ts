@@ -14,6 +14,8 @@ export interface EnvironmentProfile {
   readonly browserInteraction: BrowserInteraction;
   /** Origins the browser may navigate to: the project's app URLs for this environment. */
   readonly allowedOrigins: readonly string[];
+  /** Other sites the browser may open but never click, type or run scripts on (the environment's "other sites"). */
+  readonly lookOnlyOrigins: readonly string[];
   /** Hostnames that must never appear in web search queries. */
   readonly internalHosts: readonly string[];
 }
@@ -25,6 +27,9 @@ export interface EnvironmentFactory {
 
 const appOrigins = (project: Project, kind: EnvironmentKind): string[] =>
   project.environment(kind).urls.map((appUrl) => new URL(appUrl.url).origin);
+
+const siteOrigins = (project: Project, kind: EnvironmentKind): string[] =>
+  project.environment(kind).sites.map((site) => new URL(site.url).origin);
 
 const appHosts = (project: Project): string[] => [
   ...new Set(
@@ -43,6 +48,7 @@ class LocalEnvironmentFactory implements EnvironmentFactory {
       allowsMachineFixes: true,
       browserInteraction: "allow",
       allowedOrigins: appOrigins(project, "local"),
+      lookOnlyOrigins: siteOrigins(project, "local"),
       internalHosts: appHosts(project),
     };
   }
@@ -59,6 +65,7 @@ class SharedServerEnvironmentFactory implements EnvironmentFactory {
       allowsMachineFixes: true,
       browserInteraction: "approve",
       allowedOrigins: appOrigins(project, this.kind),
+      lookOnlyOrigins: siteOrigins(project, this.kind),
       internalHosts: appHosts(project),
     };
   }
@@ -73,6 +80,7 @@ class ProductionEnvironmentFactory implements EnvironmentFactory {
       allowsMachineFixes: false,
       browserInteraction: "deny",
       allowedOrigins: appOrigins(project, "production"),
+      lookOnlyOrigins: siteOrigins(project, "production"),
       internalHosts: appHosts(project),
     };
   }

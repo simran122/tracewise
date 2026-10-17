@@ -26,7 +26,7 @@ export const sampleProject = (): Project =>
         primary: false,
       },
     ],
-    environments: [{ kind: "local", access: "readWrite", urls: [] }],
+    environments: [{ kind: "local", access: "readWrite", urls: [], sites: [] }],
   });
 
 export const sampleRequest = (project: Project = sampleProject()): RunRequest =>

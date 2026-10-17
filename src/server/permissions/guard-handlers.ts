@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { errorMessage } from "../core/errors.js";
 import { type FixActionCatalog, previewText } from "../data/fix-actions.js";
+import type { LookOnlyTabs } from "../browser/look-only-tabs.js";
 import { CommandAnalyzer } from "./command-analyzer.js";
 import {
   type PermissionRequest,
@@ -144,7 +145,9 @@ export class FixActionHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (!this.fixes.isFixAction(request.toolName)) return null;
     if (!request.environment.allowsMachineFixes) {
-      return deny(`Blocked: ${request.environment.kind} is read-only. Put this fix in the RCA for the user to apply.`);
+      return deny(
+        `Blocked: ${request.environment.kind} is read-only. Put this fix in the RCA for the user to apply.`,
+      );
     }
     try {
       return ask(previewText(this.fixes.preview(request.toolName, request.input)));
@@ -183,23 +186,59 @@ export class ProductionGuardHandler extends PermissionHandler {
   }
 }
 
-/** 6. The browser may only open the project's own URLs for the run's environment. */
+/**
+ * 6. The browser may open the project's app URLs for the run's environment, and its "other sites" to look at only
+ * (Grafana, Sentry, …): on a tab showing one of those, clicking, typing and scripts are refused in every mode.
+ */
 export class BrowserScopeHandler extends PermissionHandler {
+  constructor(private readonly tabs: LookOnlyTabs) {
+    super();
+  }
+
   protected evaluate(request: PermissionRequest): Verdict | null {
-    if (request.toolName !== "mcp__claude-in-chrome__navigate") return null;
+    const tabId = request.input["tabId"];
+    const tab = typeof tabId === "number" ? tabId : null;
+    if (request.toolName === "mcp__claude-in-chrome__navigate") return this.navigate(request, tab);
+    if (tab !== null && isBrowserInteraction(request) && this.tabs.isLookOnly(request.runId, tab)) {
+      return deny(
+        "Blocked: this tab shows a look-only site. Read the page, console and network, or take a screenshot; " +
+          "don't click, type or run scripts there.",
+      );
+    }
+    return null;
+  }
+
+  private navigate(request: PermissionRequest, tab: number | null): Verdict | null {
     const url = stringInput(request, "url") ?? "";
-    if (/^(back|forward)$/i.test(url)) return null;
+    const { allowedOrigins, lookOnlyOrigins, kind } = request.environment;
+    if (/^(back|forward)$/i.test(url)) {
+      if (tab !== null) this.tabs.movedInHistory(request.runId, tab);
+      return null;
+    }
     let origin: string;
     try {
       origin = new URL(url).origin;
     } catch {
       return deny(`Blocked: "${url}" is not a valid URL.`);
     }
-    return request.environment.allowedOrigins.includes(origin)
-      ? null
-      : deny(
-          `Blocked: the browser may only open this project's ${request.environment.kind} URLs (${request.environment.allowedOrigins.join(", ") || "none configured"}).`,
+    if (allowedOrigins.includes(origin)) {
+      if (tab !== null) this.tabs.opened(request.runId, tab, false);
+      return null;
+    }
+    if (lookOnlyOrigins.includes(origin)) {
+      // The mark follows the tab, so a look-only site opens only in a tab named by id.
+      if (tab === null) {
+        return deny(
+          "Open look-only sites in a tab you name: pass tabId (from tabs_context_mcp or tabs_create_mcp).",
         );
+      }
+      this.tabs.opened(request.runId, tab, true);
+      return null;
+    }
+    const allowed = [...allowedOrigins, ...lookOnlyOrigins.map((o) => `${o} (look only)`)];
+    return deny(
+      `Blocked: the browser may only open this project's ${kind} URLs (${allowed.join(", ") || "none configured"}).`,
+    );
   }
 }
 

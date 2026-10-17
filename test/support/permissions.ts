@@ -12,6 +12,7 @@ export const profile = (overrides: Partial<EnvironmentProfile> = {}): Environmen
   allowsMachineFixes: true,
   browserInteraction: "allow",
   allowedOrigins: ["http://localhost:5173"],
+  lookOnlyOrigins: ["https://grafana.example.com"],
   internalHosts: ["api.shop.example", "staging.shop.example"],
   ...overrides,
 });

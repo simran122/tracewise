@@ -23,6 +23,7 @@ launchd service at http://localhost:4317 (`npm run service:restart` after every 
 | P4 Data sources (M1–M5) | ✅ done — M5's acceptance run is the same open item |
 | P4b Machines, fixes, skills (M1–M5) | ✅ done (diagnostics, Kubernetes, fix actions, code fixes + FixReport, skills + own SKILL.md upload) |
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
+| Browser: other sites (look only) per environment | ✅ done (§9.2 rule 3) |
 | **P4d Claude integration** | ⬜ **next** (below; your call, 2026-10-17) |
 | P5 Jira + Bitbucket | ⬜ after P4d (§16 row, §9.3 Jira hard rule, §10 Jira / Bitbucket, backlog E5) |
 | P6 Slack | ⬜ not started |
@@ -617,7 +618,7 @@ sequenceDiagram
 1. `RemoteAccessHandler`: deny `ssh`, `scp`, `sftp`, `rsync` (remote), `mosh`, `telnet`, `nc` to servers, `kubectl exec` — your Mac's SSH keys give root on servers, so agents must only reach servers through `dbg-data` → **deny**
 1. `JiraWriteBlockHandler`: any Jira write tool from a run → **deny** (writes only via approved `JiraActionExecutor`)
 2. `ProductionGuardHandler`: in production, deny browser interaction tools and non-GET network commands to prod hosts
-3. `BrowserScopeHandler`: browser navigation outside the project's Deployment URLs → deny.
+3. `BrowserScopeHandler`: browser navigation outside the project's Deployment URLs → deny. **Other sites (look only)** (your call, 2026-10-17): each environment also lists sites agents may open but never use (e.g. its Grafana, Sentry, Coroot UI). They open only in a named tab; that tab is then look-only (`LookOnlyTabs`, per run): clicks, typing, form input and scripts are refused in every mode, Auto included; opening an app URL in the tab clears it; back/forward in a tab that showed one keeps it look-only
 4. `PathScopeHandler`: file access outside the project's repos/worktree → deny
 5a. `WebQueryGuardHandler`: WebSearch queries containing known secret values, PII (emails, phone numbers, tokens), internal hostnames, or project URLs → **deny**, with a message telling the agent to search generic terms
 5b. `WebFetchDomainHandler`: WebFetch to a trusted documentation domain → allow; any other domain → human approval; URLs carrying query data that looks like secrets/PII → deny

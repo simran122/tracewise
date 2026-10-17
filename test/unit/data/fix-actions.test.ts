@@ -8,6 +8,7 @@ import { serverConnector } from "../../../src/server/data/connectors/server.js";
 import { DataSourceService } from "../../../src/server/data/data-source-service.js";
 import { type DataTool, DataToolService, dataToolName } from "../../../src/server/data/data-tools.js";
 import { FixApprovals } from "../../../src/server/data/fix-actions.js";
+import { LookOnlyTabs } from "../../../src/server/browser/look-only-tabs.js";
 import { RunConnections } from "../../../src/server/data/run-connections.js";
 import type { RunEvent } from "../../../src/server/domain/run/run-events.js";
 import { DataSourceStore } from "../../../src/server/persistence/data-source-store.js";
@@ -67,7 +68,7 @@ const setup = () => {
     clock,
     60_000,
   );
-  const gate = new PermissionGate(broker, { catalog: tools, approvals });
+  const gate = new PermissionGate(broker, { catalog: tools, approvals }, new LookOnlyTabs());
   /** Asks the gate, then decides the approval it opened like the user would. */
   const decide = async (request: ReturnType<typeof permissionRequest>, approve: boolean) => {
     const decision = gate.decide(request);

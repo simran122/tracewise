@@ -44,7 +44,7 @@ const BLANK: ProjectInput = {
   id: "",
   name: "",
   repos: [{ id: "", name: "", role: "frontend", stack: "react", localPath: "", primary: true }],
-  environments: [{ kind: "local", access: "readWrite", urls: [] }],
+  environments: [{ kind: "local", access: "readWrite", urls: [], sites: [] }],
 };
 
 const TABS: readonly { readonly value: ProjectTab; readonly label: string }[] = [
@@ -290,50 +290,68 @@ const URL_PLACEHOLDER: Readonly<Record<EnvironmentKind, string>> = {
   production: "https://example.com",
 };
 
-/** The project's app URLs in one environment: a label (what runs there) and the address, as many as needed. */
-const AppUrlList = ({
+/** The two address lists of an environment (lookup map): the app itself, and other sites to look at only. */
+const URL_LISTS = {
+  urls: {
+    title: "App URLs",
+    hint: "Where the app runs; agents open these in Chrome.",
+    empty: "No URLs yet.",
+    add: "Add URL",
+    labelPlaceholder: "e.g. Web app, Admin panel, API",
+  },
+  sites: {
+    title: "Other sites (look only)",
+    hint: "Grafana, Sentry…: agents may look, never click or type.",
+    empty: "No other sites.",
+    add: "Add site",
+    labelPlaceholder: "e.g. Grafana, Sentry, Coroot",
+  },
+} as const;
+
+/** One address list of an environment: a label (what's there) and the address, as many as needed. */
+const UrlList = ({
   form,
   envIndex,
   kind,
+  list,
 }: {
   readonly form: Form;
   readonly envIndex: number;
   readonly kind: EnvironmentKind;
+  readonly list: keyof typeof URL_LISTS;
 }): ReactElement => {
-  const urls = useFieldArray({ control: form.control, name: `environments.${envIndex}.urls` });
+  const copy = URL_LISTS[list];
+  const urls = useFieldArray({ control: form.control, name: `environments.${envIndex}.${list}` });
   const { errors } = useFormState({ control: form.control });
-  const urlErrors = errors.environments?.[envIndex]?.urls;
+  const urlErrors = errors.environments?.[envIndex]?.[list];
   return (
     <div className="field-wide env-urls">
       <div className="env-urls-head">
-        <span className="label">App URLs</span>
-        <span className="field-hint">
-          Where the app runs in {ENV_LABEL[kind].toLowerCase()} and what runs there. Agents open these in
-          Chrome and call their APIs.
-        </span>
+        <span className="label">{copy.title}</span>
+        <span className="field-hint">{copy.hint}</span>
       </div>
-      {urls.fields.length === 0 ? <p className="muted">No URLs yet.</p> : null}
+      {urls.fields.length === 0 ? <p className="muted">{copy.empty}</p> : null}
       {urls.fields.map((field, urlIndex) => (
         <div key={field.id} className="url-row">
           <TextField
             label="Label"
-            placeholder="e.g. Web app, Admin panel, API"
+            placeholder={copy.labelPlaceholder}
             error={message(urlErrors?.[urlIndex]?.label)}
-            {...form.register(`environments.${envIndex}.urls.${urlIndex}.label`)}
+            {...form.register(`environments.${envIndex}.${list}.${urlIndex}.label`)}
           />
           <TextField
             label="URL"
             className="mono"
-            placeholder={URL_PLACEHOLDER[kind]}
+            placeholder={list === "urls" ? URL_PLACEHOLDER[kind] : "https://grafana.example.com"}
             error={message(urlErrors?.[urlIndex]?.url)}
-            {...form.register(`environments.${envIndex}.urls.${urlIndex}.url`)}
+            {...form.register(`environments.${envIndex}.${list}.${urlIndex}.url`)}
           />
           <Button
             variant="ghost"
             size="sm"
             icon="trash-2"
             className="url-remove"
-            aria-label={`Remove URL ${urlIndex + 1}`}
+            aria-label={`Remove ${list === "urls" ? "URL" : "site"} ${urlIndex + 1}`}
             onClick={() => {
               urls.remove(urlIndex);
             }}
@@ -348,7 +366,7 @@ const AppUrlList = ({
             urls.append({ label: "", url: "" });
           }}
         >
-          Add URL
+          {copy.add}
         </Button>
       </div>
     </div>
@@ -378,7 +396,7 @@ const EnvironmentCard = ({
   const toggle = (on: boolean): void => {
     setEnvironments(
       on
-        ? [...environments, { kind, access: locked ?? "readWrite", urls: [] }]
+        ? [...environments, { kind, access: locked ?? "readWrite", urls: [], sites: [] }]
         : environments.filter((e) => e.kind !== kind),
     );
   };
@@ -420,7 +438,8 @@ const EnvironmentCard = ({
               />
             )}
           </FieldFrame>
-          <AppUrlList key={`${kind}-${index}`} form={form} envIndex={index} kind={kind} />
+          <UrlList key={`${kind}-${index}-urls`} form={form} envIndex={index} kind={kind} list="urls" />
+          <UrlList key={`${kind}-${index}-sites`} form={form} envIndex={index} kind={kind} list="sites" />
           <DataSourcesSection
             projectId={projectId}
             environment={kind}
