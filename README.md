@@ -58,6 +58,14 @@ curl -b jar -X POST -H "content-type: application/json" http://localhost:4317/ap
 
 Pending approvals: `GET /api/approvals?status=pending`, decide with `POST /api/approvals/<id>/decision {"approve":true}`. Live events: `GET /api/runs/<id>/events` (SSE).
 
+**Try it on the sample shop** (a small app with a planted bug, for a browser run with Claude in Chrome):
+
+```bash
+npm run fixture:shop       # web http://localhost:5180, API http://localhost:3010
+```
+
+Add `test/fixtures/sample-shop/project.json` as a project (or point an existing one's local URLs there), then start a run: "Cart page crashes on null.toFixed". Triage and the frontend specialist open the page in your Chrome; turn this off under Settings → Browser for frontend bugs.
+
 **CLI** (investigation only, no approvals):
 
 ```bash
