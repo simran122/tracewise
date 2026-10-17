@@ -753,7 +753,7 @@ a.list-item:hover {
   overflow-wrap: anywhere;
 
   > * + * {
-    margin-top: 8px;
+    margin-top: 10px;
   }
 
   p,
@@ -762,9 +762,24 @@ a.list-item:hover {
     margin: 0;
   }
 
+  // A line break the writer typed shows as one, as in Claude Code.
+  p,
+  li {
+    white-space: pre-line;
+  }
+
   ul,
   ol {
     padding-left: 20px;
+  }
+
+  li + li {
+    margin-top: 4px;
+  }
+
+  strong {
+    color: var(--fg);
+    font-weight: 600;
   }
 
   pre {
@@ -778,6 +793,97 @@ a.list-item:hover {
   pre code {
     padding: 0;
     background: none;
+  }
+
+  // Sections: each opens with its heading, with room above it; its text sits close under it.
+  h1,
+  h2,
+  h3,
+  h4 {
+    margin: 0;
+    color: var(--fg);
+    font-size: 14.5px;
+    font-weight: 600;
+  }
+
+  h1,
+  h2 {
+    font-size: 15.5px;
+  }
+
+  > * + :is(h1, h2, h3, h4) {
+    margin-top: 22px;
+  }
+
+  > :is(h1, h2, h3, h4) + * {
+    margin-top: 8px;
+  }
+
+  // Text never touches a table: room above and below it (a table right under its heading stays close to it).
+  > * + table,
+  > table + * {
+    margin-top: 16px;
+  }
+
+  > :is(h1, h2, h3, h4) + table {
+    margin-top: 10px;
+  }
+
+  // Tables (reports, metrics): a card of their own, as wide as their content, scrolling sideways when wider.
+  table {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: var(--sunken);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: normal;
+  }
+
+  th,
+  td {
+    padding: 9px 18px;
+    border-bottom: 1px solid var(--hairline);
+    vertical-align: middle;
+  }
+
+  // Columns the text aligns (e.g. numbers to the right) keep it.
+  th:not([align]),
+  td:not([align]) {
+    text-align: left;
+  }
+
+  th {
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  td {
+    color: var(--fg-soft);
+  }
+
+  // The row's name (a node, an app).
+  td:first-child {
+    color: var(--fg);
+    font-weight: 500;
+  }
+
+  tbody tr:hover {
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
   }
 }
 
