@@ -203,6 +203,11 @@ const MIGRATIONS: readonly Migration[] = [
     sql: SKILL_TREES_SQL,
   },
   { version: 14, apply: dropEnvironmentSites },
+  {
+    // A short title written by Claude when the run starts (P4d); the RCA's title wins once there is one.
+    version: 15,
+    sql: `ALTER TABLE runs ADD COLUMN title TEXT;`,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

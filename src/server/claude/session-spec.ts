@@ -35,6 +35,8 @@ export interface SessionSpec {
   /** `--plugin-dir`: the app's plugin of approved skills for this session's agent (PLAN §10c). */
   readonly pluginDirs: readonly string[];
   readonly restricted: boolean;
+  /** No built-in tools and no skills or slash commands (`--tools ""`, `--disable-slash-commands`): text in, text out. */
+  readonly noTools: boolean;
   /** Claude Code permission deny rules (e.g. `Read(~/.ssh/**)`), passed via --settings. Enforced before any prompt. */
   readonly denyRules: readonly string[];
   /** Extra environment for the claude process. Never secrets (PLAN §9.5). */
@@ -87,6 +89,7 @@ export class ClaudeCommandBuilder {
       chrome: false,
       pluginDirs: [],
       restricted: false,
+      noTools: false,
       denyRules: [],
       extraEnv: {},
     };
@@ -193,6 +196,11 @@ export class ClaudeCommandBuilder {
     return this.with({ restricted: enabled });
   }
 
+  /** Only the structured-output tool remains (spike, P4d): for small in-app tasks that just answer. */
+  withoutTools(): this {
+    return this.with({ noTools: true });
+  }
+
   get value(): SessionSpec {
     return this.spec;
   }
@@ -236,6 +244,7 @@ export class ClaudeCommandBuilder {
     push(spec.chrome ? "--chrome" : "--no-chrome");
     for (const dir of spec.pluginDirs) push("--plugin-dir", dir);
     if (spec.restricted) push("--restricted");
+    if (spec.noTools) push("--tools", "", "--disable-slash-commands");
 
     return { command: claudeBin, args, cwd: spec.cwd, env: this.buildEnv(baseEnv), stdin: spec.prompt };
   }

@@ -25,6 +25,7 @@ export interface RunEventVisitor<TResult> {
   visitFixStarted(event: FixStarted): TResult;
   visitFixFinished(event: FixFinished): TResult;
   visitRunFailed(event: RunFailed): TResult;
+  visitRunTitled(event: RunTitled): TResult;
   visitApprovalRequested(event: ApprovalRequested): TResult;
   visitApprovalResolved(event: ApprovalResolved): TResult;
   visitAgentMessageSent(event: AgentMessageSent): TResult;
@@ -282,6 +283,22 @@ export class FixFinished extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitFixFinished(this);
+  }
+}
+
+/** Claude gave the run a short title (P4d); lists show it until the RCA's title replaces it. */
+export class RunTitled extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly title: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitRunTitled(this);
   }
 }
 

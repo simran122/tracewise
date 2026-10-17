@@ -101,6 +101,7 @@ const LIST_CHANGES: ReadonlySet<RunEventDto["type"]> = new Set([
   "investigationFailed",
   "fixStarted",
   "fixFinished",
+  "titled",
 ]);
 
 export const buildHttpApp = (options: HttpOptions): FastifyInstance => {

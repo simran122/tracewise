@@ -27,6 +27,18 @@ describe("ClaudeCommandBuilder", () => {
     });
   });
 
+  it("leaves a small task no tools, skills or slash commands, only the structured answer", () => {
+    const spec = new ClaudeCommandBuilder("/data", "title this", "haiku")
+      .restricted(true)
+      .withoutTools()
+      .structuredOutput({ type: "object" })
+      .build("claude", {});
+    expect(spec.args).toContain("--restricted");
+    expect(valueAfter(spec.args, "--tools")).toBe("");
+    expect(spec.args).toContain("--disable-slash-commands");
+    expect(new ClaudeCommandBuilder("/repo", "p", "opus").build("claude", {}).args).not.toContain("--tools");
+  });
+
   it("passes the run's model effort", () => {
     const spec = new ClaudeCommandBuilder("/repo", "p", "opus").effort("xhigh").build("claude", {});
     expect(valueAfter(spec.args, "--effort")).toBe("xhigh");

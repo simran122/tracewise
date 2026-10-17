@@ -72,6 +72,9 @@ export class FakeClaudeLauncher implements ProcessLauncher {
   readonly launched: ProcessSpec[] = [];
   /** `claude auth status` output; tests sign the fake CLI out by replacing it. */
   authStatus: Record<string, unknown> = SIGNED_IN;
+  /** Small in-app tasks (`--tools ""`, P4d), answered with {@link quickAnswer} and kept apart from sessions. */
+  readonly quickTasks: ProcessSpec[] = [];
+  quickAnswer: Record<string, unknown> = { title: "Cart total crashes on a null price" };
   private askPermission: AskPermission | null = null;
   private leadBridge: LeadBridge | null = null;
   private dataBridge: DataBridge | null = null;
@@ -87,6 +90,7 @@ export class FakeClaudeLauncher implements ProcessLauncher {
 
   launch(spec: ProcessSpec): RunningProcess {
     if (spec.args[0] === "auth") return this.authStatusProcess();
+    if (valueAfter(spec.args, "--tools") === "") return this.quickTaskProcess(spec);
     this.launched.push(spec);
     this.counter += 1;
     const resume = valueAfter(spec.args, "--resume");
@@ -139,6 +143,29 @@ export class FakeClaudeLauncher implements ProcessLauncher {
       kill: () => {
         state.killed = true;
       },
+    };
+  }
+
+  private quickTaskProcess(spec: ProcessSpec): RunningProcess {
+    this.quickTasks.push(spec);
+    const answer = this.quickAnswer;
+    return {
+      lines: (async function* answerOnce() {
+        await Promise.resolve();
+        yield JSON.stringify({
+          type: "result",
+          subtype: "success",
+          session_id: "quick",
+          is_error: false,
+          num_turns: 2,
+          duration_ms: 10,
+          result: JSON.stringify(answer),
+          structured_output: answer,
+        });
+      })(),
+      exited: Promise.resolve(0),
+      stderrTail: () => "",
+      kill: () => undefined,
     };
   }
 

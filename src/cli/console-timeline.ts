@@ -16,6 +16,7 @@ import type {
   FixFinished,
   FixStarted,
   RunFailed,
+  RunTitled,
   RunStatusChanged,
   SessionCompleted,
   SessionStarted,
@@ -101,6 +102,10 @@ export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer
 
   visitRunFailed(event: RunFailed): string {
     return `✗ run ended: ${oneLine(event.reason)}`;
+  }
+
+  visitRunTitled(event: RunTitled): string {
+    return `· titled: ${oneLine(event.title)}`;
   }
 
   visitApprovalRequested(event: ApprovalRequested): string {

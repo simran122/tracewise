@@ -9,10 +9,10 @@
 Read this block first in a new session; the detailed history follows under "Progress".
 
 **State:** everything is committed and pushed — run `git log -1` for the latest commit; the working tree should be clean. Green at that commit:
-`npm run check` (typecheck, lint, **392** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
+`npm run check` (typecheck, lint, **397** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
 OpenSSH / k3s containers, bundle budget) and `npm run e2e` (**16** Playwright tests, fake Claude CLI). The app runs as a
 launchd service at http://localhost:4317 (`npm run service:restart` after every change; logs in
-`~/.debug-agent/logs/server.log`). Database at migration **14**.
+`~/.debug-agent/logs/server.log`). Database at migration **15**.
 
 | Phase | Status |
 |-------|--------|
@@ -24,7 +24,7 @@ launchd service at http://localhost:4317 (`npm run service:restart` after every 
 | P4b Machines, fixes, skills (M1–M5) | ✅ done (diagnostics, Kubernetes, fix actions, code fixes + FixReport, skills + own SKILL.md upload) |
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
 | Browser: any site on request (asks in Manual), Lead chat gets Chrome | ✅ done (§9.2 rule 3) |
-| **P4d Claude integration** | 🟡 **in progress** — step 2 (login health) done; steps 1 and 3 next |
+| **P4d Claude integration** | 🟡 **in progress** — steps 2 (login health) and 3 (run titles) done; step 1 (real runs with you) next |
 | P5 Jira + Bitbucket | ⬜ after P4d (§16 row, §9.3 Jira hard rule, §10 Jira / Bitbucket, backlog E5) |
 | P6 Slack | ⬜ not started |
 | P7 Ops + hardening | ⬜ not started |
@@ -52,7 +52,11 @@ and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` stay stripped from every proces
    - **Detect:** `claude auth status` checked at startup, every 5 minutes and before every run (no model call, so no usage). Also catch the usage-limit and logged-out signals inside runs.
    - **Show:** a Claude chip in the dashboard and Settings → Integrations; a run that can't start says why instead of failing.
    - **Recover:** guided re-login (`claude` → `/login`), done by you.
-3. **Claude inside the app** for small tasks (e.g. a run's one-line summary, a title):
+3. ✅ **Claude inside the app** for small tasks — done 2026-10-17:
+   - `QuickClaudeTasks.ask(runId, prompt, schema)`: Haiku through the same `ClaudeCommandBuilder`, session runner and structured-output checks as runs, with `--restricted --tools "" --disable-slash-commands` (spike: only `StructuredOutput` left, no skills; ~4 s on your subscription).
+   - First use: `RunTitleWriter` gives a new run a title of ≤ 60 characters in the background (reports already that short are skipped); stored in `runs.title` (migration 15), announced as a `titled` event so lists refresh; the RCA's title still wins. A failure only logs a warning.
+
+   Original scope:
    - always a short `claude -p --restricted` session on your subscription (Haiku), through the same `ClaudeCommandBuilder` and isolation rules as runs
    - never a direct API call
 

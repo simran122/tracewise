@@ -16,6 +16,7 @@ import type {
   FixFinished,
   FixStarted,
   RunFailed,
+  RunTitled,
   RunStatusChanged,
   SessionCompleted,
   SessionStarted,
@@ -149,6 +150,10 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
 
   visitRunFailed(event: RunFailed): RunEventDto {
     return { ...this.base(event), type: "runFailed", reason: event.reason };
+  }
+
+  visitRunTitled(event: RunTitled): RunEventDto {
+    return { ...this.base(event), type: "titled", title: event.title };
   }
 
   visitApprovalRequested(event: ApprovalRequested): RunEventDto {

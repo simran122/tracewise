@@ -46,6 +46,7 @@ import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
 import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
+import type { RunTitleWriter } from "./run-titles.js";
 
 export interface FacadeDeps {
   readonly commands: CommandBus;
@@ -63,6 +64,8 @@ export interface FacadeDeps {
   readonly markdown: MarkdownRcaRenderer;
   /** Checked before anything starts a Claude session, so a signed-out CLI is reported instead of failing a run. */
   readonly claude: Pick<ClaudeAuthMonitor, "require">;
+  /** A short title for each new run, written in the background. */
+  readonly titles: Pick<RunTitleWriter, "write">;
   /** Releases per-run resources (tokens, workspaces) after a finished run's Lead was reopened. */
   readonly releaseRun: (runId: string) => void;
 }
@@ -120,6 +123,7 @@ export class DebugAgentFacade {
     if (input.sandbox === undefined) builder.askingForSandbox();
     if (input.pinnedSpecialist) builder.pinSpecialist(input.pinnedSpecialist);
     const run = await this.deps.commands.execute(new StartRunCommand(this.deps.runs, builder.build()), actor);
+    void this.deps.titles.write(run.id, input.problem);
     return this.summary(run.id);
   }
 

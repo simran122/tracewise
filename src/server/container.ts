@@ -39,6 +39,8 @@ import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
 import { RunManager } from "./application/run-manager.js";
 import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
 import { ClaudeAuthMonitor } from "./claude/claude-auth.js";
+import { QuickClaudeTasks } from "./claude/quick-tasks.js";
+import { RunTitleWriter } from "./application/run-titles.js";
 import {
   ClaudeAuthWatchSessionRunner,
   LoggingSessionRunner,
@@ -392,6 +394,13 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     settings,
     sandboxChoices,
     claude,
+    titles: new RunTitleWriter(
+      new QuickClaudeTasks(parts.structured, config),
+      runStore,
+      events,
+      clock,
+      logger,
+    ),
     markdown: new MarkdownRcaRenderer(),
     releaseRun: (runId) => {
       registry.revokeRun(runId);

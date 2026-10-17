@@ -102,6 +102,7 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     filesChanged: z.number().int().min(0),
   }),
   z.strictObject({ ...base, type: z.literal("runFailed"), reason: z.string() }),
+  z.strictObject({ ...base, type: z.literal("titled"), title: z.string() }),
   z.strictObject({
     ...base,
     type: z.literal("approvalRequested"),

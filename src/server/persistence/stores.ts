@@ -86,6 +86,7 @@ const runRow = z.object({
   rca_json: nullableJson(rcaReportSchema),
   brief_json: nullableJson(runBriefSchema),
   failure: z.string().nullable(),
+  title: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -114,7 +115,7 @@ const toSummary = (row: RunRow): RunSummary => ({
   problem: row.problem,
   status: row.status,
   trigger: row.trigger_kind,
-  title: row.rca_json?.title ?? null,
+  title: row.rca_json?.title ?? row.title,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -125,6 +126,11 @@ export class RunStore {
     private readonly db: Database,
     private readonly clock: Clock,
   ) {}
+
+  /** Claude's short title for a run (P4d); kept apart from `save` so a snapshot never overwrites it. */
+  setTitle(runId: string, title: string): void {
+    this.db.run("UPDATE runs SET title = :title WHERE id = :id", { id: runId, title });
+  }
 
   save(run: Run): void {
     const { request } = run;

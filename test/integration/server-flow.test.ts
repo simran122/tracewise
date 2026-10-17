@@ -638,3 +638,29 @@ describe("Claude sign-in (PLAN §10b)", () => {
     await startRun(server);
   });
 });
+
+describe("run titles (P4d)", () => {
+  it("titles a long report with a short Haiku task, without tools, on the subscription", async () => {
+    const { server, launcher } = await start();
+    const run = await startRun(server, {
+      sandbox: false,
+      problem:
+        "The cart page crashes when a product has no price: Cannot read properties of null (reading 'toFixed')",
+    });
+    await expect
+      .poll(async () => {
+        const response = await server.http.inject({ method: "GET", url: "/api/runs", headers: AUTH });
+        return response.json<RunSummary[]>().find((summary) => summary.id === run.id)?.title;
+      })
+      .toBe("Cart total crashes on a null price");
+
+    const [task] = launcher.quickTasks;
+    expect(task?.args).toEqual(
+      expect.arrayContaining(["--restricted", "--disable-slash-commands", "--strict-mcp-config"]),
+    );
+    expect(task?.args[task.args.indexOf("--model") + 1]).toBe("haiku");
+    expect(task?.args[task.args.indexOf("--tools") + 1]).toBe("");
+    expect(task?.stdin).toContain("crashes when a product has no price");
+    expect(launcher.quickTasks).toHaveLength(1);
+  });
+});
