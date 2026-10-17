@@ -19,6 +19,12 @@ describe("ClaudeCommandBuilder", () => {
     expect(spec.args).toContain("--no-chrome");
     // No effort chosen: the CLI's default.
     expect(spec.args).not.toContain("--effort");
+    // Independent of your own Claude Code: no user settings, no auto-memory.
+    expect(valueAfter(spec.args, "--setting-sources")).toBe("project");
+    expect(JSON.parse(valueAfter(spec.args, "--settings") ?? "{}")).toMatchObject({
+      autoMemoryEnabled: false,
+      autoDreamEnabled: false,
+    });
   });
 
   it("passes the run's model effort", () => {
@@ -47,7 +53,7 @@ describe("ClaudeCommandBuilder", () => {
     expect(JSON.parse(valueAfter(spec.args, "--agents") ?? "{}")).toHaveProperty("dbg-triage");
     expect(valueAfter(spec.args, "--agent")).toBe("dbg-triage");
     expect(valueAfter(spec.args, "--json-schema")).toBe('{"type":"object"}');
-    expect(valueAfter(spec.args, "--settings")).toBe('{"sandbox":{"enabled":true}}');
+    expect(valueAfter(spec.args, "--settings")).toBe('{"sandbox":{"enabled":true},"autoMemoryEnabled":false,"autoDreamEnabled":false}');
     expect(valueAfter(spec.args, "--resume")).toBe("session-1");
     expect(valueAfter(spec.args, "--add-dir")).toBe("/other");
     expect(spec.env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"]).toBe("1");

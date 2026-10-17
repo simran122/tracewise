@@ -561,6 +561,7 @@ Agents only ever have **read** Jira tools. Writes are drafted as `Approval(kind=
 
 ### 9.4 Other guards
 
+- **Runs are independent of your own Claude Code** (your rule, 2026-10-17): no user settings, `~/.claude/CLAUDE.md`, user skills, plugins, agents, MCP servers, hooks or auto-memory ever reach a run (`--setting-sources project`, `--strict-mcp-config`, `autoMemoryEnabled: false`, `autoDreamEnabled: false`; spike #14). Only the app's agents, approved-skills plugin and bridges, plus the repo's own `CLAUDE.md` / `.claude/`.
 - Server binds `127.0.0.1`, requires a signed-in session (Touch ID or password), and checks `Origin`. Pages opened on 127.0.0.1 redirect to `localhost` (passkeys need a host name).
 - Slack events are accepted only from your user ID, in DMs only.
 - `ANTHROPIC_API_KEY` is stripped from every child process, so runs can't fall back to API billing.

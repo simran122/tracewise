@@ -201,6 +201,11 @@ export class ClaudeCommandBuilder {
       "--settings",
       JSON.stringify({
         sandbox: { enabled: spec.sandbox },
+        // Runs are independent of your own Claude Code: never your auto-memory (read or write), nor its background
+        // consolidation. Your user settings, CLAUDE.md, skills, plugins, MCP servers and hooks are already kept out
+        // by --setting-sources project and --strict-mcp-config.
+        autoMemoryEnabled: false,
+        autoDreamEnabled: false,
         ...(spec.denyRules.length > 0 ? { permissions: { deny: spec.denyRules } } : {}),
       }),
     );
