@@ -1,7 +1,5 @@
-import { homedir } from "node:os";
-import { isAbsolute, relative, resolve } from "node:path";
 import { CommandAnalyzer } from "./command-analyzer.js";
-import { READ_VERBS, isBrowserInteraction } from "./guard-handlers.js";
+import { READ_VERBS, bashPaths, insideRepos, isBrowserInteraction } from "./guard-handlers.js";
 import { SKILL_PLUGIN } from "../skills/skill-plugin.js";
 import {
   type PermissionRequest,
@@ -135,27 +133,15 @@ const READ_ONLY_GIT = new Set([
   "shortlog",
 ]);
 
-/** Absolute or home-relative path arguments, plus `-C <dir>` style directory flags. */
-const pathArguments = (args: readonly string[]): string[] =>
-  args
-    .filter((arg) => arg.startsWith("/") || arg.startsWith("~"))
-    .map((arg) => arg.replace(/^~(?=\/|$)/, homedir()));
-
-const insideRepos = (path: string, repoPaths: readonly string[]): boolean =>
-  repoPaths.some((repo) => {
-    const rel = relative(repo, resolve(path));
-    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-  });
-
 /**
- * A command is read-only only if every program is read-only AND every absolute path it names lies inside the
- * project's repos. Reading elsewhere on your Mac asks first.
+ * A command is read-only only if every program is read-only AND every path it names (`cd` and `..` included)
+ * lies inside the project's repos. Reading elsewhere on your Mac asks first.
  */
-const isReadOnlyCommand = (command: string, repoPaths: readonly string[]): boolean => {
-  const analysis = analyzer.analyze(command);
+const isReadOnlyCommand = (request: PermissionRequest): boolean => {
+  const analysis = analyzer.analyze(stringInput(request, "command") ?? "");
   if (analysis.hasDynamicExecution || analysis.writesFiles || analysis.commands.length === 0) return false;
+  if (!bashPaths(request).every((path) => insideRepos(path, request.repoPaths))) return false;
   return analysis.commands.every(({ program, args }) => {
-    if (!pathArguments(args).every((path) => insideRepos(path, repoPaths))) return false;
     if (READ_ONLY_PROGRAMS.has(program)) return true;
     if (program === "cd") return args.length > 0;
     if (program === "find") return !args.some((arg) => ["-exec", "-execdir", "-delete", "-ok"].includes(arg));
@@ -190,7 +176,7 @@ export class ReadOnlyAllowlistHandler extends PermissionHandler {
     if (isReadOnlyIntegrationTool(request.toolName)) return allow();
     if (request.toolName === "mcp__claude-in-chrome__computer" && !isBrowserInteraction(request))
       return allow();
-    if (isBash(request) && isReadOnlyCommand(stringInput(request, "command") ?? "", request.repoPaths))
+    if (isBash(request) && isReadOnlyCommand(request))
       return allow();
     return null;
   }

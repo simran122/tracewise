@@ -29,6 +29,7 @@ export const permissionRequest = (
   mode: options.mode ?? "manual",
   environment: profile(options.environment),
   repoPaths: [REPO, "/repos/shop-api"],
+  cwd: REPO,
   trustedDocDomains: ["github.com", "react.dev", "developer.mozilla.org"],
 });
 

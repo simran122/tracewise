@@ -98,6 +98,7 @@ export class GuardedSessionPolicy implements SessionPolicy {
       mode: request.mode,
       environment: environmentProfile(request.project, request.environment),
       repoPaths: request.project.repos.map((repo) => repo.localPath),
+      cwd: builder.value.cwd,
       trustedDocDomains: this.options.trustedDocDomains,
     });
     this.sessionCounter += 1;

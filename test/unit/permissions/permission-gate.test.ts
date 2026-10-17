@@ -299,3 +299,27 @@ describe("PermissionGate.decide in Auto mode", () => {
     expect(store.list({})).toEqual([]);
   });
 });
+
+describe("PermissionGate chain: paths in Bash commands", () => {
+  // The command an agent ran during the acceptance run (2026-10-17): Tracewise's own repo, above the project.
+  const outside = `cd ${HOME} && grep -n "spawn\\|API_PORT\\|server.js"`;
+
+  it.each([
+    ["cd above the repos", outside],
+    ["climbing out with cd ..", "cd .. && ls"],
+    ["climbing out with ../..", "cat ../../etc/hosts"],
+    ["a home path", "grep -r token ~/Projects"],
+  ])("denies %s in Auto and asks in Manual", async (_label, command) => {
+    expect(await verdictOf(bash(command, { mode: "auto" }))).toBe("deny");
+    expect(await verdictOf(bash(command))).toBe("ask");
+  });
+
+  it.each([
+    ["a grep pattern that looks like a path", `grep -rn "/api/orders/quote" .`],
+    ["cd into the repo then search", `cd ${REPO} && grep -rn "/api/orders" src`],
+    ["a sibling repo of the project", "cat ../shop-api/src/server.js"],
+  ])("allows %s in both modes", async (_label, command) => {
+    expect(await verdictOf(bash(command, { mode: "auto" }))).toBe("allow");
+    expect(await verdictOf(bash(command))).toBe("allow");
+  });
+});

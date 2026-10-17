@@ -12,6 +12,8 @@ export interface SessionPermissionContext {
   readonly mode: RunMode;
   readonly environment: EnvironmentProfile;
   readonly repoPaths: readonly string[];
+  /** The session's working directory: relative paths and `cd` in its commands start here. */
+  readonly cwd: string;
   readonly trustedDocDomains: readonly string[];
 }
 

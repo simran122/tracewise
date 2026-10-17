@@ -9,6 +9,7 @@ const context = (runId: string) => ({
   mode: "manual" as const,
   environment: profile(),
   repoPaths: [],
+  cwd: "/repos/shop-web",
   trustedDocDomains: [],
 });
 

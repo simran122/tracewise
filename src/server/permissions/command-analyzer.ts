@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 
 /** What a shell command line does, as far as the permission chain is concerned. */
 export interface CommandAnalysis {
@@ -148,3 +148,48 @@ export class CommandAnalyzer {
     return { raw: command, commands, hasDynamicExecution, writesFiles };
   }
 }
+
+export interface NamedPath {
+  readonly path: string;
+  /** A `cd` target: always a directory the command moves into, so it's checked even if it doesn't exist. */
+  readonly isCd: boolean;
+}
+
+const climbs = (arg: string): boolean => arg.split("/").includes("..");
+
+/** "/Users/me/x" → "/Users". */
+const topFolder = (path: string): string => `/${path.split("/")[1] ?? ""}`;
+
+/**
+ * Every path a command line names, resolved: `cd` targets (each moves the base for the commands after it),
+ * absolute and `~` paths, and relative paths that climb with `..`. Other relative arguments stay under the base.
+ * An absolute word is a path when its top folder exists ("/Users/…", "/etc/…"); a grep pattern such as
+ * "/api/orders" is not.
+ */
+export const namedPaths = (
+  analysis: CommandAnalysis,
+  cwd: string,
+  home: string,
+  exists: (path: string) => boolean,
+): NamedPath[] => {
+  const expand = (arg: string): string => arg.replace(/^~(?=\/|$)/, home);
+  const found: NamedPath[] = [];
+  let base = cwd;
+  for (const { program, args } of analysis.commands) {
+    if (program === "cd") {
+      const target = args.find((arg) => !arg.startsWith("-") || arg === "-");
+      base = target === undefined || target === "-" ? home : resolve(base, expand(target));
+      found.push({ path: base, isCd: true });
+      continue;
+    }
+    for (const arg of args) {
+      if (arg.startsWith("/") || arg.startsWith("~")) {
+        const path = resolve(expand(arg));
+        if (exists(topFolder(path))) found.push({ path, isCd: false });
+      } else if (climbs(arg)) {
+        found.push({ path: resolve(base, arg), isCd: false });
+      }
+    }
+  }
+  return found;
+};

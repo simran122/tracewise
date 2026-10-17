@@ -13,6 +13,8 @@ export interface PermissionRequest {
   readonly environment: EnvironmentProfile;
   /** Absolute paths agents may touch: the project's repos. */
   readonly repoPaths: readonly string[];
+  /** The session's working directory: relative paths and `cd` in its commands start here. */
+  readonly cwd: string;
   readonly trustedDocDomains: readonly string[];
 }
 

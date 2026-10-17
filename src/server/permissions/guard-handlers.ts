@@ -1,8 +1,9 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { errorMessage } from "../core/errors.js";
 import { type FixActionCatalog, previewText } from "../data/fix-actions.js";
-import { CommandAnalyzer } from "./command-analyzer.js";
+import { CommandAnalyzer, namedPaths } from "./command-analyzer.js";
 import {
   type PermissionRequest,
   PermissionHandler,
@@ -32,6 +33,15 @@ const isInside = (child: string, parent: string): boolean => {
   const rel = relative(parent, child);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 };
+
+export const insideRepos = (path: string, repoPaths: readonly string[]): boolean =>
+  repoPaths.some((repo) => isInside(resolve(path), repo));
+
+/** Paths a Bash command names, resolved from the session's working directory (`cd` included). */
+export const bashPaths = (request: PermissionRequest): string[] =>
+  namedPaths(analyzer.analyze(stringInput(request, "command") ?? ""), request.cwd, HOME, existsSync).map(
+    (named) => named.path,
+  );
 
 /** Locations that hold credentials or the app's own state. */
 const SECRET_LOCATIONS = [
@@ -217,13 +227,19 @@ export class BrowserScopeHandler extends PermissionHandler {
   }
 }
 
-/** 7. File tools stay inside the project's repos. */
+/**
+ * 7. File tools stay inside the project's repos. A Bash command naming a path outside them asks you in Manual
+ * (via the read-only check) and is denied in Auto, where nobody is asked (PLAN §9.6).
+ */
 export class PathScopeHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
-    const paths = toolPaths(request).map((path) => resolve(path));
-    if (paths.length === 0) return null;
-    const outside = paths.find((path) => !request.repoPaths.some((repo) => isInside(path, repo)));
-    return outside ? deny(`Blocked: ${outside} is outside this project's repositories.`) : null;
+    const outside = toolPaths(request).find((path) => !insideRepos(path, request.repoPaths));
+    if (outside) return deny(`Blocked: ${resolve(outside)} is outside this project's repositories.`);
+    if (request.mode !== "auto" || !isBash(request)) return null;
+    const outsideCommand = bashPaths(request).find((path) => !insideRepos(path, request.repoPaths));
+    return outsideCommand
+      ? deny(`Blocked in Auto mode: ${outsideCommand} is outside this project's repositories.`)
+      : null;
   }
 }
 
