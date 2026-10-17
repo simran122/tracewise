@@ -5,10 +5,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ENV_LABEL } from "../projects/environments.js";
 import { useNavigate } from "@tanstack/react-router";
+import type { UseMutationResult } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { Controller, useForm, useFormState, useWatch } from "react-hook-form";
 import { ENVIRONMENT_KINDS, RUN_MODES } from "../../../shared/constants.js";
-import { type StartRunRequest, startRunRequestSchema } from "../../../shared/schemas/api.js";
+import { type RunSummary, type StartRunRequest, startRunRequestSchema } from "../../../shared/schemas/api.js";
 import type { ProjectDto } from "../../../shared/schemas/project.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
 import { ALL_PROJECTS, closeNewRun, newRunDialog, projectFilter } from "../../app/ui-state.js";
@@ -19,7 +20,7 @@ import { useStore } from "../../shared/lib/store.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { BrandLogo } from "../../shared/ui/BrandLogo.js";
 import { Button } from "../../shared/ui/Button.js";
-import { Dialog } from "../../shared/ui/Dialog.js";
+import { Dialog, DialogError, DialogLoading } from "../../shared/ui/Dialog.js";
 import { FieldFrame, TextArea } from "../../shared/ui/Field.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
 import { MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
@@ -27,17 +28,25 @@ import { Select } from "../../shared/ui/Select.js";
 
 const AUTO = "auto";
 
+/** The form's id: Start run sits in the dialog's footer, outside the form. */
+const FORM_ID = "new-run-form";
 
 interface NewRunFormProps {
   readonly projects: readonly ProjectDto[];
   readonly settings: AppSettings;
   readonly initialProjectId: string;
   readonly problem: string;
+  readonly start: UseMutationResult<RunSummary, Error, StartRunRequest>;
 }
 
 /** Mounted when the dialog opens, so defaults come from the current settings and a refetch never wipes your typing. */
-const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFormProps): ReactElement => {
-  const start = useStartRun();
+const NewRunForm = ({
+  projects,
+  settings,
+  initialProjectId,
+  problem,
+  start,
+}: NewRunFormProps): ReactElement => {
   const navigate = useNavigate();
   const form = useForm<StartRunRequest>({
     resolver: zodResolver(startRunRequestSchema),
@@ -65,144 +74,136 @@ const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFor
   });
 
   return (
-    <>
-      <form id="new-run-form" className="form-grid" onSubmit={(event) => void submit(event)} noValidate>
-        <Controller
-          control={form.control}
-          name="projectId"
-          render={({ field, fieldState }) => (
-            <FieldFrame label="Project" error={fieldState.error ? "Choose a project" : undefined}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  options={projects.map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                    hint: `${p.repos.length} repos`,
-                    ...(p.repos[0] ? { icon: <BrandLogo stack={p.repos[0].stack} size={16} /> } : {}),
-                  }))}
-                  value={field.value || null}
-                  onChange={field.onChange}
-                  onBlur={field.onBlur}
-                  invalid={Boolean(fieldState.error)}
-                  placeholder={projects.length === 0 ? "Add a project first" : "Choose…"}
-                />
-              )}
-            </FieldFrame>
-          )}
-        />
-        <Controller
-          control={form.control}
-          name="environment"
-          render={({ field }) => (
-            <FieldFrame
-              group
-              label="Environment"
-              hint={field.value === "production" ? "Production is read-only." : undefined}
-            >
-              {({ labelId }) => (
-                <SegmentedControl
-                  label={{ labelledBy: labelId }}
-                  options={environments.map((kind) => ({ value: kind, label: ENV_LABEL[kind] }))}
-                  value={field.value}
-                  onChange={field.onChange}
-                />
-              )}
-            </FieldFrame>
-          )}
-        />
-        <TextArea
-          label="Problem"
-          wide
-          rows={5}
-          placeholder="What's wrong, where you saw it, error text, since when…"
-          data-autofocus
-          error={errors.problem ? "Describe the problem" : undefined}
-          {...form.register("problem")}
-        />
-        <Controller
-          control={form.control}
-          name="mode"
-          render={({ field }) => (
-            <FieldFrame group label="Mode" hint={MODE_HELP[mode]}>
-              {({ labelId }) => (
-                <SegmentedControl
-                  label={{ labelledBy: labelId }}
-                  options={RUN_MODES.map((m) => ({ value: m, label: MODE_LABELS[m] }))}
-                  value={field.value ?? "manual"}
-                  onChange={field.onChange}
-                />
-              )}
-            </FieldFrame>
-          )}
-        />
-        <Controller
-          control={form.control}
-          name="model"
-          render={({ field }) => (
-            <FieldFrame group label="Model" hint="Opus for the deepest analysis.">
-              {({ labelId }) => (
-                <SegmentedControl
-                  label={{ labelledBy: labelId }}
-                  options={[
-                    { value: "opus", label: "Opus" },
-                    { value: "sonnet", label: "Sonnet" },
-                  ]}
-                  value={field.value ?? "opus"}
-                  onChange={field.onChange}
-                />
-              )}
-            </FieldFrame>
-          )}
-        />
-        <Controller
-          control={form.control}
-          name="pinnedSpecialist"
-          render={({ field }) => (
-            <FieldFrame label="Specialist" hint="Auto lets the Lead pick per repo.">
-              {({ id }) => (
-                <Select
-                  id={id}
-                  options={[
-                    { value: AUTO, label: "Auto" },
-                    ...specialistOptions.map((o) => ({
-                      value: o.value,
-                      label: o.meta.name,
-                      icon: <AgentIcon agent={o.meta} size={16} />,
-                    })),
-                  ]}
-                  value={field.value ?? AUTO}
-                  onChange={(value) => {
-                    field.onChange(value === AUTO ? undefined : value);
-                  }}
-                />
-              )}
-            </FieldFrame>
-          )}
-        />
-        {start.error ? (
-          <p className="field-error field-wide" role="alert">
-            {errorText(start.error)}
-          </p>
-        ) : null}
-      </form>
-      <footer className="dialog-foot dialog-foot-inline">
-        <Button variant="quiet" onClick={closeNewRun}>
-          Cancel
-        </Button>
-        <Button variant="primary" icon="play" busy={start.isPending} type="submit" form="new-run-form">
-          Start run
-        </Button>
-      </footer>
-    </>
+    <form id={FORM_ID} className="form-grid" onSubmit={(event) => void submit(event)} noValidate>
+      <Controller
+        control={form.control}
+        name="projectId"
+        render={({ field, fieldState }) => (
+          <FieldFrame label="Project" error={fieldState.error ? "Choose a project" : undefined}>
+            {({ id }) => (
+              <Select
+                id={id}
+                options={projects.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  hint: `${p.repos.length} repos`,
+                  ...(p.repos[0] ? { icon: <BrandLogo stack={p.repos[0].stack} size={16} /> } : {}),
+                }))}
+                value={field.value || null}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                invalid={Boolean(fieldState.error)}
+                placeholder={projects.length === 0 ? "Add a project first" : "Choose…"}
+              />
+            )}
+          </FieldFrame>
+        )}
+      />
+      <Controller
+        control={form.control}
+        name="environment"
+        render={({ field }) => (
+          <FieldFrame
+            group
+            label="Environment"
+            hint={field.value === "production" ? "Production is read-only." : undefined}
+          >
+            {({ labelId }) => (
+              <SegmentedControl
+                label={{ labelledBy: labelId }}
+                options={environments.map((kind) => ({ value: kind, label: ENV_LABEL[kind] }))}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            )}
+          </FieldFrame>
+        )}
+      />
+      <TextArea
+        label="Problem"
+        wide
+        rows={5}
+        placeholder="What's wrong, where you saw it, error text, since when…"
+        data-autofocus
+        error={errors.problem ? "Describe the problem" : undefined}
+        {...form.register("problem")}
+      />
+      <Controller
+        control={form.control}
+        name="mode"
+        render={({ field }) => (
+          <FieldFrame group label="Mode" hint={MODE_HELP[mode]}>
+            {({ labelId }) => (
+              <SegmentedControl
+                label={{ labelledBy: labelId }}
+                options={RUN_MODES.map((m) => ({ value: m, label: MODE_LABELS[m] }))}
+                value={field.value ?? "manual"}
+                onChange={field.onChange}
+              />
+            )}
+          </FieldFrame>
+        )}
+      />
+      <Controller
+        control={form.control}
+        name="model"
+        render={({ field }) => (
+          <FieldFrame group label="Model" hint="Opus for the deepest analysis.">
+            {({ labelId }) => (
+              <SegmentedControl
+                label={{ labelledBy: labelId }}
+                options={[
+                  { value: "opus", label: "Opus" },
+                  { value: "sonnet", label: "Sonnet" },
+                ]}
+                value={field.value ?? "opus"}
+                onChange={field.onChange}
+              />
+            )}
+          </FieldFrame>
+        )}
+      />
+      <Controller
+        control={form.control}
+        name="pinnedSpecialist"
+        render={({ field }) => (
+          <FieldFrame label="Specialist" hint="Auto lets the Lead pick per repo.">
+            {({ id }) => (
+              <Select
+                id={id}
+                options={[
+                  { value: AUTO, label: "Auto" },
+                  ...specialistOptions.map((o) => ({
+                    value: o.value,
+                    label: o.meta.name,
+                    icon: <AgentIcon agent={o.meta} size={16} />,
+                  })),
+                ]}
+                value={field.value ?? AUTO}
+                onChange={(value) => {
+                  field.onChange(value === AUTO ? undefined : value);
+                }}
+              />
+            )}
+          </FieldFrame>
+        )}
+      />
+      {start.error ? (
+        <p className="field-error field-wide" role="alert">
+          {errorText(start.error)}
+        </p>
+      ) : null}
+    </form>
   );
 };
 
 export const NewRunDialog = (): ReactElement => {
   const state = useStore(newRunDialog);
   const filter = useStore(projectFilter);
-  const projects = useProjects().data;
-  const settings = useSettings().data;
+  const projects = useProjects();
+  const settings = useSettings();
+  const start = useStartRun();
+  const failed = projects.error ?? settings.error;
   return (
     <Dialog
       open={state.open}
@@ -210,20 +211,40 @@ export const NewRunDialog = (): ReactElement => {
       title="New run"
       description="Describe the problem; the Lead writes the RCA."
       width="lg"
+      footer={
+        <>
+          <Button variant="quiet" onClick={closeNewRun}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            icon="play"
+            busy={start.isPending}
+            disabled={!projects.data || !settings.data}
+            type="submit"
+            form={FORM_ID}
+          >
+            Start run
+          </Button>
+        </>
+      }
     >
-      {projects && settings ? (
+      {projects.data && settings.data ? (
         <NewRunForm
-          projects={projects}
-          settings={settings}
+          projects={projects.data}
+          settings={settings.data}
           initialProjectId={
-            filter !== ALL_PROJECTS && projects.some((p) => p.id === filter)
+            filter !== ALL_PROJECTS && projects.data.some((p) => p.id === filter)
               ? filter
-              : (projects[0]?.id ?? "")
+              : (projects.data[0]?.id ?? "")
           }
           problem={state.problem ?? ""}
+          start={start}
         />
+      ) : failed ? (
+        <DialogError message={errorText(failed)} />
       ) : (
-        <div className="skeleton" style={{ height: 320 }} aria-hidden="true" />
+        <DialogLoading />
       )}
     </Dialog>
   );

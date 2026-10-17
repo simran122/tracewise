@@ -641,9 +641,10 @@ a.list-item:hover {
   }
 }
 
+// As tall as the New run form, the largest one that shouldn't scroll; longer bodies scroll.
 .dialog-lg {
   width: min(820px, calc(100vw - 32px));
-  height: min(720px, calc(100dvh - 48px));
+  height: min(600px, calc(100dvh - 48px));
 }
 
 .dialog-body {
@@ -812,13 +813,6 @@ a.list-item:hover {
   top: 0;
   left: 0;
   width: 100%;
-}
-
-.dialog-foot-inline {
-  position: sticky;
-  bottom: -18px;
-  margin: 18px -20px -18px;
-  background: var(--window);
 }
 
 // ---------- secret field ----------

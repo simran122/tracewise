@@ -295,6 +295,46 @@ test("Memory is a table: sort, filter, search and page through finished RCAs; ea
   await expect(page.getByRole("tab", { name: /RCA/ })).toHaveAttribute("aria-selected", "true");
 });
 
+test("New run opens straight to its form from any page, never to a loading block", async ({ page }) => {
+  await signIn(page);
+  // A fresh load of a page that doesn't use Settings itself: the app has to have loaded them already.
+  const settingsLoaded = page.waitForResponse((response) => response.url().endsWith("/api/settings"), {
+    timeout: 5_000,
+  });
+  await page.goto("/projects");
+  await settingsLoaded;
+  // Runs in the page (a string: this file has no DOM types): notes any loading block shown inside a dialog.
+  await page.evaluate(`
+    window.newRunSkeleton = false;
+    new MutationObserver(() => {
+      if (document.querySelector("dialog .skeleton")) window.newRunSkeleton = true;
+    }).observe(document.body, { subtree: true, childList: true });
+  `);
+  await page.getByRole("button", { name: "New run" }).first().click();
+  await expect(page.getByRole("dialog", { name: "New run" }).getByLabel("Problem")).toBeVisible();
+  expect(await page.evaluate("window.newRunSkeleton")).toBe(false);
+});
+
+test("New run is as tall as its form: no empty band above its buttons, nothing to scroll", async ({
+  page,
+}) => {
+  // Tall enough that the dialog's own height, not the window, decides.
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await signIn(page);
+  await page.getByRole("button", { name: "New run" }).first().click();
+  await expect(page.getByRole("dialog", { name: "New run" }).getByLabel("Problem")).toBeVisible();
+  const fit = await page.evaluate<{ gap: number; scrolls: boolean }>(`(() => {
+    const body = document.querySelector("dialog[open] .dialog-content");
+    const form = body.querySelector("form");
+    return {
+      gap: body.getBoundingClientRect().bottom - form.getBoundingClientRect().bottom,
+      scrolls: body.scrollHeight > body.clientHeight,
+    };
+  })()`);
+  expect(fit.scrolls).toBe(false);
+  expect(fit.gap).toBeLessThan(60);
+});
+
 test("the sidebar collapses to icons and the chat can be widened (and reset)", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Runs" }).first().click();
