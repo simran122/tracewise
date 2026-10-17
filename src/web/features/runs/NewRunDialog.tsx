@@ -9,7 +9,6 @@ import type { ProjectDto } from "../../../shared/schemas/project.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
 import { ALL_PROJECTS, closeNewRun, newRunDialog, projectFilter } from "../../app/ui-state.js";
 import { errorText } from "../../shared/api/http.js";
-import { InlineNote } from "../../shared/ui/InlineNote.js";
 import { useProjects, useSettings, useStartRun } from "../../shared/api/queries.js";
 import { specialistOptions } from "../../shared/lib/agents.js";
 import { useStore } from "../../shared/lib/store.js";
@@ -187,9 +186,13 @@ const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFor
             </FieldFrame>
           )}
         />
+        {start.error ? (
+          <p className="field-error field-wide" role="alert">
+            {errorText(start.error)}
+          </p>
+        ) : null}
       </form>
       <footer className="dialog-foot dialog-foot-inline">
-        <InlineNote note={start.error ? { tone: "err", text: errorText(start.error) } : null} />
         <Button variant="quiet" onClick={closeNewRun}>
           Cancel
         </Button>

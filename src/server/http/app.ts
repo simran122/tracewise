@@ -1,5 +1,10 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { type ZodTypeProvider, serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
+import {
+  type ZodTypeProvider,
+  hasZodFastifySchemaValidationErrors,
+  serializerCompiler,
+  validatorCompiler,
+} from "fastify-type-provider-zod";
 import { z } from "zod";
 import { existsSync } from "node:fs";
 import fastifyStatic from "@fastify/static";
@@ -18,7 +23,7 @@ import {
 } from "../../shared/schemas/api.js";
 import { projectSchema } from "../../shared/schemas/project.js";
 import type { DebugAgentFacade } from "../application/debug-agent-facade.js";
-import { DomainError, TooManyAttemptsError } from "../core/errors.js";
+import { DomainError, TooManyAttemptsError, ValidationError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { AuthService } from "../auth/auth-service.js";
 import { registerAccountRoutes, registerPublicAuthRoutes } from "./auth-routes.js";
@@ -103,7 +108,26 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     const error = thrown instanceof Error ? thrown : new Error(String(thrown));
     if (error instanceof TooManyAttemptsError) reply.header("retry-after", String(error.retryAfterSeconds));
     if (error instanceof DomainError) {
-      await reply.code(STATUS_BY_CODE[error.code] ?? 500).send({ error: error.message, code: error.code });
+      const fields =
+        error instanceof ValidationError && error.field ? { fields: { [error.field]: error.message } } : {};
+      await reply
+        .code(STATUS_BY_CODE[error.code] ?? 500)
+        .send({ error: error.message, code: error.code, ...fields });
+      return;
+    }
+    if (hasZodFastifySchemaValidationErrors(error)) {
+      // Plain messages by input ("name": "Give it a name"), not Fastify's "body/name …" text.
+      const fields = Object.fromEntries(
+        error.validation.map((issue) => [
+          issue.instancePath.replace(/^\//, "").replaceAll("/", "."),
+          issue.message,
+        ]),
+      );
+      await reply.code(400).send({
+        error: error.validation[0]?.message ?? "Invalid request",
+        code: "VALIDATION_FAILED",
+        fields,
+      });
       return;
     }
     const validation = (error as { validation?: unknown }).validation;

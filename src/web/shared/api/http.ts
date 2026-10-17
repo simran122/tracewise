@@ -6,11 +6,17 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Validation problems by input, to show under each field. */
+    readonly fields: Readonly<Record<string, string>> = {},
   ) {
     super(message);
     this.name = "ApiError";
   }
 }
+
+/** The server's per-field messages for a failed request (empty for other errors). */
+export const fieldErrors = (error: unknown): Readonly<Record<string, string>> =>
+  error instanceof ApiError ? error.fields : {};
 
 interface RequestOptions {
   readonly method?: "GET" | "POST" | "PUT" | "DELETE";
@@ -29,7 +35,7 @@ const send = async (path: string, options: RequestOptions): Promise<Response> =>
   if (response.ok) return response;
   const parsed = errorResponseSchema.safeParse(await response.json().catch(() => null));
   throw parsed.success
-    ? new ApiError(response.status, parsed.data.code, parsed.data.error)
+    ? new ApiError(response.status, parsed.data.code, parsed.data.error, parsed.data.fields ?? {})
     : new ApiError(response.status, "HTTP_ERROR", `${response.status} ${response.statusText}`);
 };
 

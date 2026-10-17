@@ -93,7 +93,12 @@ export const chatMessageResponseSchema = z.strictObject({ answer: z.string() });
 
 export const sandboxChoiceRequestSchema = z.strictObject({ enabled: z.boolean() });
 
-export const errorResponseSchema = z.strictObject({ error: z.string(), code: z.string() });
+export const errorResponseSchema = z.strictObject({
+  error: z.string(),
+  code: z.string(),
+  /** Validation problems by input (e.g. { name: "Give it a name" }), for showing under each field. */
+  fields: z.record(z.string(), z.string()).optional(),
+});
 
 export type StartRunRequest = z.infer<typeof startRunRequestSchema>;
 export type RunListQuery = z.infer<typeof runListQuerySchema>;

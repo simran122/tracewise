@@ -10,6 +10,13 @@ export abstract class DomainError extends Error {
 
 export class ValidationError extends DomainError {
   readonly code = "VALIDATION_FAILED";
+  /** The input the problem belongs to (e.g. "passphrase"), so a form can show it there. */
+  readonly field: string | undefined;
+
+  constructor(message: string, options?: ErrorOptions & { readonly field?: string }) {
+    super(message, options);
+    this.field = options?.field;
+  }
 }
 
 export class IllegalStateTransitionError extends DomainError {

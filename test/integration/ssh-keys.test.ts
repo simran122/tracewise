@@ -88,12 +88,20 @@ describe("SSH keys saved once, used by every server", () => {
       post({ name: "Laptop", privateKey: plain.public }),
       post({ name: "Laptop", privateKey: "hello" }),
     ]);
-    expect(problems.map((r) => [r.statusCode, r.json<{ error: string }>().error])).toEqual([
-      [400, "This key is protected: enter its passphrase."],
-      [400, "The passphrase is wrong."],
-      [400, "That's a public key: paste the private key."],
-      [400, "This isn't a private key SSH can read (OpenSSH or PEM format)."],
+    // Plain messages, each tagged with the field it belongs to (for showing it under that field).
+    expect(problems.map((r) => [r.statusCode, r.json<{ fields: Record<string, string> }>().fields])).toEqual([
+      [400, { passphrase: "This key is protected: enter its passphrase." }],
+      [400, { passphrase: "The passphrase is wrong." }],
+      [400, { privateKey: "That's a public key: use the private key." }],
+      [400, { privateKey: "This isn't a private key SSH can read (OpenSSH or PEM format)." }],
     ]);
+    // Schema validation: no "body/name" prefix, just the message under "name".
+    const unnamed = await post({ name: "", privateKey: plain.private });
+    expect(unnamed.json<unknown>()).toEqual({
+      error: "Give it a name",
+      code: "VALIDATION_FAILED",
+      fields: { name: "Give it a name" },
+    });
     const laptop = await post({ name: "Laptop", privateKey: protectedKey.private, passphrase: PASSPHRASE });
     expect(laptop.json<SshKeyDto>()).toMatchObject({ id: "laptop", isDefault: false });
 

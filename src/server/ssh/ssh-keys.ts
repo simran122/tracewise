@@ -66,10 +66,15 @@ export class SshKeyService implements SharedSshKeys {
   }
 
   async save(request: SaveSshKeyRequest): Promise<SshKeyDto> {
-    const { ssh } = await this.parse(request.privateKey, request.passphrase);
+    return this.saveKey(request, "privateKey");
+  }
+
+  /** `keyField`: where a key problem shows in the form (the pasted key, or the chosen file). */
+  private async saveKey(request: SaveSshKeyRequest, keyField: "privateKey" | "file"): Promise<SshKeyDto> {
+    const { ssh } = await this.parse(request.privateKey, request.passphrase, keyField);
     const taken = new Set(this.list().map((key) => key.id));
     const id = uniqueSlug(request.name, taken);
-    if (!id) throw new ValidationError("Use at least one letter or digit in the name.");
+    if (!id) throw new ValidationError("Use at least one letter or digit in the name.", { field: "name" });
     await this.secrets.set(account(id, "privateKey"), encodeMultiline(request.privateKey));
     if (request.passphrase) await this.secrets.set(account(id, "passphrase"), request.passphrase);
     const isDefault = taken.size === 0;
@@ -92,15 +97,14 @@ export class SshKeyService implements SharedSshKeys {
   async importFile(request: ImportSshKeyRequest): Promise<SshKeyDto> {
     const dir = resolve(this.sshDir);
     const path = resolve(dir, request.file);
-    if (!path.startsWith(dir + sep)) throw new ValidationError("A file name in ~/.ssh");
+    if (!path.startsWith(dir + sep)) throw new ValidationError("A file name in ~/.ssh", { field: "file" });
     const privateKey = await readFile(path, "utf8").catch(() => {
-      throw new ValidationError(`Couldn't read ~/.ssh/${request.file}.`);
+      throw new ValidationError(`Couldn't read ~/.ssh/${request.file}.`, { field: "file" });
     });
-    return this.save({
-      name: request.name,
-      privateKey,
-      ...(request.passphrase ? { passphrase: request.passphrase } : {}),
-    });
+    return this.saveKey(
+      { name: request.name, privateKey, ...(request.passphrase ? { passphrase: request.passphrase } : {}) },
+      "file",
+    );
   }
 
   /** Private key files in ~/.ssh (checked by their first line), so you can pick instead of pasting. */
@@ -163,17 +167,21 @@ export class SshKeyService implements SharedSshKeys {
   private async parse(
     privateKey: string,
     passphrase: string | undefined,
+    keyField: "privateKey" | "file",
   ): Promise<{ readonly ssh: { readonly type: string; readonly publicKey: Buffer } }> {
     // Loaded on first use, like the SSH connector.
     // `utils` is only on ssh2's CommonJS default export under Node's ESM loader.
     const { utils } = (await import("ssh2")).default;
     const parsed = utils.parseKey(privateKey, passphrase);
     if (parsed instanceof Error) {
-      throw new ValidationError(
-        KEY_PROBLEMS.find((p) => p.match.test(parsed.message))?.message ?? UNREADABLE,
-      );
+      const problem = KEY_PROBLEMS.find((p) => p.match.test(parsed.message));
+      throw problem
+        ? new ValidationError(problem.message, { field: "passphrase" })
+        : new ValidationError(UNREADABLE, { field: keyField });
     }
-    if (!parsed.isPrivateKey()) throw new ValidationError("That's a public key: paste the private key.");
+    if (!parsed.isPrivateKey()) {
+      throw new ValidationError("That's a public key: use the private key.", { field: keyField });
+    }
     return { ssh: { type: parsed.type, publicKey: parsed.getPublicSSH() } };
   }
 
