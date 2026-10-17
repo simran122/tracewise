@@ -12,6 +12,7 @@ const SETTINGS: AppSettings = {
   defaultMode: "approve",
   sandboxByDefault: false,
   timeZone: "Asia/Kolkata",
+  browser: "chrome",
 };
 
 describe("SettingsPage", () => {

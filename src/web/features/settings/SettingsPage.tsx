@@ -115,6 +115,21 @@ export const SettingsPage = (): ReactElement => {
                     />
                   )}
                 </Setting>
+                <Setting
+                  title="Browser for frontend bugs"
+                  note={noteFor("browser")}
+                  help="Opens the app in your Chrome for frontend bugs."
+                >
+                  {() => (
+                    <Switch
+                      label="Use Claude in Chrome"
+                      checked={settings.browser === "chrome"}
+                      onChange={(value) => {
+                        update("browser", value ? "chrome" : "off");
+                      }}
+                    />
+                  )}
+                </Setting>
               </>
             ) : (
               <div className="skeleton" style={{ height: 160 }} />

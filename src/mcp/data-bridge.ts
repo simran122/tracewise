@@ -27,7 +27,11 @@ const post = async <T>(path: string, body: unknown, schema: z.ZodType<T>): Promi
 
 const toolsSchema = z.object({
   tools: z.array(
-    z.object({ name: z.string(), description: z.string(), inputSchema: z.looseObject({ type: z.literal("object") }) }),
+    z.object({
+      name: z.string(),
+      description: z.string(),
+      inputSchema: z.looseObject({ type: z.literal("object") }),
+    }),
   ),
 });
 const resultSchema = z.object({ text: z.string(), isError: z.boolean() });

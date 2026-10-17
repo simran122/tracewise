@@ -1,3 +1,4 @@
+import { CHROME_DENIED_TOOLS } from "../browser/browser-policy.js";
 import type { ClaudeCommandBuilder } from "../claude/session-spec.js";
 import type { EventSource } from "../domain/run/run-events.js";
 import type { Run } from "../domain/run/run.js";
@@ -47,6 +48,7 @@ export const ALWAYS_DENIED_TOOLS = [
   "Bash(printenv:*)",
   "Bash(lldb:*)",
   "Bash(dtrace:*)",
+  ...CHROME_DENIED_TOOLS,
 ] as const;
 
 /**
@@ -86,7 +88,6 @@ export class ReadOnlyInvestigationPolicy implements SessionPolicy {
       .deny(SECRET_DENY_RULES)
       .settingSources(["project"])
       .mcpConfigs([], true)
-      .sandbox(context.run.request.sandbox)
-      .chrome(false);
+      .sandbox(context.run.request.sandbox);
   }
 }

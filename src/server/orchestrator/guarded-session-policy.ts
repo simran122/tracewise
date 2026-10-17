@@ -126,7 +126,6 @@ export class GuardedSessionPolicy implements SessionPolicy {
       .mcpConfigs([mcpConfig], true)
       .settingSources(["project"])
       .environment({ MCP_TOOL_TIMEOUT: String(this.options.approvalTimeoutMs + 60_000) })
-      .sandbox(request.sandbox)
-      .chrome(false);
+      .sandbox(request.sandbox);
   }
 }

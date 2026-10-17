@@ -173,12 +173,24 @@ describe("SettingsStore", () => {
       defaultMode: "approve",
       sandboxByDefault: false,
       timeZone: "UTC",
+      browser: "chrome",
     } as const;
     const store = new SettingsStore(db, defaults);
     expect(store.get()).toEqual(defaults);
     store.save({ ...defaults, timeZone: "Asia/Kolkata" });
     store.save({ ...defaults, timeZone: "Europe/London" });
     expect(store.get()).toEqual({ ...defaults, timeZone: "Europe/London" });
+
+    // Settings saved before the browser switch existed load with Claude in Chrome on.
+    db.run("UPDATE settings SET value_json = :v WHERE key = 'app'", {
+      v: JSON.stringify({
+        defaultModel: "sonnet",
+        defaultMode: "approve",
+        sandboxByDefault: true,
+        timeZone: "UTC",
+      }),
+    });
+    expect(store.get()).toMatchObject({ defaultModel: "sonnet", browser: "chrome" });
   });
 });
 

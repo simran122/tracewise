@@ -1,5 +1,6 @@
 import type { BriefFact } from "../../shared/schemas/brief.js";
 import type { PastFix } from "../../shared/schemas/memory.js";
+import type { BrowserAccess } from "../browser/browser-policy.js";
 import type { RepoFindings, TriagePlan } from "../../shared/schemas/rca.js";
 import type { RepoInvestigation } from "../domain/run/repo-investigation.js";
 import type { RunBrief } from "../domain/run/run-brief.js";
@@ -43,9 +44,27 @@ ${fence(
     .join("\n"),
 )}`;
 
+/** How to use the browser this session was given (none: nothing to say). */
+const renderBrowser = (browser: BrowserAccess | null, request: RunRequest, whenStuck: string): string => {
+  if (!browser) return "";
+  const lookOnly =
+    request.environment === "production"
+      ? "This is production: you can look (pages, console, network) but not click, type or run scripts.\n"
+      : "";
+  return `
+## Browser (Claude in Chrome, the user's own Chrome and logins)
+Reproduce the problem in the browser when it helps: open the app, read the page, the console and the network requests.
+App URLs you may open for this environment (nothing else):
+${browser.urls.map((u) => `- ${u.label}: ${u.url}`).join("\n")}
+${lookOnly}Browser tools load on demand: use ToolSearch with "select:${browser.tools.join(",")}".
+Record what you saw as evidence of kind "browser" with the URL and the console or network excerpt.
+If a login page appears, stop using the browser and ${whenStuck}. Never type passwords or fill in login forms.
+`.trim();
+};
+
 /** Builds the user prompt for each RCA phase. Untrusted input (the problem text) is always fenced. */
 export class PhasePromptFactory {
-  triage(request: RunRequest, past: readonly PastFix[] = []): string {
+  triage(request: RunRequest, past: readonly PastFix[] = [], browser: BrowserAccess | null = null): string {
     const project = request.project;
     const environment = project.environment(request.environment);
     const repos = project.repos
@@ -72,6 +91,8 @@ ${fence("problem", request.problem)}
 
 ${renderPastFixes(past)}
 
+${renderBrowser(browser, request, "note it as an evidence gap so the user can log in")}
+
 Your job in this phase (read-only, keep it short: roughly 15 tool calls or fewer):
 1. Restate the symptom precisely and classify it.
 2. Do a quick reconnaissance across the repositories (READMEs, contracts, entry points, the code paths the symptom implies) to decide which repositories are involved.
@@ -87,6 +108,7 @@ Do not attempt the full investigation or a fix here; specialists will go deep in
     plan: TriagePlan,
     investigation: RepoInvestigation,
     brief: RunBrief,
+    browser: BrowserAccess | null = null,
   ): string {
     const project = request.project;
     const repo = project.repo(investigation.repoId);
@@ -116,6 +138,8 @@ Your focus in this repository: **${investigation.focus}**
 ${renderBrief(brief, brief.toDto().facts)}
 
 Verify or disprove the hypotheses above for this repository and add your own (triage summary: ${plan.summary}).
+
+${renderBrowser(browser, request, "ask the Lead (ask_lead) to have the user log in")}
 
 This phase is **investigation only**: do not edit files. If you find the defect, describe the fix and include a unified diff in "proposedFix.diff" plus how to verify it.
 Set "repoId" to "${repo.id}" and "specialist" to "${investigation.specialist}" in your structured output.

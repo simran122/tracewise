@@ -18,6 +18,7 @@
     "size": "vite build && tsx scripts/check-bundle.ts",
     "e2e": "playwright test",
     "account:reset": "tsx scripts/account-reset.ts",
+    "fixture:shop": "tsx scripts/sample-shop.ts",
     "service:install": "npm run web:build && tsx scripts/service.ts install",
     "service:restart": "npm run web:build && tsx scripts/service.ts restart",
     "service:uninstall": "tsx scripts/service.ts uninstall",

@@ -1,4 +1,11 @@
 import { NO_FIX_MEMORY } from "../../../src/server/memory/fix-memory.js";
+import {
+  type BrowserPolicy,
+  CHROME_TOOLS,
+  ClaudeInChromePolicy,
+  NO_BROWSER,
+} from "../../../src/server/browser/browser-policy.js";
+import { Project } from "../../../src/server/domain/project/project.js";
 import { describe, expect, it } from "vitest";
 import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../../src/shared/constants.js";
 import { AgentCatalog } from "../../../src/server/agents/agent-catalog.js";
@@ -24,7 +31,13 @@ import {
   SequentialIds,
   silentLogger,
 } from "../../support/fakes.js";
-import { sampleFindings, sampleRca, sampleRequest, sampleTriagePlan } from "../../support/samples.js";
+import {
+  sampleFindings,
+  sampleProject,
+  sampleRca,
+  sampleRequest,
+  sampleTriagePlan,
+} from "../../support/samples.js";
 
 type Script = (spec: SessionSpec, index: number) => ScriptedTurn | Error;
 
@@ -41,7 +54,7 @@ const happyScript: Script = (spec) => {
   return { structuredOutput: sampleFindings(repoId, specialistOf(spec)) };
 };
 
-const setup = (script: Script, retries = 2, crossCheckRounds = 0) => {
+const setup = (script: Script, retries = 2, crossCheckRounds = 0, browser: BrowserPolicy = NO_BROWSER) => {
   const runner = new ScriptedSessionRunner(script);
   const events: RunEvent[] = [];
   const bus = new EventBus<RunEvent>(silentLogger());
@@ -50,6 +63,7 @@ const setup = (script: Script, retries = 2, crossCheckRounds = 0) => {
   const orchestrator = new RunOrchestrator({
     sandboxGate: noSandboxQuestion,
     memory: NO_FIX_MEMORY,
+    browser,
     structured: new StructuredSessionExecutor(runner, prompts, retries),
     catalog: new AgentCatalog(),
     prompts,
@@ -77,6 +91,33 @@ const statuses = (events: readonly RunEvent[]): string[] =>
   events.filter((e): e is RunStatusChanged => e instanceof RunStatusChanged).map((e) => e.status);
 
 describe("RunOrchestrator", () => {
+  it("gives Claude in Chrome to triage and the frontend specialist only, with the app URLs in their prompts", async () => {
+    const withUrls = new Project({
+      ...sampleProject().toDto(),
+      environments: [
+        { kind: "local", access: "readWrite", urls: [{ label: "Web app", url: "http://localhost:5180" }] },
+      ],
+    });
+    const { runner, execute } = setup(happyScript, 2, 0, new ClaudeInChromePolicy(() => true));
+    expect((await execute(sampleRequest(withUrls))).status).toBe("succeeded");
+    const specs = runner.calls.map((call) => call.spec);
+    const byAgent = (agent: string) => specs.filter((s) => s.agent === agent && s.resumeSessionId === null);
+    const [triage] = byAgent(TRIAGE_AGENT_NAME);
+    const [frontend] = byAgent("dbg-frontend-debugger");
+    const [backend] = byAgent("dbg-api-debugger");
+
+    for (const spec of [triage, frontend]) {
+      expect(spec?.chrome).toBe(true);
+      expect(spec?.agents[spec.agent ?? ""]?.tools).toEqual(expect.arrayContaining([...CHROME_TOOLS]));
+      expect(spec?.prompt).toContain("## Browser (Claude in Chrome");
+      expect(spec?.prompt).toContain("- Web app: http://localhost:5180");
+      expect(spec?.prompt).toContain("Never type passwords");
+    }
+    expect(backend?.chrome).toBe(false);
+    expect(backend?.prompt).not.toContain("## Browser");
+    expect(backend?.agents["dbg-api-debugger"]?.tools).not.toContain("mcp__claude-in-chrome__navigate");
+  });
+
   it("runs triage → per-repo investigations in each repo's cwd → RCA synthesis", async () => {
     const { runner, events, execute } = setup(happyScript);
     const run = await execute();

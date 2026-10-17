@@ -34,6 +34,7 @@ import {
 } from "../domain/run/run-events.js";
 import type { RunRequest } from "../domain/run/run-request.js";
 import type { PastFixLookup } from "../memory/fix-memory.js";
+import type { BrowserPolicy } from "../browser/browser-policy.js";
 import { Run } from "../domain/run/run.js";
 import type { SessionPolicy } from "./session-policy.js";
 import type { StructuredSessionExecutor } from "./structured-session.js";
@@ -50,6 +51,8 @@ export interface RunOrchestratorDeps {
   readonly sandboxGate: SandboxGate;
   /** Fix memory: triage starts with the top similar past RCAs of the project. */
   readonly memory: PastFixLookup;
+  /** Which sessions get a browser (Claude in Chrome on the Mac). */
+  readonly browser: BrowserPolicy;
   readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "crossCheckRounds">;
 }
 
@@ -90,16 +93,19 @@ export class RunOrchestrator {
     const { request } = run;
     const project = request.project;
     const primary = project.primaryRepo;
+    const browser = this.deps.browser.access(request, { phase: "triage" });
     const builder = new ClaudeCommandBuilder(
       primary.localPath,
       this.deps.prompts.triage(
         request,
         this.deps.memory.search(project.id, request.problem, { limit: 3, excludeRunId: run.id }),
+        browser,
       ),
       request.model,
     )
       .asAgent(TRIAGE_AGENT_NAME, this.deps.catalog.definitions(request.model))
-      .additionalDirectories(project.siblingRepoPaths(primary.id), true);
+      .additionalDirectories(project.siblingRepoPaths(primary.id), true)
+      .useBrowser(browser?.tools ?? null);
 
     const validator = triagePlanSchema.superRefine((plan, ctx) => {
       plan.assignments.forEach((assignment, index) => {
@@ -184,6 +190,7 @@ export class RunOrchestrator {
     )
       .asAgent(investigation.specialist, this.deps.catalog.definitions(request.model))
       .additionalDirectories(request.project.siblingRepoPaths(investigation.repoId), false)
+      .useBrowser(this.deps.browser.access(request, source)?.tools ?? null)
       .resume(sessionId);
     try {
       const result = await this.deps.structured.execute(
@@ -252,13 +259,15 @@ export class RunOrchestrator {
       ),
     );
 
+    const browser = this.deps.browser.access(request, source);
     const builder = new ClaudeCommandBuilder(
       investigation.cwd,
-      this.deps.prompts.investigation(request, plan, investigation, this.requireBrief(run)),
+      this.deps.prompts.investigation(request, plan, investigation, this.requireBrief(run), browser),
       request.model,
     )
       .asAgent(investigation.specialist, this.deps.catalog.definitions(request.model))
-      .additionalDirectories(request.project.siblingRepoPaths(investigation.repoId), false);
+      .additionalDirectories(request.project.siblingRepoPaths(investigation.repoId), false)
+      .useBrowser(browser?.tools ?? null);
 
     try {
       const result = await this.deps.structured.execute(

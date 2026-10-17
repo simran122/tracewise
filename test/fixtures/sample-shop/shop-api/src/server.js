@@ -18,4 +18,5 @@ export const server = createServer(async (req, res) => {
   res.writeHead(404).end();
 });
 
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) server.listen(3000);
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1]))
+  server.listen(Number(process.env.PORT ?? 3010));

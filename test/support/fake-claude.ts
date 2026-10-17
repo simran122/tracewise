@@ -6,6 +6,13 @@ export interface PromptDecision {
   readonly message?: string;
 }
 
+/** What the real `dbg-data` bridge does: forward a data tool call with the session's token. */
+export type DataBridge = (
+  token: string,
+  name: string,
+  args: Record<string, unknown>,
+) => Promise<{ readonly text: string; readonly isError: boolean }>;
+
 export interface LeadBridge {
   ask(token: string, question: string): Promise<string>;
   messages(token: string): Promise<string[]>;
@@ -27,6 +34,11 @@ export interface FakeSession {
   /** Bridge tools `ask_lead` and `check_lead_messages`. */
   askLead(question: string): Promise<string>;
   checkMessages(): Promise<string[]>;
+  /** A `dbg-data` tool call (data sources, memory). */
+  callData(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<{ readonly text: string; readonly isError: boolean }>;
   readonly prompt: string;
 }
 
@@ -51,11 +63,13 @@ export class FakeClaudeLauncher implements ProcessLauncher {
   readonly launched: ProcessSpec[] = [];
   private askPermission: AskPermission | null = null;
   private leadBridge: LeadBridge | null = null;
+  private dataBridge: DataBridge | null = null;
   private counter = 0;
 
   constructor(private readonly behaviour: FakeBehaviour) {}
 
-  attach(ask: AskPermission, lead?: LeadBridge): void {
+  attach(ask: AskPermission, lead?: LeadBridge, data?: DataBridge): void {
+    this.dataBridge = data ?? null;
     this.askPermission = ask;
     this.leadBridge = lead ?? null;
   }
@@ -73,6 +87,12 @@ export class FakeClaudeLauncher implements ProcessLauncher {
       askLead: (question) => {
         const token = tokenFrom(spec);
         return this.leadBridge && token ? this.leadBridge.ask(token, question) : Promise.resolve("no bridge");
+      },
+      callData: (name, args) => {
+        const token = tokenFrom(spec);
+        return this.dataBridge && token
+          ? this.dataBridge(token, name, args)
+          : Promise.resolve({ text: "no data bridge", isError: true });
       },
       checkMessages: () => {
         const token = tokenFrom(spec);

@@ -9,6 +9,7 @@ import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { DataToolService, dataSourcesListTool, memorySearchTool } from "./data/data-tools.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
+import { type BrowserPolicy, ClaudeInChromePolicy, NO_BROWSER } from "./browser/browser-policy.js";
 import { connectorTools, testerFor } from "./data/connectors/connector.js";
 import { corootConnector } from "./data/connectors/coroot.js";
 import { mongodbConnector } from "./data/connectors/mongodb.js";
@@ -139,10 +140,12 @@ const buildOrchestrator = (
   parts: AgentParts,
   sandboxGate: SandboxGate,
   memory: PastFixLookup,
+  browser: BrowserPolicy,
 ): RunOrchestrator =>
   new RunOrchestrator({
     sandboxGate,
     memory,
+    browser,
     structured: parts.structured,
     catalog: parts.catalog,
     prompts: parts.prompts,
@@ -178,6 +181,7 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
       buildAgentParts(core),
       noSandboxQuestion,
       NO_FIX_MEMORY,
+      NO_BROWSER,
     ),
     projects: new ProjectFileLoader(),
     markdown: new MarkdownRcaRenderer(),
@@ -225,6 +229,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     defaultMode: "approve",
     sandboxByDefault: false,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    browser: "chrome",
   });
   const sandboxChoices = new SandboxChoiceBroker(
     runStore,
@@ -249,7 +254,14 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
   const runs = new RunManager(
-    buildOrchestrator(core, policy, parts, sandboxChoices, memory),
+    buildOrchestrator(
+      core,
+      policy,
+      parts,
+      sandboxChoices,
+      memory,
+      new ClaudeInChromePolicy(() => settings.get().browser === "chrome"),
+    ),
     runStore,
     approvals,
     [

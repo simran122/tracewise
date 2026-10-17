@@ -1,0 +1,277 @@
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { MemorySecretStore } from "../../src/server/core/keychain.js";
+import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
+import { TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
+import type { ApprovalDto, RunSummary } from "../../src/shared/schemas/api.js";
+import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
+import {
+  type FakeSession,
+  FakeClaudeLauncher,
+  type PromptDecision,
+  toolResult,
+  toolUse,
+} from "../support/fake-claude.js";
+import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
+
+/**
+ * PLAN G5b: secrets never reach agents or anything they or you can read back. Every secret field of every kind holds a
+ * canary; data tools are called for real (they fail against closed ports with the secret in their connection
+ * details), the agent repeats what it got, and then everything the run produced is searched for the canaries.
+ */
+const CANARY = {
+  postgres: "CANARY-pg-7f3a",
+  mongodb: "CANARY-mongo-91bc",
+  redis: "CANARY-redis-44de",
+  coroot: "CANARY-coroot-key-0c55",
+  sshKey: "CANARY-sshkey-b812",
+  passphrase: "CANARY-pass-6e09",
+  sshPassword: "CANARY-sshpw-23aa",
+} as const;
+
+const PRIVATE_KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA${CANARY.sshKey}AAAA\n-----END OPENSSH PRIVATE KEY-----`;
+
+/** Closed local ports fail fast; every secret is in what the connector sends. */
+const SOURCES = [
+  {
+    body: { name: "Orders DB", kind: "postgres", settings: {} },
+    secrets: { connectionString: `postgres://app:${CANARY.postgres}@127.0.0.1:1/shop` },
+  },
+  {
+    body: { name: "Catalog", kind: "mongodb", settings: { database: "shop" } },
+    secrets: { connectionString: `mongodb://app:${CANARY.mongodb}@127.0.0.1:1/shop` },
+  },
+  {
+    body: { name: "Cache", kind: "redis", settings: {} },
+    secrets: { url: `redis://:${CANARY.redis}@127.0.0.1:1/0` },
+  },
+  {
+    body: { name: "Coroot", kind: "coroot", settings: { url: "http://127.0.0.1:1", project: "shop" } },
+    secrets: { apiKey: CANARY.coroot },
+  },
+  {
+    body: { name: "Web box", kind: "server", settings: { host: "127.0.0.1", port: 1, username: "deploy" } },
+    secrets: { privateKey: PRIVATE_KEY, passphrase: CANARY.passphrase, password: CANARY.sshPassword },
+  },
+] as const;
+
+/** Mongo waits out its server selection timeout, so it isn't called; its secret is still planted everywhere else. */
+const CALLS: readonly { readonly name: string; readonly args: Record<string, unknown> }[] = [
+  { name: "data_sources_list", args: {} },
+  { name: "pg_query", args: { source: "orders-db", sql: "SELECT 1" } },
+  { name: "redis_get", args: { source: "cache", key: "x" } },
+  { name: "coroot_list_applications", args: { source: "coroot" } },
+  { name: "server_log_targets", args: { source: "web-box" } },
+];
+
+let server: ServerContainer | null = null;
+
+afterEach(async () => {
+  await server?.runs.stopAll();
+  await server?.http.close();
+  server = null;
+});
+
+describe("secret leak test (G5b)", () => {
+  it("finds none of the planted secrets in anything the run produced", async () => {
+    const logs: string[] = [];
+    const dataResults: string[] = [];
+    const mcpConfigs: string[] = [];
+    const home = mkdtempSync(join(tmpdir(), "dbg-leak-"));
+
+    // Triage also calls the data tools and repeats their answers in its own words, like a model quoting a tool.
+    async function* leakyBehaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
+      const config = session.spec.args[session.spec.args.indexOf("--mcp-config") + 1];
+      if (config) mcpConfigs.push(readFileSync(config, "utf8"));
+      const inner = sampleShopBehaviour(session);
+      const first = await inner.next();
+      if (!first.done) yield first.value;
+      if (session.agent === TRIAGE_AGENT_NAME && session.resume === null) {
+        for (const [i, call] of CALLS.entries()) {
+          const id = `toolu_data_${String(i)}`;
+          yield toolUse(id, `mcp__dbg-data__${call.name}`, call.args);
+          const answer = await session.callData(call.name, call.args);
+          dataResults.push(answer.text);
+          yield toolResult(id, answer.text, answer.isError);
+          yield {
+            type: "assistant",
+            session_id: session.sessionId,
+            message: { content: [{ type: "text", text: `The ${call.name} tool said: ${answer.text}` }] },
+          };
+        }
+      }
+      yield* inner;
+    }
+
+    const launcher = new FakeClaudeLauncher(leakyBehaviour);
+    const s = createServerContainer({
+      env: { DEBUG_AGENT_HOME: home, DEBUG_AGENT_LOG_LEVEL: "debug", PATH: process.env["PATH"] },
+      logSink: { write: (line) => logs.push(line) },
+      launcher,
+      databasePath: ":memory:",
+      passwordHasher: fastPasswordHasher(),
+      secrets: new MemorySecretStore(),
+    });
+    server = s;
+    const headers = await setUpAccount(s.http);
+    launcher.attach(
+      async (token, toolName, input) =>
+        (
+          await s.http.inject({
+            method: "POST",
+            url: "/internal/permission",
+            headers: { "x-dbg-session": token },
+            payload: { toolName, input, toolUseId: null },
+          })
+        ).json<PromptDecision>(),
+      undefined,
+      async (token, name, args) =>
+        (
+          await s.http.inject({
+            method: "POST",
+            url: "/internal/data/call",
+            headers: { "x-dbg-session": token },
+            payload: { name, arguments: args },
+          })
+        ).json<{ text: string; isError: boolean }>(),
+    );
+    await s.http.inject({
+      method: "PUT",
+      url: "/api/projects/sample-shop",
+      headers,
+      payload: sampleShopProject,
+    });
+
+    const base = "/api/projects/sample-shop/environments/local/data-sources";
+    for (const source of SOURCES) {
+      const created = await s.http.inject({ method: "POST", url: base, headers, payload: source.body });
+      const { id } = created.json<{ id: string }>();
+      for (const [field, value] of Object.entries(source.secrets)) {
+        const saved = await s.http.inject({
+          method: "PUT",
+          url: `${base}/${id}/credentials/${field}`,
+          headers,
+          payload: { value },
+        });
+        expect(saved.statusCode, `${id}/${field}`).toBe(200);
+      }
+    }
+    const tested = await Promise.all(
+      ["orders-db", "cache", "coroot", "web-box"].map(
+        async (id) => (await s.http.inject({ method: "POST", url: `${base}/${id}/test`, headers })).body,
+      ),
+    );
+
+    const run = (
+      await s.http.inject({
+        method: "POST",
+        url: "/api/runs",
+        headers,
+        payload: {
+          projectId: "sample-shop",
+          environment: "local",
+          problem: "Cart crashes on null.toFixed",
+          sandbox: false,
+        },
+      })
+    ).json<RunSummary>();
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const [pending] = (
+        await s.http.inject({ method: "GET", url: "/api/approvals?status=pending", headers })
+      ).json<ApprovalDto[]>();
+      if (pending) {
+        await s.http.inject({
+          method: "POST",
+          url: `/api/approvals/${pending.id}/decision`,
+          headers,
+          payload: { approve: true },
+        });
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await s.runs.settled(run.id);
+    expect(dataResults).toHaveLength(CALLS.length);
+    // Each call reached its connector and failed there (closed ports), not at the door.
+    expect(dataResults.slice(1)).toEqual([
+      "connect ECONNREFUSED 127.0.0.1:1",
+      "connect ECONNREFUSED 127.0.0.1:1",
+      "fetch failed",
+      "The saved private key can't be used: it isn't a valid key, or the passphrase is wrong.",
+    ]);
+
+    // The live streams, read over a real connection like the dashboard does.
+    await s.http.listen({ port: 0, host: "127.0.0.1" });
+    const origin = `http://127.0.0.1:${(s.http.server.address() as AddressInfo).port}`;
+    const readStream = async (path: string): Promise<string> => {
+      const controller = new AbortController();
+      const response = await fetch(`${origin}${path}`, { headers, signal: controller.signal });
+      const reader = response.body?.getReader();
+      let text = "";
+      const stop = setTimeout(() => {
+        controller.abort();
+      }, 400);
+      try {
+        for (;;) {
+          const chunk = await reader?.read();
+          if (!chunk || chunk.done) break;
+          text += new TextDecoder().decode(z.instanceof(Uint8Array).parse(chunk.value));
+        }
+      } catch {
+        // Aborted after the replay: everything stored has been sent.
+      } finally {
+        clearTimeout(stop);
+      }
+      return text;
+    };
+
+    const api = await Promise.all(
+      [
+        "/api/runs",
+        `/api/runs/${run.id}`,
+        `/api/runs/${run.id}/rca.md`,
+        "/api/approvals",
+        "/api/projects",
+        "/api/projects/sample-shop/data-sources",
+        "/api/memory",
+        "/api/settings",
+      ].map(async (url) => (await s.http.inject({ method: "GET", url, headers })).body),
+    );
+    const tables = s.database
+      .all("SELECT name FROM sqlite_master WHERE type = 'table'", z.object({ name: z.string() }))
+      .map((t) => t.name)
+      .filter((name) => !name.startsWith("fix_memory_")); // FTS5 shadow tables; fix_memory itself is read
+    const sqlite = tables.map(
+      (name) =>
+        `${name}: ${JSON.stringify(s.database.all(`SELECT * FROM "${name}"`, z.record(z.string(), z.unknown())))}`,
+    );
+
+    const places: Readonly<Record<string, readonly string[]>> = {
+      "process argv": launcher.launched.map((spec) => spec.args.join(" ")),
+      "process env": launcher.launched.map((spec) => JSON.stringify(spec.env)),
+      "process stdin (prompts)": launcher.launched.map((spec) => spec.stdin),
+      "MCP config files": mcpConfigs,
+      "data tool results": dataResults,
+      "Test connection results": tested,
+      "SQLite (every table)": sqlite,
+      "server logs": logs,
+      "run event stream (SSE)": [await readStream(`/api/runs/${run.id}/events`)],
+      "app event stream (SSE)": [await readStream("/api/events")],
+      "API responses": api,
+    };
+    const hits = Object.entries(places).flatMap(([place, texts]) =>
+      Object.entries(CANARY).flatMap(([secret, canary]) =>
+        texts.some((text) => text.includes(canary)) ? [`${secret} in ${place}`] : [],
+      ),
+    );
+    expect(hits).toEqual([]);
+    // The scan really saw the run: its prompts, events and stored rows are there.
+    expect(launcher.launched.length).toBeGreaterThan(3);
+    expect(places["SQLite (every table)"]?.join("").includes("data_sources_list")).toBe(true);
+    expect(places["run event stream (SSE)"]?.join("")).toContain("rcaReady");
+  }, 60_000);
+});

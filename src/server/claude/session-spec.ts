@@ -152,6 +152,11 @@ export class ClaudeCommandBuilder {
     return this.with({ chrome: enabled });
   }
 
+  /** Claude in Chrome for this session, with its tools granted to the agent; null: no browser. */
+  useBrowser(tools: readonly string[] | null): this {
+    return tools ? this.chrome(true).grantTools(tools) : this.chrome(false);
+  }
+
   deny(rules: readonly string[]): this {
     return this.with({ denyRules: rules });
   }

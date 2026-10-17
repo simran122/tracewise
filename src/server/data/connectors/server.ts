@@ -204,6 +204,11 @@ export const serverConnector: Connector<"server", ServerShell> = {
           );
         })
         .connect(config);
+    }).catch((error: unknown) => {
+      // ssh2's key-parsing errors can quote decoded key bytes: never pass those on.
+      throw error instanceof Error && /privateKey|passphrase|OpenSSH key/i.test(error.message)
+        ? new Error("The saved private key can't be used: it isn't a valid key, or the passphrase is wrong.")
+        : error;
     });
     client.on("error", () => undefined);
     const close = (): Promise<void> => {

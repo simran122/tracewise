@@ -7,19 +7,31 @@
       "id": "shop-web",
       "name": "Shop Web",
       "role": "frontend",
-      "stack": "react",
+      "stack": "static",
       "localPath": "shop-web",
       "primary": true
     },
-    { "id": "shop-api", "name": "Shop API", "role": "backend", "stack": "node", "localPath": "shop-api" }
+    {
+      "id": "shop-api",
+      "name": "Shop API",
+      "role": "backend",
+      "stack": "node",
+      "localPath": "shop-api"
+    }
   ],
   "environments": [
     {
       "kind": "local",
       "access": "readWrite",
       "urls": [
-        { "label": "Web app", "url": "http://localhost:5173" },
-        { "label": "API", "url": "http://localhost:3000" }
+        {
+          "label": "Web app",
+          "url": "http://localhost:5180"
+        },
+        {
+          "label": "API",
+          "url": "http://localhost:3010"
+        }
       ]
     }
   ]
