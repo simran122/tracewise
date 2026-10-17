@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
@@ -7,6 +7,8 @@ export default defineConfig({
         test: {
           name: "server",
           include: ["test/**/*.test.ts"],
+          // Real-database tests run once, in their own project with container start-up timeouts.
+          exclude: [...configDefaults.exclude, "test/databases/**"],
           testTimeout: 15000,
           environment: "node",
           restoreMocks: true,
