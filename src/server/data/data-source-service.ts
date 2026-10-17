@@ -23,6 +23,10 @@ export interface SshKeyLookup {
 /** Fields a saved SSH key provides in place of the server's own. */
 const SHARED_KEY_FIELDS: ReadonlySet<string> = new Set(["privateKey", "passphrase"]);
 
+/** Multi-line secrets (private keys, kubeconfigs) are stored base64-encoded: one line per Keychain value. */
+const isMultiline = (source: StoredDataSource, field: string): boolean =>
+  SECRET_FIELDS[source.config.kind].some((spec) => spec.field === field && spec.multiline === true);
+
 const sharedKeyOf = (source: StoredDataSource): string | null =>
   source.config.kind === "server" ? source.config.settings.sshKeyId : null;
 
@@ -138,7 +142,10 @@ export class DataSourceService {
   ): Promise<DataSourceDto> {
     const source = this.require(projectId, environment, id);
     this.requireField(source, field);
-    await this.secrets.set(account(source, field), field === "privateKey" ? encodeMultiline(value) : value);
+    await this.secrets.set(
+      account(source, field),
+      isMultiline(source, field) ? encodeMultiline(value) : value,
+    );
     this.store.markCredentialSaved(account(source, field), this.clock.now());
     return this.toDto(source);
   }
@@ -168,7 +175,7 @@ export class DataSourceService {
       SECRET_FIELDS[source.config.kind].map(async ({ field }) => {
         const stored = await this.secrets.get(account(source, field));
         if (stored === null) return null;
-        return [field, field === "privateKey" ? decodeMultiline(stored) : stored] as const;
+        return [field, isMultiline(source, field) ? decodeMultiline(stored) : stored] as const;
       }),
     );
     const own = Object.fromEntries(entries.filter((entry) => entry !== null));

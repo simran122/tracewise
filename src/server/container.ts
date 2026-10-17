@@ -17,6 +17,7 @@ import { mongodbConnector } from "./data/connectors/mongodb.js";
 import { postgresConnector } from "./data/connectors/postgres.js";
 import { redisConnector } from "./data/connectors/redis.js";
 import { serverConnector } from "./data/connectors/server.js";
+import { kubernetesConnector } from "./data/connectors/kubernetes.js";
 import { RunConnections } from "./data/run-connections.js";
 import { ConnectionTester } from "./data/connection-tester.js";
 import { DataSourceStore } from "./persistence/data-source-store.js";
@@ -317,6 +318,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       testerFor(redisConnector),
       testerFor(corootConnector),
       testerFor(serverConnector),
+      testerFor(kubernetesConnector),
     ],
     dataSources,
   );
@@ -329,6 +331,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       ...connectorTools(redisConnector, connections),
       ...connectorTools(corootConnector, connections),
       ...connectorTools(serverConnector, connections),
+      ...connectorTools(kubernetesConnector, connections),
     ],
     dataSources,
   );

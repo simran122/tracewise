@@ -21,6 +21,10 @@ export const SETTING_FIELDS: Readonly<Record<DataSourceKind, readonly SettingFie
     { key: "port", label: "SSH port", placeholder: "22", numeric: true },
     { key: "username", label: "SSH user", placeholder: "root" },
   ],
+  kubernetes: [
+    { key: "context", label: "Context", placeholder: "Current context in the kubeconfig" },
+    { key: "namespace", label: "Default namespace", placeholder: "default" },
+  ],
 };
 
 /** One line under the name, so you can tell sources apart without opening them. Never shows secrets. */
@@ -32,6 +36,7 @@ const SUMMARIES: {
   redis: () => "URL in the Keychain",
   coroot: (s) => `${new URL(s.url).host} · ${s.project}`,
   server: (s) => `${s.username}@${s.host}:${s.port}`,
+  kubernetes: (s) => `${s.context || "current context"} · ${s.namespace}`,
 };
 
 export const summary = (config: DataSourceConfig): string =>
@@ -44,4 +49,5 @@ export const PII_KINDS: ReadonlySet<DataSourceKind> = new Set([
   "redis",
   "coroot",
   "server",
+  "kubernetes",
 ]);

@@ -35,6 +35,7 @@ const CANARY = {
   passphrase: "CANARY-pass-6e09",
   sshPassword: "CANARY-sshpw-23aa",
   savedKeyPassphrase: "CANARY-savedpass-71fa",
+  kubeToken: "CANARY-kube-token-5b2e",
 } as const;
 
 /** A real key saved once in Settings → SSH keys, protected by a canary passphrase, used by a server source. */
@@ -70,6 +71,19 @@ const SOURCES = [
     body: { name: "Web box", kind: "server", settings: { host: "127.0.0.1", port: 1, username: "deploy" } },
     secrets: { privateKey: PRIVATE_KEY, passphrase: CANARY.passphrase, password: CANARY.sshPassword },
   },
+  {
+    body: { name: "Cluster", kind: "kubernetes", settings: { namespace: "shop" } },
+    secrets: {
+      kubeconfig: [
+        "apiVersion: v1",
+        "kind: Config",
+        "clusters: [{ name: c, cluster: { server: 'https://127.0.0.1:1' } }]",
+        `users: [{ name: u, user: { token: '${CANARY.kubeToken}' } }]`,
+        "contexts: [{ name: x, context: { cluster: c, user: u } }]",
+        "current-context: x",
+      ].join("\n"),
+    },
+  },
 ] as const;
 
 /** Mongo waits out its server selection timeout, so it isn't called; its secret is still planted everywhere else. */
@@ -80,6 +94,7 @@ const CALLS: readonly { readonly name: string; readonly args: Record<string, unk
   { name: "coroot_list_applications", args: { source: "coroot" } },
   { name: "server_log_targets", args: { source: "web-box" } },
   { name: "server_log_targets", args: { source: "key-box" } },
+  { name: "k8s_pods", args: { source: "cluster" } },
 ];
 
 let server: ServerContainer | null = null;
@@ -229,7 +244,7 @@ describe("secret leak test (G5b)", () => {
     await s.runs.settled(run.id);
     expect(dataResults).toHaveLength(CALLS.length);
     // Each call reached its connector and failed there (closed ports), not at the door.
-    expect(dataResults.slice(1)).toEqual([
+    expect(dataResults.slice(1, -1)).toEqual([
       "connect ECONNREFUSED 127.0.0.1:1",
       "connect ECONNREFUSED 127.0.0.1:1",
       // fetch refuses port 1 itself ("bad port"); the cause is shown now, not just "fetch failed".
@@ -238,6 +253,8 @@ describe("secret leak test (G5b)", () => {
       // The saved key decrypts with its passphrase and reaches the (closed) server port.
       "connect ECONNREFUSED 127.0.0.1:1",
     ]);
+    // The kubeconfig parsed and the call went out (refused as a "bad port"); the token never comes back.
+    expect(dataResults.at(-1)).toBe("fetch failed: bad port");
 
     // The live streams, read over a real connection like the dashboard does.
     await s.http.listen({ port: 0, host: "127.0.0.1" });

@@ -5,7 +5,7 @@ import { ENVIRONMENT_KINDS } from "../constants.js";
  * Data sources an environment's agents may read: databases, Coroot, servers (logs over SSH).
  * Settings are plain config; secret fields are write-only (Keychain) and never returned by any API.
  */
-export const DATA_SOURCE_KINDS = ["postgres", "mongodb", "redis", "coroot", "server"] as const;
+export const DATA_SOURCE_KINDS = ["postgres", "mongodb", "redis", "coroot", "server", "kubernetes"] as const;
 export type DataSourceKind = (typeof DATA_SOURCE_KINDS)[number];
 
 const hostSchema = z
@@ -54,6 +54,20 @@ export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
         .regex(/^[a-z_][a-z0-9_-]*$/, "A Linux user name"),
       /** A saved SSH key (Settings → SSH keys) instead of a key or password stored for this server only. */
       sshKeyId: z.string().min(1).max(64).nullable().default(null),
+    }),
+  }),
+  z.strictObject({
+    kind: z.literal("kubernetes"),
+    settings: piiSettingsSchema.extend({
+      /** The kubeconfig context to use; empty: the kubeconfig's current context. */
+      context: z.string().trim().max(253).default(""),
+      namespace: z
+        .string()
+        .trim()
+        .min(1, "Enter the namespace")
+        .max(63)
+        .regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, "A Kubernetes namespace name")
+        .default("default"),
     }),
   }),
 ]);
@@ -159,6 +173,15 @@ export const SECRET_FIELDS: Readonly<Record<DataSourceKind, readonly SecretField
   coroot: [
     { field: "apiKey", label: "Service account API key", placeholder: "Coroot API key", required: true },
   ],
+  kubernetes: [
+    {
+      field: "kubeconfig",
+      label: "Kubeconfig",
+      placeholder: "apiVersion: v1\nkind: Config\n…",
+      required: true,
+      multiline: true,
+    },
+  ],
   server: [
     {
       field: "privateKey",
@@ -196,6 +219,7 @@ export const DEFAULT_SETTINGS: {
   redis: { maskPii: true, piiFields: [] },
   coroot: { url: "", project: "", maskPii: true, piiFields: [] },
   server: { host: "", port: 22, username: "root", sshKeyId: null, maskPii: true, piiFields: [] },
+  kubernetes: { context: "", namespace: "default", maskPii: true, piiFields: [] },
 };
 
 export const DATA_SOURCE_LABELS: Readonly<Record<DataSourceKind, string>> = {
@@ -204,6 +228,7 @@ export const DATA_SOURCE_LABELS: Readonly<Record<DataSourceKind, string>> = {
   redis: "Redis",
   coroot: "Coroot",
   server: "Server (SSH logs)",
+  kubernetes: "Kubernetes",
 };
 
 /** Create / update body: a name plus the kind's settings. The id is generated from the name. */

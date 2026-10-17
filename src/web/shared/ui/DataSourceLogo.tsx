@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
-import { siMongodb, siPostgresql, siRedis } from "simple-icons";
+import { siKubernetes, siMongodb, siPostgresql, siRedis } from "simple-icons";
+import kubernetes from "simple-icons/icons/kubernetes.svg?url";
 import mongodb from "simple-icons/icons/mongodb.svg?url";
 import postgresql from "simple-icons/icons/postgresql.svg?url";
 import redis from "simple-icons/icons/redis.svg?url";
@@ -15,6 +16,7 @@ const LOGOS: Readonly<Record<DataSourceKind, Brand | IconName>> = {
   redis: { title: siRedis.title, hex: siRedis.hex, url: redis },
   coroot: "activity",
   server: "server",
+  kubernetes: { title: siKubernetes.title, hex: siKubernetes.hex, url: kubernetes },
 };
 
 export const DataSourceLogo = ({
