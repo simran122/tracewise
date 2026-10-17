@@ -169,6 +169,39 @@ test("Memory is a table: sort, filter, search and page through finished RCAs; ea
   await expect(page.getByRole("tab", { name: /RCA/ })).toHaveAttribute("aria-selected", "true");
 });
 
+test("the sidebar collapses to icons and the chat can be widened (and reset)", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Runs" }).first().click();
+  await page.getByRole("link", { name: sampleRca().title }).first().click();
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  // Icon-only links keep their names.
+  await expect(
+    page.getByRole("complementary", { name: "Main navigation" }).getByRole("link", { name: "Memory" }),
+  ).toBeVisible();
+  // Collapsing touches only the sidebar: technology logos elsewhere stay visible.
+  await page.goto("/projects");
+  await expect(page.getByRole("img", { name: "React" }).first()).toBeVisible();
+  await expect(page.getByRole("img", { name: "Node.js" }).first()).toBeVisible();
+  await page.goBack();
+  await page.waitForTimeout(400); // the rail's width animation
+
+  const handle = page.getByRole("separator", { name: "Chat width" });
+  await expect(handle).toHaveAttribute("aria-valuenow", "760");
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(handle).toHaveAttribute("aria-valuenow", "800");
+  await page.reload();
+  await expect(page.getByRole("separator", { name: "Chat width" })).toHaveAttribute("aria-valuenow", "800");
+  await page.getByRole("separator", { name: "Chat width" }).dblclick();
+  await expect(page.getByRole("separator", { name: "Chat width" })).toHaveAttribute("aria-valuenow", "760");
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+});
+
 test("one SSH key for every server: import it once, new servers pick it, it can't be removed while used", async ({
   page,
 }) => {

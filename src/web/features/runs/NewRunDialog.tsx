@@ -211,7 +211,7 @@ export const NewRunDialog = (): ReactElement => {
       open={state.open}
       onClose={closeNewRun}
       title="New run"
-      description="Describe the problem. The Lead triages it across the project's repos and writes an RCA."
+      description="Describe the problem; the Lead writes the RCA."
       width="lg"
     >
       {projects && settings ? (

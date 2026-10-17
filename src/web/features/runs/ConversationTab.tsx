@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { type ReactElement, useState } from "react";
+import { type CSSProperties, type ReactElement, useRef, useState } from "react";
 import type { RunDetail } from "../../../shared/schemas/api.js";
 import { errorText } from "../../shared/api/http.js";
 import {
@@ -18,6 +18,7 @@ import { SegmentedControl, type SegmentOption } from "../../shared/ui/SegmentedC
 import { VirtualList } from "../../shared/ui/VirtualList.js";
 import { ChatRow, TypingRow } from "./ChatRow.js";
 import type { CommandActions } from "./commands.js";
+import { ChatWidthHandle, useChatWidth } from "./ChatWidth.js";
 import { Composer } from "./Composer.js";
 import {
   type ChatItem,
@@ -50,6 +51,8 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const chooseSandbox = useChooseSandbox(run.id);
   const navigate = useNavigate();
   const [lane, setLane] = useState(ALL_LANES);
+  const chatArea = useRef<HTMLDivElement>(null);
+  const width = useChatWidth();
   const [notes, setNotes] = useState<readonly LocalNote[]>([]);
   const built = buildConversation(events);
   const items = withNotes(built, notes);
@@ -118,7 +121,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   };
 
   return (
-    <div className="conversation">
+    <div className="conversation" style={{ "--chat-width": `${String(width)}px` } as CSSProperties}>
       {run.investigations.length > 0 ? (
         <div className="lanes">
           <span className="label">Lane</span>
@@ -136,21 +139,23 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
           title="The Lead is getting started"
           art={<AgentIcon agent={leadAgent} size={30} working />}
         >
-          Triage reads the problem, maps it to your repos and hands off to specialists. Messages appear here
-          live.
+          Messages appear here live as the Lead triages.
         </EmptyState>
       ) : (
-        <VirtualList
-          items={rows}
-          getKey={(item) => item.id}
-          label="Conversation"
-          className="messages"
-          estimateSize={90}
-          followOutput
-          renderItem={(item) =>
-            item === TYPING ? <TypingRow /> : <ChatRow item={item} ctx={{ runId: run.id, timeZone }} />
-          }
-        />
+        <div className="chat-area" ref={chatArea}>
+          <VirtualList
+            items={rows}
+            getKey={(item) => item.id}
+            label="Conversation"
+            className="messages"
+            estimateSize={90}
+            followOutput
+            renderItem={(item) =>
+              item === TYPING ? <TypingRow /> : <ChatRow item={item} ctx={{ runId: run.id, timeZone }} />
+            }
+          />
+          <ChatWidthHandle area={chatArea} />
+        </div>
       )}
       <Composer
         busy={send.isPending}

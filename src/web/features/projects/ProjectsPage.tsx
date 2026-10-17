@@ -84,7 +84,7 @@ export const ProjectsPage = (): ReactElement => {
     <>
       <PageHeader
         title="Projects"
-        subtitle="Each project groups its repos and environments. Agents run inside each repo on this Mac."
+        subtitle="Repos and environments agents work in."
         actions={
           <Link
             to="/projects/$projectId"
@@ -119,8 +119,7 @@ export const ProjectsPage = (): ReactElement => {
               </Link>
             }
           >
-            A project lists its repos (frontend, backend…) with their local paths, and its environments:
-            local, staging and production (always read-only).
+            Add your repos, their paths and environments.
           </EmptyState>
         ) : (
           <div className="grid-cards">

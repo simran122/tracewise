@@ -19,6 +19,8 @@ import plus from "lucide-static/icons/plus.svg?url";
 import arrowUp from "lucide-static/icons/arrow-up.svg?url";
 import square from "lucide-static/icons/square.svg?url";
 import chevronDown from "lucide-static/icons/chevron-down.svg?url";
+import panelLeftClose from "lucide-static/icons/panel-left-close.svg?url";
+import panelLeftOpen from "lucide-static/icons/panel-left-open.svg?url";
 import chevronUp from "lucide-static/icons/chevron-up.svg?url";
 import chevronLeft from "lucide-static/icons/chevron-left.svg?url";
 import chevronRight from "lucide-static/icons/chevron-right.svg?url";
@@ -78,6 +80,8 @@ export const ICONS = {
   "arrow-up": arrowUp,
   square: square,
   "chevron-down": chevronDown,
+  "panel-left-close": panelLeftClose,
+  "panel-left-open": panelLeftOpen,
   "chevron-up": chevronUp,
   "chevron-left": chevronLeft,
   "chevron-right": chevronRight,

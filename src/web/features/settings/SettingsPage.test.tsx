@@ -49,4 +49,26 @@ describe("SettingsPage", () => {
     await userEvent.click(screen.getByRole("switch", { name: /sandbox/i }));
     await expect.poll(() => saved.length).toBe(2);
   });
+
+  it("shows a failed save under the setting's description, not squeezed beside its control", async () => {
+    server.use(
+      http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
+      http.get("/api/ssh-keys", () => HttpResponse.json([])),
+      http.get("/api/auth/state", () =>
+        HttpResponse.json({
+          setupRequired: false,
+          passkeySignIn: false,
+          user: { username: "simran", passkeys: [] },
+        }),
+      ),
+      http.put("/api/settings", () =>
+        HttpResponse.json({ error: "Disk is full", code: "INTERNAL" }, { status: 500 }),
+      ),
+    );
+    renderWithQuery(<SettingsPage />);
+    await userEvent.click(await screen.findByRole("radio", { name: "Sonnet" }));
+    const error = await screen.findByText("Disk is full");
+    expect(error.closest(".setting-what")).not.toBeNull();
+    expect(error.closest(".setting-control")).toBeNull();
+  });
 });

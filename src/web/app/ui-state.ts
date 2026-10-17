@@ -38,3 +38,26 @@ export const openNewRun = (problem?: string): void => {
 export const closeNewRun = (): void => {
   newRunDialog.set({ open: false });
 };
+
+const RAIL_KEY = "debug-agent.rail-collapsed";
+
+const readRailCollapsed = (): boolean => {
+  try {
+    return localStorage.getItem(RAIL_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+/** The sidebar shown as icons only (desktop). Remembered on this browser. */
+export const railCollapsed = new Store<boolean>(readRailCollapsed());
+
+export const toggleRail = (): void => {
+  const next = !railCollapsed.get();
+  railCollapsed.set(next);
+  try {
+    localStorage.setItem(RAIL_KEY, next ? "1" : "0");
+  } catch {
+    // Storage blocked: it still applies for this session.
+  }
+};

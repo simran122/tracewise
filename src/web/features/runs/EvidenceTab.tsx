@@ -45,8 +45,7 @@ export const EvidenceTab = ({ run }: { readonly run: RunDetail }): ReactElement 
     return (
       <div className="tab-scroll">
         <EmptyState title="No evidence yet" art={<Icon name="file-text" size={28} />}>
-          Logs, code excerpts, queries and browser captures collected by the agents appear here as they
-          report.
+          Logs, code, queries and browser captures land here.
         </EmptyState>
       </div>
     );

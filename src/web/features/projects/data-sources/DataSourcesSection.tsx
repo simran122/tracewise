@@ -164,9 +164,6 @@ export const DataSourcesSection = ({
     <section className="field-wide data-sources" aria-label="Data sources">
       <div className="env-urls-head">
         <span className="label">Data sources</span>
-        <span className="field-hint">
-          Databases, Coroot and servers agents may read (read-only). Saved right away.
-        </span>
       </div>
       {!saved ? (
         <p className="muted">Save the project first, then add this environment's data sources here.</p>

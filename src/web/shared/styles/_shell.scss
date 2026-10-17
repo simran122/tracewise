@@ -244,3 +244,72 @@
   gap: 10px;
   color: var(--muted);
 }
+
+// ---------- collapsible rail (desktop) ----------
+// Every rule is scoped to the rail, so collapsing it never touches the rest of the page.
+.rail {
+  .rail-theme-compact {
+    display: none;
+  }
+
+  .rail-brand-icon {
+    display: inline-flex;
+  }
+}
+
+@media (width > 760px) {
+  .app {
+    transition: grid-template-columns 0.18s ease;
+  }
+
+  .rail-collapsed {
+    --rail-width: 60px;
+
+    .rail {
+      padding-inline: 8px;
+
+      .rail-label,
+      .rail-project,
+      .rail-brand-icon,
+      .rail-foot .seg {
+        display: none;
+      }
+
+      .brand-mark {
+        justify-content: center;
+        padding-inline: 0;
+      }
+
+      .rail-theme-compact {
+        display: inline-flex;
+        align-self: center;
+      }
+
+      > .btn {
+        justify-content: center;
+        padding-inline: 0;
+      }
+
+      .nav-link {
+        position: relative;
+        justify-content: center;
+        padding-inline: 0;
+      }
+
+      .nav-badge {
+        position: absolute;
+        top: 1px;
+        right: 2px;
+        padding: 0 4px;
+        font-size: 10px;
+        line-height: 15px;
+      }
+    }
+  }
+}
+
+@media (width <= 760px) {
+  .rail .rail-toggle {
+    display: none;
+  }
+}

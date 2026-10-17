@@ -19,9 +19,11 @@ export const Setting = ({
       <div className="setting-what">
         <b id={labelId}>{title}</b>
         <span>{help}</span>
+        {/* Errors read as sentences: they go under the description, not beside the control. */}
+        {note?.tone === "err" ? <InlineNote note={note} /> : null}
       </div>
       <div className="setting-control">
-        <InlineNote note={note} />
+        {note?.tone === "err" ? null : <InlineNote note={note} />}
         {children(labelId)}
       </div>
     </div>

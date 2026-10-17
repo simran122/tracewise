@@ -4,7 +4,7 @@ import { type ReactElement, Suspense, lazy, useState } from "react";
 import { overlay } from "../features/palette/palette-state.js";
 import { useAppStream } from "../shared/api/app-stream.js";
 import { useStore } from "../shared/lib/store.js";
-import { newRunDialog } from "./ui-state.js";
+import { newRunDialog, railCollapsed } from "./ui-state.js";
 import { useShortcuts } from "../features/palette/useShortcuts.js";
 import { cx } from "../shared/lib/cx.js";
 import { Button } from "../shared/ui/Button.js";
@@ -24,6 +24,7 @@ export const Shell = (): ReactElement => {
   const newRunOpen = useStore(newRunDialog).open;
   const overlayOpen = useStore(overlay) !== "none";
   const [railOpen, setRailOpen] = useState(false);
+  const collapsed = useStore(railCollapsed);
   const path = useRouterState({ select: (state) => state.location.pathname });
   const [seenPath, setSeenPath] = useState(path);
   if (seenPath !== path) {
@@ -32,7 +33,7 @@ export const Shell = (): ReactElement => {
     setRailOpen(false);
   }
   return (
-    <div className={cx("app", railOpen && "rail-open")}>
+    <div className={cx("app", railOpen && "rail-open", collapsed && "rail-collapsed")}>
       <Rail
         onNavigate={() => {
           setRailOpen(false);

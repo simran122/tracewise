@@ -56,10 +56,7 @@ export const SettingsPage = (): ReactElement => {
 
   return (
     <>
-      <PageHeader
-        title="Settings"
-        subtitle="Defaults for new runs and how the app looks. Changes save as you make them."
-      />
+      <PageHeader title="Settings" subtitle="Defaults for new runs and the look of the app." />
       <div className="page-body">
         <div className="settings">
           <AccountPanel />
@@ -89,7 +86,7 @@ export const SettingsPage = (): ReactElement => {
                 <Setting
                   title="Default mode"
                   note={noteFor("defaultMode")}
-                  help="Ask first: anything outside the read-only list waits for your approval."
+                  help="Ask first: risky actions wait for your approval."
                 >
                   {(labelId) => (
                     <SegmentedControl
@@ -105,7 +102,7 @@ export const SettingsPage = (): ReactElement => {
                 <Setting
                   title="Sandbox answer for new projects"
                   note={noteFor("sandboxByDefault")}
-                  help="Each run asks in its chat. This is the pre-selected answer until a project has a run; after that, your last answer for that project is used."
+                  help="Pre-selected answer to each run's sandbox question."
                 >
                   {() => (
                     <Switch
@@ -155,7 +152,7 @@ export const SettingsPage = (): ReactElement => {
             <Setting
               title="Time zone"
               note={noteFor("timeZone")}
-              help="Times in conversations and RCAs are shown in this zone. Type to jump."
+              help="Times in chats and RCAs use this zone."
             >
               {() =>
                 settings ? (
@@ -177,10 +174,7 @@ export const SettingsPage = (): ReactElement => {
               <Icon name="clock" />
               <b className="grow">Coming with later phases</b>
             </div>
-            <p className="muted">
-              Retention days, PII masking defaults, run concurrency, Slack bot and your Slack user ID, Jira
-              status map, model per agent, and auto-start at login.
-            </p>
+            <p className="muted">Retention, Slack, Jira and more arrive later.</p>
           </Panel>
         </div>
       </div>

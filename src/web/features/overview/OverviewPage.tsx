@@ -66,7 +66,7 @@ export const OverviewPage = (): ReactElement => {
     <>
       <PageHeader
         title="Overview"
-        subtitle="Your debugging runs, what needs you, and your projects at a glance."
+        subtitle="Your runs, what needs you, and your projects."
         actions={
           <Button
             variant="primary"
@@ -121,8 +121,7 @@ export const OverviewPage = (): ReactElement => {
                   </Button>
                 }
               >
-                The Lead triages your bug, hands off to a specialist per repo, and writes a root cause
-                analysis.
+                The Lead triages your bug and writes the RCA.
               </EmptyState>
             ) : (
               <ul className="list">
@@ -163,9 +162,7 @@ export const OverviewPage = (): ReactElement => {
               }
             >
               {myPending.length === 0 ? (
-                <p className="muted">
-                  Nothing is waiting. Agents ask here before anything outside the read-only list runs.
-                </p>
+                <p className="muted">Nothing is waiting for your approval.</p>
               ) : (
                 <ul className="list">
                   {myPending.slice(0, 4).map((approval) => (

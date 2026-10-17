@@ -48,7 +48,7 @@ export const ChangesTab = ({ run }: { readonly run: RunDetail }): ReactElement =
       <div className="changes">
         {changes.length === 0 ? (
           <EmptyState title="No code changes proposed" art={<Icon name="file-diff" size={28} />}>
-            When an agent proposes a fix, the diff for each repo shows here before anything is applied.
+            Proposed fixes show here before anything changes.
           </EmptyState>
         ) : (
           changes.map((change) => (

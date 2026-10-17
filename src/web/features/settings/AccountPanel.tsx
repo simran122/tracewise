@@ -135,10 +135,7 @@ export const AccountPanel = (): ReactElement | null => {
   if (!user) return null;
   return (
     <Panel title="Account" className="settings-group">
-      <Setting
-        title={`Signed in as ${user.username}`}
-        help="Sessions last 30 days on this browser, across restarts."
-      >
+      <Setting title={`Signed in as ${user.username}`} help="Sessions last 30 days on this browser.">
         {() => (
           <Button
             variant="quiet"
@@ -197,7 +194,9 @@ export const AccountPanel = (): ReactElement | null => {
                         setNote({ key: "touchId", tone: "ok", text: "Touch ID added" });
                       },
                       onError: (error) => {
-                        setNote({ key: "touchId", tone: "err", text: passkeyErrorText(error) });
+                        // Cancelling the Touch ID prompt is your choice: clear any old note, say nothing.
+                        const text = passkeyErrorText(error);
+                        setNote(text ? { key: "touchId", tone: "err", text } : null);
                       },
                     },
                   );

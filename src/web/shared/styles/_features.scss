@@ -199,7 +199,51 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  max-width: min(760px, 94%);
+  // Set by the chat width handle (default 760px).
+  max-width: min(var(--chat-width, 760px), 100%);
+}
+
+// Cards in the chat follow its width: 600px at the default 760px, wider as you drag.
+.chat-group > .card {
+  width: min(100%, calc(var(--chat-width, 760px) - 160px));
+}
+
+// Messages plus the width handle on their right edge.
+.chat-area {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-width-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 12px;
+  margin-left: -6px;
+  cursor: col-resize;
+  touch-action: none;
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 5px;
+    width: 2px;
+    border-radius: 1px;
+    background: transparent;
+    transition: background 0.15s ease;
+  }
+
+  &:hover::after,
+  &:focus-visible::after,
+  &.chat-width-dragging::after {
+    background: color-mix(in srgb, var(--run) 60%, transparent);
+  }
 }
 
 .chat-mine {

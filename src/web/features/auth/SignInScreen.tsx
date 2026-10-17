@@ -30,6 +30,7 @@ export const SignInScreen = ({ passkeySignIn }: { readonly passkeySignIn: boolea
   }, []);
 
   const showTouchId = passkeySignIn && touchId;
+  const passkeyProblem = passkey.error ? passkeyErrorText(passkey.error) : null;
   return (
     <AuthLayout
       title="Sign in"
@@ -48,9 +49,9 @@ export const SignInScreen = ({ passkeySignIn }: { readonly passkeySignIn: boolea
           >
             Sign in with Touch ID
           </Button>
-          {passkey.error ? (
+          {passkeyProblem ? (
             <p className="field-error" role="alert">
-              {passkeyErrorText(passkey.error)}
+              {passkeyProblem}
             </p>
           ) : null}
           <div className="auth-divider" role="separator">

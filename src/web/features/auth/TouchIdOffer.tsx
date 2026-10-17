@@ -43,11 +43,9 @@ export const TouchIdOffer = ({ onDone }: { readonly onDone: () => void }): React
   };
 
   if (!available) return null;
+  const addProblem = add.error ? passkeyErrorText(add.error) : null;
   return (
-    <AuthLayout
-      title="Add Touch ID"
-      subtitle="Sign in with your fingerprint instead of typing your password."
-    >
+    <AuthLayout title="Add Touch ID" subtitle="Sign in with your fingerprint, not a password.">
       <div className="stack">
         <Button
           variant="primary"
@@ -59,9 +57,9 @@ export const TouchIdOffer = ({ onDone }: { readonly onDone: () => void }): React
         >
           Use Touch ID
         </Button>
-        {add.error ? (
+        {addProblem ? (
           <p className="field-error" role="alert">
-            {passkeyErrorText(add.error)}
+            {addProblem}
           </p>
         ) : null}
         <Button variant="ghost" onClick={skip}>

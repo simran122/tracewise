@@ -25,7 +25,6 @@ import { useCreateProject, useProjects, useSaveProject } from "../../shared/api/
 import { BrandLogo } from "../../shared/ui/BrandLogo.js";
 import { Button } from "../../shared/ui/Button.js";
 import { FieldFrame, TextField } from "../../shared/ui/Field.js";
-import { Icon } from "../../shared/ui/Icon.js";
 import { PageHeader, Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
@@ -235,7 +234,7 @@ const RepoCard = ({
           wide
           className="mono"
           placeholder="/Users/you/code/shop-web"
-          hint="Absolute path on this Mac. The specialist runs here, so the repo's CLAUDE.md applies."
+          hint="Absolute path on this Mac; its CLAUDE.md applies."
           error={message(repoErrors?.localPath)}
           {...form.register(`repos.${index}.localPath`)}
         />
@@ -405,11 +404,7 @@ const EnvironmentCard = ({
           <FieldFrame
             group
             label="Agent access"
-            hint={
-              locked
-                ? "Production is read-only everywhere."
-                : "Read-only blocks every write, even with approval."
-            }
+            hint={locked ? "Production is read-only everywhere." : undefined}
           >
             {({ labelId }) => (
               <SegmentedControl
@@ -444,17 +439,6 @@ const EnvironmentsTab = ({ form }: { readonly form: Form }): ReactElement => (
     {ENVIRONMENT_KINDS.map((kind) => (
       <EnvironmentCard key={kind} kind={kind} control={form.control} form={form} />
     ))}
-    <Panel className="upcoming">
-      <div className="row">
-        <Icon name="shield-check" />
-        <b className="grow">Data sources, machines and credentials</b>
-        <Pill>next phase</Pill>
-      </div>
-      <p className="muted">
-        MongoDB, PostgreSQL, Redis, Coroot and SSH servers per environment, with write-only credential fields
-        stored in the macOS Keychain. Agents never see them.
-      </p>
-    </Panel>
   </div>
 );
 

@@ -102,9 +102,7 @@ export const LogTargetsPanel = ({
     <section className="log-targets" aria-label="Logs agents may read">
       <div className="env-urls-head">
         <span className="label">Logs agents may read</span>
-        <span className="field-hint">
-          Only these can be read, with fixed read-only commands. Saved right away.
-        </span>
+        <span className="field-hint">Only these can be read. Saved right away.</span>
       </div>
       {rows.length === 0 ? (
         <p className="muted">Test the connection to find this server's logs, or add a log file below.</p>

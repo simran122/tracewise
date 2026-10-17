@@ -168,10 +168,7 @@ export const MemoryPage = (): ReactElement => {
   const total = data?.total ?? 0;
   return (
     <>
-      <PageHeader
-        title="Memory"
-        subtitle="Every finished RCA. Triage starts each run with the closest three; agents can search here too."
-      />
+      <PageHeader title="Memory" subtitle="Every finished RCA, searchable by symptom, file or fix." />
       <div className="page-body">
         <div className="memory-toolbar">
           <TextField

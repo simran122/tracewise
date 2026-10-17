@@ -13,7 +13,14 @@ import { Icon } from "../shared/ui/Icon.js";
 import type { IconName } from "../shared/ui/icons.js";
 import { SegmentedControl } from "../shared/ui/SegmentedControl.js";
 import { Select, type SelectOption } from "../shared/ui/Select.js";
-import { ALL_PROJECTS, openNewRun, projectFilter, setProjectFilter } from "./ui-state.js";
+import {
+  ALL_PROJECTS,
+  openNewRun,
+  projectFilter,
+  railCollapsed,
+  setProjectFilter,
+  toggleRail,
+} from "./ui-state.js";
 
 type NavBadge = "runs" | "approvals";
 
@@ -43,6 +50,8 @@ const THEME_LABELS: Readonly<Record<ThemeChoice, { readonly icon: IconName; read
 
 export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): ReactElement => {
   const theme = useStore(themeStore);
+  const collapsed = useStore(railCollapsed);
+  const nextTheme = THEME_CHOICES[(THEME_CHOICES.indexOf(theme) + 1) % THEME_CHOICES.length] ?? "system";
   const filter = useStore(projectFilter);
   const projects = useProjects().data ?? [];
   const runs = useRuns().data ?? [];
@@ -65,19 +74,34 @@ export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): React
   return (
     <aside className="rail" aria-label="Main navigation">
       <div className="brand-mark">
-        <AgentIcon agent={leadAgent} size={20} />
-        <span>{APP_NAME}</span>
+        <span className="rail-brand-icon">
+          <AgentIcon agent={leadAgent} size={20} />
+        </span>
+        <span className="rail-label grow">{APP_NAME}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="rail-toggle"
+          icon={collapsed ? "panel-left-open" : "panel-left-close"}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
+          onClick={toggleRail}
+        />
       </div>
-      <Select label="Project" options={projectOptions} value={filter} onChange={setProjectFilter} />
+      <div className="rail-project">
+        <Select label="Project" options={projectOptions} value={filter} onChange={setProjectFilter} />
+      </div>
       <Button
         variant="primary"
         icon="plus"
+        aria-label="New run"
+        title={collapsed ? "New run" : undefined}
         onClick={() => {
           openNewRun();
           onNavigate();
         }}
       >
-        New run
+        <span className="rail-label">New run</span>
       </Button>
       <nav className="nav">
         {NAV.map((item) => {
@@ -90,9 +114,16 @@ export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): React
               activeOptions={{ exact: item.exact ?? false }}
               activeProps={{ "aria-current": "page" }}
               onClick={onNavigate}
+              title={collapsed ? item.label : undefined}
+              // Labels are hidden when collapsed: name the link (and its count) explicitly.
+              aria-label={
+                collapsed
+                  ? `${item.label}${count > 0 ? `, ${String(count)} ${item.badge === "approvals" ? "pending" : "live"}` : ""}`
+                  : undefined
+              }
             >
               <Icon name={item.icon} />
-              <span className="grow">{item.label}</span>
+              <span className="grow rail-label">{item.label}</span>
               {count > 0 ? (
                 <span className={item.badge === "approvals" ? "nav-badge nav-badge-warn" : "nav-badge"}>
                   {count}
@@ -104,6 +135,17 @@ export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): React
         })}
       </nav>
       <div className="rail-foot">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="rail-theme-compact"
+          icon={THEME_LABELS[theme].icon}
+          aria-label={`Theme: ${THEME_LABELS[theme].label}. Switch to ${THEME_LABELS[nextTheme].label}`}
+          title={`Theme: ${THEME_LABELS[theme].label}`}
+          onClick={() => {
+            setTheme(nextTheme);
+          }}
+        />
         <SegmentedControl
           label="Theme"
           size="sm"

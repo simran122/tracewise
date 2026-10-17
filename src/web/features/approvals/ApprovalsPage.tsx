@@ -30,15 +30,11 @@ export const ApprovalsPage = (): ReactElement => {
   const runs = new Map((useRuns().data ?? []).map((run) => [run.id, run]));
   return (
     <>
-      <PageHeader
-        title="Approvals"
-        subtitle="Every action outside the read-only list waits here. Production stays read-only; Jira writes always need you."
-      />
+      <PageHeader title="Approvals" subtitle="Actions outside the read-only list wait here for you." />
       <div className="page-body">
         {isPending ? null : pending.length === 0 ? (
           <EmptyState fill title="Nothing is waiting" art={<Icon name="shield-check" size={34} />}>
-            When an agent wants to run a command or change something, the exact action shows up here and in
-            the run's conversation.
+            Agents' risky actions show up here and in their chat.
           </EmptyState>
         ) : (
           <section className="section" aria-labelledby="pending-head">
