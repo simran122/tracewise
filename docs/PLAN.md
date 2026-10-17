@@ -9,7 +9,7 @@
 Read this block first in a new session; the detailed history follows under "Progress".
 
 **State:** everything is committed and pushed — run `git log -1` for the latest commit; the working tree should be clean. Green at that commit:
-`npm run check` (typecheck, lint, **397** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
+`npm run check` (typecheck, lint, **461** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
 OpenSSH / k3s containers, bundle budget) and `npm run e2e` (**16** Playwright tests, fake Claude CLI). The app runs as a
 launchd service at http://localhost:4317 (`npm run service:restart` after every change; logs in
 `~/.debug-agent/logs/server.log`). Database at migration **15**.
@@ -24,7 +24,7 @@ launchd service at http://localhost:4317 (`npm run service:restart` after every 
 | P4b Machines, fixes, skills (M1–M5) | ✅ done (diagnostics, Kubernetes, fix actions, code fixes + FixReport, skills + own SKILL.md upload) |
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
 | Browser: any site on request (asks in Manual), Lead chat gets Chrome | ✅ done (§9.2 rule 3) |
-| **P4d Claude integration** | 🟡 **in progress** — steps 2 (login health) and 3 (run titles) done; step 1 (real runs with you) next |
+| **P4d Claude integration** | 🟡 **in progress** — steps 2 (login health) and 3 (run titles) done; the first real run with you (2026-10-17) led to the live-run and run-speed work below; step 1 continues |
 | P5 Jira + Bitbucket | ⬜ after P4d (§16 row, §9.3 Jira hard rule, §10 Jira / Bitbucket, backlog E5) |
 | P6 Slack | ⬜ not started |
 | P7 Ops + hardening | ⬜ not started |
@@ -59,6 +59,57 @@ and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` stay stripped from every proces
    Original scope:
    - always a short `claude -p --restricted` session on your subscription (Haiku), through the same `ClaudeCommandBuilder` and isolation rules as runs
    - never a direct API call
+
+**From the first real run with you (2026-10-17):**
+- ✅ **Live runs:**
+  - agent text streams as it's written (`--include-partial-messages`, drafts never stored);
+  - sessions answer as soon as the CLI prints its result (it takes ~1.4 s more to exit);
+  - the Lead answers chat in plain streamed text when no agents run, and its prompt states the fix status;
+  - the chat follows the bottom through the virtualizer with a "N new" button, and no longer flickers: TanStack Virtual's `anchorTo: "end"`, `scrollToEnd()` and `directDomUpdates` replaced the raw `scrollTop` writes that made it skip measuring new rows, so a row was painted at its 90 px estimate on top of the next one;
+  - an e2e frame sampler replays a real-run burst: 19–20 overlapping frames before the fix, 0 after;
+  - an activity row stays across a resumed session;
+  - a live "who is working on what" row;
+  - tool bursts as one line;
+  - Auto approvals as a step mark;
+  - batched list refreshes;
+  - cross-check hand-offs labelled.
+- ✅ **Safety:** paths in Bash commands are checked against the repos (`cd` and `..` included): denied in Auto, asked in Manual.
+- ✅ **Fixes:**
+  - fix diffs are limited to the repo folder (a repo inside a bigger git repo picked up unrelated changes);
+  - forms opt out of the React Compiler (`register`/`reset` lost saved values); web tests now compile like the build.
+- ✅ **Run speed:** the run took 6 m 37 s; the cause was known at 0:38 and about two-thirds went into writing JSON reports.
+  - Lean output contracts (`*OutputSchema`): findings carry ≤ 8 evidence items with ≤ 600-character excerpts and no diff, keep "questions for you" (`openQuestions`) apart from "questions for another repo" (`askOtherRepos`), and have a stored superset so old runs load.
+  - A cross-check runs only when root causes are in different repos, nobody found one, or a repo asked another (not for product questions).
+  - The Lead writes only the RCA narrative; `assembleRca` adds the evidence, ruled-out hypotheses, questions and gaps from the checked findings.
+  - Answer first: triage's `likelyCause` and each specialist's conclusion show in the chat as soon as they're known.
+- ✅ **Fast Lead chat** (your go-ahead, 2026-10-17): plan in `docs/plans/2026-10-17-fast-lead-chat.md`.
+  - Before: "hi" took 53.9 s (1.5 s start + 52.4 s Opus thinking at High), with typing dots only.
+  - Measured after, on run d513d0ea with your subscription, Opus at chat effort Low:
+
+    | Message | Accepted, "Thinking…" shows | First word | Done |
+    |---|---|---|---|
+    | "hello": Lead opened (`claude` started, session resumed) | 0.3 s | 5.5 s | 6.7 s |
+    | "hi": same open Lead | 0.26 s | 3.4 s | 4.6 s |
+
+  - Then a warm "hi" took 13.1 s: the chat resumed the whole investigation (118k cached tokens) and re-sent the brief every message.
+  - Task 7 (your call: both): chat opens its own compact Lead on Sonnet (Settings → Chat model) with the RCA once; later messages send only a state line and your text. Measured on run d513d0ea, Sonnet at Low:
+
+    | Message | "Thinking…" shows | Answer shows | Context |
+    |---|---|---|---|
+    | "hi": compact Lead opened (`claude` started, new session) | 0.44 s | 5.6 s | 29k tokens |
+    | "hi": same open Lead | 0.30 s | 3.2 s | 29k tokens (24k cached) |
+
+  - Tasks:
+    1. Chat effort (default Low).
+    2. Turn events + Stop.
+    3. Send returns at once + "Thinking…" row.
+    4. Interactive Claude process.
+    5. The Lead stays open after a run (15 min idle).
+    6. Measure.
+    7. Compact chat Lead on Sonnet; only your message per turn.
+  - Spike: one process handles several turns (warm turn: first token after 0.99 s), interrupt works, `--resume` works with stream-json input.
+- Not measured yet: a real run with the new flow, which needs the sample shop's planted bug back (your Fix it run fixed it in the working tree).
+- Still open from the UX test (2026-10-17): RCA text renders raw Markdown; the run page in short or narrow windows; the original problem isn't shown on the run page; the rest is in that report.
 
 Then **P5**. Before it, spike #9 needs you: run `claude`, then `/mcp`, and authenticate **Atlassian** (and **Slack**
 for P6) so the Jira/Bitbucket tool names can be recorded.
