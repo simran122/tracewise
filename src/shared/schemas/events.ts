@@ -38,6 +38,10 @@ const participantSchema = z.strictObject({
 
 export const approvalDecisionSchema = z.enum(["approved", "denied", "expired"]);
 
+/** Who decided an approval. "auto": approved without asking because the run is in Auto mode. */
+export const DECISION_CHANNELS = ["dashboard", "slack", "timeout", "system", "auto"] as const;
+export const decisionChannelSchema = z.enum(DECISION_CHANNELS);
+
 export const runEventDtoSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("status"), status: runStatusSchema }),
   z.strictObject({
@@ -110,6 +114,8 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     toolName: z.string(),
     input: z.record(z.string(), z.unknown()),
     reason: z.string(),
+    /** Missing on events stored before it was recorded (2026-10-17); null when the CLI gave none. */
+    toolUseId: z.string().nullable().optional(),
   }),
   z.strictObject({
     ...base,
@@ -117,6 +123,8 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     approvalId: z.string(),
     decision: approvalDecisionSchema,
     note: z.string().nullable(),
+    /** Missing on events stored before it was recorded (2026-10-17). */
+    via: decisionChannelSchema.optional(),
   }),
   z.strictObject({
     ...base,

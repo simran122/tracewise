@@ -164,6 +164,7 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
       toolName: event.toolName,
       input: { ...event.input },
       reason: event.reason,
+      toolUseId: event.toolUseId,
     };
   }
 
@@ -174,6 +175,7 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
       approvalId: event.approvalId,
       decision: event.decision,
       note: event.note,
+      via: event.via,
     };
   }
 

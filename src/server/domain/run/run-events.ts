@@ -2,6 +2,7 @@ import type { RunPhase, SpecialistName } from "../../../shared/constants.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
 import type { RcaReport } from "../../../shared/schemas/rca.js";
 import type { RunStatus } from "./run-state.js";
+import type { DecisionChannel } from "../approval/approval.js";
 
 /** Which lane of the run produced an event: the run itself, a phase, or a repo investigation. */
 export interface EventSource {
@@ -326,6 +327,7 @@ export class ApprovalRequested extends RunEvent {
     readonly toolName: string,
     readonly input: Readonly<Record<string, unknown>>,
     readonly reason: string,
+    readonly toolUseId: string | null,
   ) {
     super(runId, at, source);
   }
@@ -345,6 +347,7 @@ export class ApprovalResolved extends RunEvent {
     readonly approvalId: string,
     readonly decision: ApprovalOutcome,
     readonly note: string | null,
+    readonly via: DecisionChannel,
   ) {
     super(runId, at, source);
   }

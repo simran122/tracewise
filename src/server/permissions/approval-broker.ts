@@ -28,6 +28,8 @@ export interface ApprovalRequestInput {
   readonly toolName: string;
   readonly input: Readonly<Record<string, unknown>>;
   readonly reason: string;
+  /** The tool call this approval is for, when the CLI gave one: the chat shows them together. */
+  readonly toolUseId: string | null;
 }
 
 export interface Resolution {
@@ -81,7 +83,7 @@ export class ApprovalBroker {
     approval.decide("approved", "auto", note, this.clock.now());
     this.store.save(approval.snapshot());
     this.events.publish(
-      new ApprovalResolved(input.runId, this.clock.now(), input.source, approval.id, "approved", note),
+      new ApprovalResolved(input.runId, this.clock.now(), input.source, approval.id, "approved", note, "auto"),
     );
     return { approvalId: approval.id, outcome: "approved", note, via: "auto" };
   }
@@ -130,6 +132,7 @@ export class ApprovalBroker {
         input.toolName,
         input.input,
         input.reason,
+        input.toolUseId,
       ),
     );
   }
@@ -155,6 +158,7 @@ export class ApprovalBroker {
         approvalId,
         outcome,
         note,
+        via,
       ),
     );
     entry.resolve({ approvalId, outcome, note, via });

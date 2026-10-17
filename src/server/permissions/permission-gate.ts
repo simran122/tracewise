@@ -79,6 +79,7 @@ export class PermissionGate {
       toolName: request.toolName,
       input: request.input,
       reason: verdict.reason,
+      toolUseId: request.toolUseId,
     } as const;
     // Auto mode answers every question itself, on the record; Manual waits for you.
     const resolution =

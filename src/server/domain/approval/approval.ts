@@ -1,10 +1,11 @@
+import type { DECISION_CHANNELS } from "../../../shared/schemas/events.js";
 import { IllegalStateTransitionError } from "../../core/errors.js";
 import type { ApprovalOutcome, EventSource } from "../run/run-events.js";
 
 export type ApprovalKind = "tool" | "jiraComment" | "jiraTransition";
 export type ApprovalStatus = "pending" | ApprovalOutcome;
 /** "auto": approved without asking because the run is in Auto mode. */
-export type DecisionChannel = "dashboard" | "slack" | "timeout" | "system" | "auto";
+export type DecisionChannel = (typeof DECISION_CHANNELS)[number];
 
 export interface ApprovalSnapshot {
   readonly id: string;

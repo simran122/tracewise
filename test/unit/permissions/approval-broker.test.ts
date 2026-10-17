@@ -18,6 +18,7 @@ const setup = (timeoutMs = 60_000) => {
   const broker = new ApprovalBroker(store, bus, new SequentialIds(), new FixedClock(), timeoutMs);
   const request = (runId = "run-1") =>
     broker.request({
+      toolUseId: null,
       runId,
       kind: "tool",
       source: { phase: "repoInvestigation", repoId: "shop-api" },

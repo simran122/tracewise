@@ -9,7 +9,7 @@ import {
 } from "../constants.js";
 import { repoFixSchema } from "./fix.js";
 import { runBriefSchema } from "./brief.js";
-import { runStatusSchema } from "./events.js";
+import { decisionChannelSchema, runStatusSchema } from "./events.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "./rca.js";
 
 /** HTTP API contracts, shared by the server (validation) and the web app (types). */
@@ -85,7 +85,7 @@ export const approvalDtoSchema = z.strictObject({
   input: z.record(z.string(), z.unknown()),
   reason: z.string(),
   status: z.enum(["pending", "approved", "denied", "expired"]),
-  decidedVia: z.enum(["dashboard", "slack", "timeout", "system", "auto"]).nullable(),
+  decidedVia: decisionChannelSchema.nullable(),
   note: z.string().nullable(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),
