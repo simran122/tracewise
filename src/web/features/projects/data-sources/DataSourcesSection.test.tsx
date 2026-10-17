@@ -35,6 +35,16 @@ const box = (overrides: Partial<DataSourceDto> = {}): DataSourceDto =>
     ...overrides,
   }) as DataSourceDto;
 
+describe("DataSourcesSection: an environment that isn't saved yet", () => {
+  it("says to save your changes first (the page's own Save does it), not to save a project you already saved", () => {
+    renderWithQuery(<DataSourcesSection projectId="shop" environment="dev" saved={false} />);
+    expect(screen.getByText("Save your changes to add data sources here.")).toBeInTheDocument();
+    expect(screen.queryByText(/Save the project first/)).toBeNull();
+    // One Save for the page: the section doesn't add a second one.
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
 describe("DataSourcesSection: servers", () => {
   it("asks you to trust the host key, then lets you choose which logs agents may read", async () => {
     let current = box();

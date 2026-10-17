@@ -166,7 +166,7 @@ export const DataSourcesSection = ({
         <span className="label">Data sources</span>
       </div>
       {!saved ? (
-        <p className="muted">Save the project first, then add this environment's data sources here.</p>
+        <p className="muted">Save your changes to add data sources here.</p>
       ) : (
         <>
           {sources.length === 0 ? <p className="muted">No data sources yet.</p> : null}
