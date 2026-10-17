@@ -3,12 +3,13 @@ import type { z } from "zod";
 import { type RunPhase, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import {
   type RcaReport,
-  type RepoFindings,
+  type RepoFindingsOutput,
   type TriagePlan,
-  rcaReportSchema,
-  repoFindingsSchema,
-  triagePlanSchema,
+  rcaNarrativeSchema,
+  repoFindingsOutputSchema,
+  triagePlanOutputSchema,
 } from "../../shared/schemas/rca.js";
+import { assembleRca } from "../reporting/rca-assembler.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
 import { ClaudeCommandBuilder } from "../claude/session-spec.js";
@@ -27,6 +28,7 @@ import {
   InvestigationCompleted,
   InvestigationFailed,
   InvestigationStarted,
+  LikelyCauseFound,
   RcaReady,
   type RunEvent,
   RunFailed,
@@ -132,7 +134,7 @@ export class RunOrchestrator {
       .additionalDirectories(project.siblingRepoPaths(primary.id), true)
       .useBrowser(browser?.tools ?? null);
 
-    const validator = triagePlanSchema.superRefine((plan, ctx) => {
+    const validator = triagePlanOutputSchema.superRefine((plan, ctx) => {
       plan.assignments.forEach((assignment, index) => {
         if (!project.hasRepo(assignment.repoId)) {
           ctx.addIssue({
@@ -146,13 +148,18 @@ export class RunOrchestrator {
 
     const result = await this.deps.structured.execute(
       this.deps.policy.apply(builder, { run, source: { phase: "triage" } }).value,
-      triagePlanSchema,
+      triagePlanOutputSchema,
       validator,
       this.context(run, { phase: "triage" }, signal),
     );
     const plan = this.applyPinnedSpecialist(result.value, request);
     run.recordTriage(plan, result.sessionId);
     run.setBrief(RunBrief.fromTriage(plan, environmentProfile(project, request.environment)));
+    // Answer first: the likely cause shows at once; the specialists verify it next.
+    if (plan.likelyCause)
+      this.publish(
+        new LikelyCauseFound(run.id, this.deps.clock.now(), { phase: "triage" }, plan.likelyCause),
+      );
     return plan;
   }
 
@@ -208,9 +215,15 @@ export class RunOrchestrator {
         "Cross-check against the shared brief",
       ),
     );
+    // Questions the other repos' specialists asked this one (their `askOtherRepos`).
+    const asked = run.investigations
+      .filter((other) => other.repoId !== investigation.repoId)
+      .flatMap(
+        (other) => other.findings?.askOtherRepos.map((question) => `${other.repoId}: ${question}`) ?? [],
+      );
     const builder = new ClaudeCommandBuilder(
       investigation.cwd,
-      this.deps.prompts.crossCheck(investigation, this.requireBrief(run)),
+      this.deps.prompts.crossCheck(investigation, this.requireBrief(run), asked),
       request.model,
     )
       .asAgent(investigation.specialist, this.deps.catalog.definitions(request.model))
@@ -220,20 +233,12 @@ export class RunOrchestrator {
     try {
       const result = await this.deps.structured.execute(
         this.deps.policy.apply(builder, { run, source }).value,
-        repoFindingsSchema,
+        repoFindingsOutputSchema,
         this.findingsValidator(investigation),
         this.context(run, source, signal),
       );
       investigation.revise(result.value);
-      this.publish(
-        new InvestigationCompleted(
-          run.id,
-          this.deps.clock.now(),
-          source,
-          investigation.repoId,
-          result.value.summary,
-        ),
-      );
+      this.publishCompleted(run, source, investigation.repoId, result.value);
     } catch (error: unknown) {
       if (signal.aborted) throw error;
       this.deps.logger.warn("Cross-check failed; keeping the first findings", {
@@ -244,8 +249,8 @@ export class RunOrchestrator {
     }
   }
 
-  private findingsValidator(investigation: RepoInvestigation): z.ZodType<RepoFindings> {
-    return repoFindingsSchema.superRefine((findings, ctx) => {
+  private findingsValidator(investigation: RepoInvestigation): z.ZodType<RepoFindingsOutput> {
+    return repoFindingsOutputSchema.superRefine((findings, ctx) => {
       if (findings.repoId !== investigation.repoId) {
         ctx.addIssue({ code: "custom", path: ["repoId"], message: `must be "${investigation.repoId}"` });
       }
@@ -297,21 +302,13 @@ export class RunOrchestrator {
     try {
       const result = await this.deps.structured.execute(
         this.deps.policy.apply(builder, { run, source }).value,
-        repoFindingsSchema,
+        repoFindingsOutputSchema,
         this.findingsValidator(investigation),
         this.context(run, source, signal),
       );
       investigation.attachSession(result.sessionId);
       investigation.complete(result.value);
-      this.publish(
-        new InvestigationCompleted(
-          run.id,
-          this.deps.clock.now(),
-          source,
-          investigation.repoId,
-          result.value.summary,
-        ),
-      );
+      this.publishCompleted(run, source, investigation.repoId, result.value);
     } catch (error: unknown) {
       const reason = errorMessage(error);
       investigation.fail(reason);
@@ -338,13 +335,39 @@ export class RunOrchestrator {
       .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
       .resume(triageSessionId);
 
+    // The Lead writes the narrative only; evidence, ruled-out, questions and gaps come from the checked findings.
     const result = await this.deps.structured.execute(
       this.deps.policy.apply(builder, { run, source: { phase: "rcaSynthesis" } }).value,
-      rcaReportSchema,
-      rcaReportSchema,
+      rcaNarrativeSchema,
+      rcaNarrativeSchema,
       this.context(run, { phase: "rcaSynthesis" }, signal),
     );
-    return result.value;
+    const triage = run.triagePlan;
+    if (!triage) throw new Error("The triage plan is missing");
+    return assembleRca(result.value, {
+      triage,
+      findings: run.investigations.flatMap((inv) => (inv.findings ? [inv.findings] : [])),
+      failed: run.investigations.flatMap((inv) =>
+        inv.status === "failed"
+          ? [{ repoId: inv.repoId, specialist: inv.specialist, failure: inv.failure ?? "unknown failure" }]
+          : [],
+      ),
+    });
+  }
+
+  /** A specialist's conclusion goes to the chat as soon as it's in, not only inside the final RCA. */
+  private publishCompleted(
+    run: Run,
+    source: EventSource,
+    repoId: string,
+    findings: RepoFindingsOutput,
+  ): void {
+    this.publish(
+      new InvestigationCompleted(run.id, this.deps.clock.now(), source, repoId, findings.summary, {
+        rootCause: findings.rootCauseCandidate,
+        confidence: findings.confidence,
+      }),
+    );
   }
 
   private withSkillsUsed(run: Run, rca: RcaReport): RcaReport {

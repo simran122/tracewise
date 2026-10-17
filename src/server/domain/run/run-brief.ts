@@ -7,9 +7,9 @@ import {
 } from "../../../shared/schemas/brief.js";
 import type { RepoFindings, TriagePlan } from "../../../shared/schemas/rca.js";
 import type { EnvironmentProfile } from "../../environment/environment-profile.js";
+import { normaliseText } from "../../../shared/text.js";
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-const normalise = (text: string): string => text.toLowerCase().replace(/\s+/g, " ").trim();
 
 /** Location ("repo:path:line") → the repo it points into. */
 const repoOf = (location: string): string => location.split(":")[0] ?? location;
@@ -84,21 +84,22 @@ export class RunBrief {
   }
 
   /**
-   * A cross-check round is worth it when specialists point at different repos for the root cause,
-   * or left questions another repo may answer.
+   * A cross-check round (each specialist rewrites its findings, about a minute) is worth it only when it can change
+   * the answer: root causes in different repos, nobody finding one, or a question another repo's specialist can
+   * settle. Questions only you can answer (product decisions) are not a reason: no agent can settle them.
    */
   needsCrossCheck(findings: readonly RepoFindings[]): boolean {
     if (this.state.crossChecked || findings.length < 2) return false;
     const rootRepos = new Set(
       findings.flatMap((f) => (f.rootCauseCandidate ? [repoOf(f.rootCauseCandidate.location)] : [])),
     );
-    const noCandidate = findings.some((f) => f.rootCauseCandidate === null);
-    return rootRepos.size > 1 || noCandidate || this.state.openQuestions.length > 0;
+    const askedOthers = findings.some((f) => f.askOtherRepos.length > 0);
+    return rootRepos.size !== 1 || askedOthers;
   }
 
   addOpenQuestion(question: string): void {
     const clipped = clip(question, BRIEF_LIMITS.statement);
-    if (this.state.openQuestions.some((q) => normalise(q) === normalise(clipped))) return;
+    if (this.state.openQuestions.some((q) => normaliseText(q) === normaliseText(clipped))) return;
     this.state = {
       ...this.state,
       openQuestions: [...this.state.openQuestions, clipped].slice(0, BRIEF_LIMITS.questions),
@@ -127,7 +128,7 @@ export class RunBrief {
   }): void {
     const statement = clip(input.statement, BRIEF_LIMITS.statement);
     const duplicate = this.state.facts.some(
-      (fact) => normalise(fact.statement) === normalise(statement) || fact.evidence === input.evidence,
+      (fact) => normaliseText(fact.statement) === normaliseText(statement) || fact.evidence === input.evidence,
     );
     if (duplicate || this.state.facts.length >= BRIEF_LIMITS.facts) return;
     const fact: BriefFact = {
@@ -141,9 +142,9 @@ export class RunBrief {
   }
 
   private markHypothesis(statement: string, status: BriefHypothesis["status"], note: string): void {
-    const target = normalise(statement);
+    const target = normaliseText(statement);
     const hypotheses = this.state.hypotheses.map((h) =>
-      normalise(h.statement) === target || target.includes(normalise(h.statement))
+      normaliseText(h.statement) === target || target.includes(normaliseText(h.statement))
         ? { ...h, status, note: clip(note, BRIEF_LIMITS.statement) }
         : h,
     );

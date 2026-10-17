@@ -16,6 +16,7 @@ import type {
   FixFinished,
   FixStarted,
   RunFailed,
+  LikelyCauseFound,
   RunTitled,
   RunStatusChanged,
   SessionCompleted,
@@ -123,7 +124,17 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
   }
 
   visitInvestigationCompleted(event: InvestigationCompleted): RunEventDto {
-    return { ...this.base(event), type: "investigationCompleted", summary: event.summary };
+    return {
+      ...this.base(event),
+      type: "investigationCompleted",
+      summary: event.summary,
+      rootCause: event.conclusion.rootCause,
+      confidence: event.conclusion.confidence,
+    };
+  }
+
+  visitLikelyCauseFound(event: LikelyCauseFound): RunEventDto {
+    return { ...this.base(event), type: "likelyCause", cause: event.cause };
   }
 
   visitInvestigationFailed(event: InvestigationFailed): RunEventDto {

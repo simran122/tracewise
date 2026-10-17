@@ -14,7 +14,9 @@ import type { SessionSpec } from "../../../src/server/claude/session-spec.js";
 import { RunStoppedError, SessionLimitExceededError } from "../../../src/server/core/errors.js";
 import { EventBus } from "../../../src/server/core/event-bus.js";
 import {
+  InvestigationCompleted,
   InvestigationFailed,
+  LikelyCauseFound,
   RcaReady,
   type RunEvent,
   RunStatusChanged,
@@ -39,6 +41,7 @@ import {
   sampleFindings,
   sampleProject,
   sampleRca,
+  sampleRcaNarrative,
   sampleRequest,
   sampleTriagePlan,
 } from "../../support/samples.js";
@@ -53,7 +56,7 @@ const happyScript: Script = (spec) => {
   if (spec.agent === TRIAGE_AGENT_NAME && spec.resumeSessionId === null) {
     return { structuredOutput: sampleTriagePlan(), sessionId: "triage-session" };
   }
-  if (spec.agent === TRIAGE_AGENT_NAME) return { structuredOutput: sampleRca() };
+  if (spec.agent === TRIAGE_AGENT_NAME) return { structuredOutput: sampleRcaNarrative() };
   const repoId = spec.cwd === "/repos/shop-web" ? "shop-web" : "shop-api";
   return { structuredOutput: sampleFindings(repoId, specialistOf(spec)) };
 };
@@ -253,6 +256,77 @@ describe("RunOrchestrator", () => {
     expect(webCheck?.resumeSessionId).toBe(`session-${webFirstIndex + 1}`);
     expect(webCheck?.prompt).toContain("shop-api:src/file.js:3");
     expect(webCheck?.prompt).not.toContain("shop-web:src/file.js:3");
+  });
+
+  it("shows the likely cause right after triage, and each specialist's conclusion as it lands", async () => {
+    const { events, execute } = setup(happyScript);
+    await execute();
+    const likely = events.find((e): e is LikelyCauseFound => e instanceof LikelyCauseFound);
+    expect(likely?.cause).toEqual(sampleTriagePlan().likelyCause);
+    // Before any specialist starts.
+    expect(events.indexOf(likely as RunEvent)).toBeLessThan(
+      events.findIndex((e) => e instanceof InvestigationCompleted),
+    );
+    const conclusions = events
+      .filter((e): e is InvestigationCompleted => e instanceof InvestigationCompleted)
+      .map((e) => [e.repoId, e.conclusion.rootCause?.location, e.conclusion.confidence]);
+    expect(conclusions).toEqual(
+      expect.arrayContaining([
+        ["shop-web", "shop-web:src/file.js:3", "high"],
+        ["shop-api", "shop-api:src/file.js:3", "high"],
+      ]),
+    );
+  });
+
+  it("builds the RCA from the Lead's narrative and the specialists' own evidence", async () => {
+    const { execute } = setup(happyScript);
+    const run = await execute();
+    expect(run.rca?.title).toBe(sampleRcaNarrative().title);
+    expect(run.rca?.evidence.map((item) => item.reference).sort()).toEqual([
+      "shop-api:src/file.js:3",
+      "shop-web:src/file.js:3",
+    ]);
+  });
+
+  /** Both specialists blame shop-web; shop-api may ask shop-web something. */
+  const agreeing =
+    (askOtherRepos: string[]): Script =>
+    (spec, index) => {
+      const base = happyScript(spec, index);
+      if (base instanceof Error || spec.agent === TRIAGE_AGENT_NAME) return base;
+      const findings = sampleFindings(
+        spec.cwd === "/repos/shop-web" ? "shop-web" : "shop-api",
+        specialistOf(spec),
+      );
+      return {
+        ...base,
+        structuredOutput: {
+          ...findings,
+          rootCauseCandidate: { location: "shop-web:src/api/quote.js:6", mechanism: "Sends quantity" },
+          openQuestions: ["Should an empty cart return 0 or 400?"],
+          askOtherRepos: findings.repoId === "shop-api" ? askOtherRepos : [],
+        },
+      };
+    };
+
+  it("skips the cross-check when the specialists agree and only you can answer what's open", async () => {
+    const { runner, execute } = setup(agreeing([]), 2, 1);
+    expect((await execute()).status).toBe("succeeded");
+    expect(
+      runner.calls.filter((c) => c.spec.agent !== TRIAGE_AGENT_NAME && c.spec.resumeSessionId !== null),
+    ).toHaveLength(0);
+  });
+
+  it("cross-checks when one specialist asks another repo something, and passes the question on", async () => {
+    const { runner, execute } = setup(agreeing(["Does the cart send qty or quantity?"]), 2, 1);
+    expect((await execute()).status).toBe("succeeded");
+    const webCheck = runner.calls.find(
+      (c) =>
+        c.spec.cwd === "/repos/shop-web" &&
+        c.spec.agent !== TRIAGE_AGENT_NAME &&
+        c.spec.resumeSessionId !== null,
+    );
+    expect(webCheck?.spec.prompt).toContain("- shop-api: Does the cart send qty or quantity?");
   });
 
   it("skips the cross-check when it is disabled or not needed", async () => {

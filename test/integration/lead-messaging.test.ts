@@ -9,7 +9,7 @@ import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
 import { FakeClaudeLauncher, type FakeSession, init, result } from "../support/fake-claude.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
-import { sampleFindings, sampleRca, sampleTriagePlan } from "../support/samples.js";
+import { sampleFindings, sampleRcaNarrative, sampleTriagePlan } from "../support/samples.js";
 
 let AUTH: { readonly cookie: string } = { cookie: "" };
 const FIXTURE = resolve(import.meta.dirname, "../fixtures/sample-shop");
@@ -73,7 +73,7 @@ async function* behaviour(session: FakeSession): AsyncGenerator<Record<string, u
     return;
   }
   if (session.agent === TRIAGE_AGENT_NAME) {
-    yield result(session, sampleRca());
+    yield result(session, sampleRcaNarrative());
     return;
   }
   const repoId = session.spec.cwd.endsWith("shop-web") ? "shop-web" : "shop-api";

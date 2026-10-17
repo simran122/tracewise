@@ -1,6 +1,7 @@
 import type { RunPhase, SpecialistName } from "../../../shared/constants.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
-import type { RcaReport } from "../../../shared/schemas/rca.js";
+import type { ConfidenceLevel } from "../../../shared/constants.js";
+import type { CodeLocation, LikelyCause, RcaReport } from "../../../shared/schemas/rca.js";
 import type { RunStatus } from "./run-state.js";
 import type { DecisionChannel } from "../approval/approval.js";
 
@@ -23,6 +24,7 @@ export interface RunEventVisitor<TResult> {
   visitInvestigationCompleted(event: InvestigationCompleted): TResult;
   visitInvestigationFailed(event: InvestigationFailed): TResult;
   visitRcaReady(event: RcaReady): TResult;
+  visitLikelyCauseFound(event: LikelyCauseFound): TResult;
   visitFixStarted(event: FixStarted): TResult;
   visitFixFinished(event: FixFinished): TResult;
   visitRunFailed(event: RunFailed): TResult;
@@ -204,6 +206,12 @@ export class InvestigationStarted extends RunEvent {
   }
 }
 
+/** What a specialist concluded in its repository: the root cause it found there (or none), and how sure it is. */
+export interface Conclusion {
+  readonly rootCause: CodeLocation | null;
+  readonly confidence: ConfidenceLevel;
+}
+
 export class InvestigationCompleted extends RunEvent {
   constructor(
     runId: string,
@@ -211,6 +219,7 @@ export class InvestigationCompleted extends RunEvent {
     source: EventSource,
     readonly repoId: string,
     readonly summary: string,
+    readonly conclusion: Conclusion,
   ) {
     super(runId, at, source);
   }
@@ -233,6 +242,22 @@ export class InvestigationFailed extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitInvestigationFailed(this);
+  }
+}
+
+/** Triage's best guess at the root cause: shown to you at once, while the specialists verify it. */
+export class LikelyCauseFound extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly cause: LikelyCause,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitLikelyCauseFound(this);
   }
 }
 

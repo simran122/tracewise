@@ -74,9 +74,28 @@ describe("RunBrief", () => {
     };
 
     expect(brief().needsCrossCheck([web])).toBe(false);
+    // Root causes in different repos: they must be reconciled.
     expect(brief().needsCrossCheck([web, api])).toBe(true);
     expect(brief().needsCrossCheck([web, sameRepo])).toBe(false);
-    expect(brief().needsCrossCheck([web, { ...api, rootCauseCandidate: null }])).toBe(true);
+    // One found the cause, the other found nothing wrong in its repo: nothing to reconcile.
+    expect(brief().needsCrossCheck([web, { ...api, rootCauseCandidate: null }])).toBe(false);
+    // Nobody found a cause: the other repos' facts may help.
+    expect(
+      brief().needsCrossCheck([
+        { ...web, rootCauseCandidate: null },
+        { ...api, rootCauseCandidate: null },
+      ]),
+    ).toBe(true);
+    // A question another repo's specialist can settle is worth a round…
+    expect(brief().needsCrossCheck([web, { ...sameRepo, askOtherRepos: ["Does shop-web send qty?"] }])).toBe(
+      true,
+    );
+    // …a question only you can answer (2026-10-17's run: "should an empty cart return 0?") is not.
+    const withUserQuestion = brief();
+    withUserQuestion.addOpenQuestion("Should an empty cart return 0 or 400?");
+    expect(
+      withUserQuestion.needsCrossCheck([web, { ...sameRepo, openQuestions: ["Empty cart: 0 or 400?"] }]),
+    ).toBe(false);
 
     const checked = brief();
     checked.markCrossChecked();

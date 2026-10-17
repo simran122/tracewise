@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { RUN_PHASES, SPECIALIST_NAMES } from "../constants.js";
 import { FIX_OUTCOMES } from "./fix.js";
-import { rcaReportSchema } from "./rca.js";
+import { CONFIDENCE_LEVELS } from "../constants.js";
+import { codeLocationSchema, likelyCauseSchema, rcaReportSchema } from "./rca.js";
 
 /** Wire format of run events: stored in SQLite, streamed over SSE, rendered by the UI. One schema for all (DRY). */
 
@@ -94,7 +95,16 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     specialist: z.enum(SPECIALIST_NAMES),
     focus: z.string(),
   }),
-  z.strictObject({ ...base, type: z.literal("investigationCompleted"), summary: z.string() }),
+  z.strictObject({
+    ...base,
+    type: z.literal("investigationCompleted"),
+    summary: z.string(),
+    /** What the specialist concluded; missing on events stored before 2026-10-17. */
+    rootCause: codeLocationSchema.nullable().optional(),
+    confidence: z.enum(CONFIDENCE_LEVELS).optional(),
+  }),
+  /** Triage's best guess at the root cause, shown at once while specialists verify it. */
+  z.strictObject({ ...base, type: z.literal("likelyCause"), cause: likelyCauseSchema }),
   z.strictObject({ ...base, type: z.literal("investigationFailed"), reason: z.string() }),
   z.strictObject({ ...base, type: z.literal("rcaReady"), report: rcaReportSchema }),
   z.strictObject({ ...base, type: z.literal("fixStarted"), specialist: z.enum(SPECIALIST_NAMES) }),

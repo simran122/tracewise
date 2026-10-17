@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
 import type { ProjectDto } from "../../src/shared/schemas/project.js";
 import { type FakeSession, type PromptDecision, init, result, toolResult, toolUse } from "./fake-claude.js";
-import { sampleFindings, sampleRca, sampleTriagePlan } from "./samples.js";
+import { sampleFindings, sampleRcaNarrative, sampleTriagePlan } from "./samples.js";
 
 /** The sample-shop fixture as a dashboard project, and a scripted run over it (integration + E2E tests). */
 const FIXTURE = resolve(import.meta.dirname, "../fixtures/sample-shop");
@@ -75,7 +75,7 @@ export async function* sampleShopBehaviour(session: FakeSession): AsyncGenerator
     return;
   }
   if (session.agent === TRIAGE_AGENT_NAME) {
-    yield result(session, sampleRca());
+    yield result(session, sampleRcaNarrative());
     return;
   }
   if (session.prompt.includes("# Fix — apply the RCA's change")) {

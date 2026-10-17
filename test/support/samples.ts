@@ -1,5 +1,5 @@
 import type { SpecialistName } from "../../src/shared/constants.js";
-import type { RcaReport, RepoFindings, TriagePlan } from "../../src/shared/schemas/rca.js";
+import type { RcaNarrative, RcaReport, RepoFindings, TriagePlan } from "../../src/shared/schemas/rca.js";
 import { Project } from "../../src/server/domain/project/project.js";
 import type { RepoFix } from "../../src/shared/schemas/fix.js";
 import { RunRequestBuilder, type RunRequest } from "../../src/server/domain/run/run-request.js";
@@ -47,6 +47,11 @@ export const sampleTriagePlan = (overrides: Partial<TriagePlan> = {}): TriagePla
   hypotheses: ["Request payload does not match the API contract"],
   evidenceWindow: {},
   initialEvidence: [],
+  likelyCause: {
+    statement: "shop-web sends quantity but shop-api reads qty",
+    location: "shop-web:src/api/quote.js:6",
+    confidence: "medium",
+  },
   ...overrides,
 });
 
@@ -58,9 +63,10 @@ export const sampleFindings = (repoId: string, specialist: SpecialistName): Repo
   evidence: [
     { kind: "code", source: repoId, reference: `${repoId}:src/file.js:3`, excerpt: "quantity: line.count" },
   ],
-  proposedFix: { description: "Send qty", diff: "-quantity\n+qty", verification: ["Quote returns a number"] },
+  proposedFix: { description: "Send qty", verification: ["Quote returns a number"] },
   ruledOut: [],
   openQuestions: [],
+  askOtherRepos: [],
   confidence: "high",
 });
 
@@ -100,6 +106,31 @@ export const sampleRca = (overrides: Partial<RcaReport> = {}): RcaReport => ({
   openQuestions: [],
   ...overrides,
 });
+
+/** What the Lead writes for the RCA; evidence, specialists' ruled-out and open questions are added in code. */
+export const sampleRcaNarrative = (overrides: Partial<RcaNarrative> = {}): RcaNarrative => {
+  const rca = sampleRca();
+  return {
+    title: rca.title,
+    summary: rca.summary,
+    impact: rca.impact,
+    timeline: rca.timeline,
+    reproduction: rca.reproduction,
+    rootCause: rca.rootCause,
+    contributingFactors: rca.contributingFactors,
+    fix: {
+      status: "proposed",
+      changes: [{ repoId: "shop-web", description: "Rename to qty" }],
+      verification: ["Quote total is a number"],
+    },
+    prevention: rca.prevention,
+    ruledOut: rca.ruledOut,
+    evidenceGaps: [],
+    confidence: rca.confidence,
+    openQuestions: [],
+    ...overrides,
+  };
+};
 
 export const sampleRepoFix = (overrides: Partial<RepoFix> = {}): RepoFix => ({
   repoId: "shop-web",
