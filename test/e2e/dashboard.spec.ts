@@ -335,6 +335,47 @@ test("New run is as tall as its form: no empty band above its buttons, nothing t
   expect(fit.gap).toBeLessThan(60);
 });
 
+test("an empty tab shows its message in the middle of the tab, not at the top", async ({ page }) => {
+  await signIn(page);
+  // A run waiting at triage's approval: no RCA, no evidence, no changes yet.
+  const created = await page.request.post("/api/runs", {
+    data: {
+      projectId: "sample-shop",
+      environment: "local",
+      problem: "Empty tabs",
+      sandbox: false,
+      mode: "manual",
+    },
+  });
+  const { id } = z.object({ id: z.string() }).parse(await created.json());
+  try {
+    for (const tab of ["rca", "evidence", "changes"]) {
+      await page.goto(`/runs/${id}?tab=${tab}`);
+      await expect(page.locator(".tab-scroll .empty-title")).toBeVisible();
+      // Runs in the page (a string: this file has no DOM types): the message's centre against the tab's.
+      const offset = z.number().parse(
+        await page.evaluate(`(() => {
+          const area = document.querySelector(".tab-scroll").getBoundingClientRect();
+          const parts = [...document.querySelector(".tab-scroll .empty").children].map((el) => el.getBoundingClientRect());
+          const middle = (Math.min(...parts.map((r) => r.top)) + Math.max(...parts.map((r) => r.bottom))) / 2;
+          return Math.abs(middle - (area.top + area.bottom) / 2);
+        })()`),
+      );
+      expect(offset, tab).toBeLessThan(40);
+    }
+  } finally {
+    // Free the project's repos: only one run may work in them at a time.
+    await page.request.post(`/api/runs/${id}/stop`);
+    await expect
+      .poll(
+        async () =>
+          z.object({ status: z.string() }).parse(await (await page.request.get(`/api/runs/${id}`)).json())
+            .status,
+      )
+      .toBe("stopped");
+  }
+});
+
 test("the sidebar collapses to icons and the chat can be widened (and reset)", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Runs" }).first().click();

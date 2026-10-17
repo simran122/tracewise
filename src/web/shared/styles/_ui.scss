@@ -267,11 +267,15 @@ a.list-item:hover {
   background: color-mix(in srgb, var(--fg) 3%, transparent);
 }
 
+// Every empty state takes the space it's in and sits in the middle of it (your rule).
 .empty {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  min-height: 100%;
   padding: 36px 16px;
   text-align: center;
   color: var(--muted);
@@ -848,12 +852,6 @@ a.list-item:hover {
   gap: 6px;
   color: var(--ok);
   font-size: 13px;
-}
-
-.empty-fill {
-  flex: 1;
-  justify-content: center;
-  min-height: 100%;
 }
 
 // ---------- tag input ----------

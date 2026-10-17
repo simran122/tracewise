@@ -236,7 +236,6 @@ const Installed = ({ onFind }: { readonly onFind: () => void }): ReactElement =>
     return (
       <>
         <EmptyState
-          fill
           title="No skills yet"
           art={<Icon name="puzzle" size={34} />}
           action={
@@ -451,7 +450,7 @@ const Find = ({
       {candidates.isPending ? (
         <TableSkeleton caption="Skills in your sources" columns={columns} />
       ) : filtered.length === 0 ? (
-        <EmptyState fill title="No skills match" art={<Icon name="search" size={34} />}>
+        <EmptyState title="No skills match" art={<Icon name="search" size={34} />}>
           Try other words, or add sources in Settings.
         </EmptyState>
       ) : (

@@ -215,7 +215,6 @@ export const MemoryPage = (): ReactElement => {
           </section>
         ) : total === 0 && (data?.items.length ?? 0) === 0 && search.page === 1 ? (
           <EmptyState
-            fill
             title={searching || filtered ? "No past RCA matches" : "No RCAs yet"}
             art={<Icon name="brain" size={34} />}
           >

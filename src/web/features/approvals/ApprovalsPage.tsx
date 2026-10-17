@@ -33,7 +33,7 @@ export const ApprovalsPage = (): ReactElement => {
       <PageHeader title="Approvals" subtitle="Actions outside the read-only list wait here for you." />
       <div className="page-body">
         {isPending ? null : pending.length === 0 ? (
-          <EmptyState fill title="Nothing is waiting" art={<Icon name="shield-check" size={34} />}>
+          <EmptyState title="Nothing is waiting" art={<Icon name="shield-check" size={34} />}>
             Agents' risky actions show up here and in their chat.
           </EmptyState>
         ) : (
