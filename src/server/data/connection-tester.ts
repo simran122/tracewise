@@ -1,3 +1,4 @@
+import { errorWithCause } from "../core/errors.js";
 import type { EnvironmentKind } from "../../shared/constants.js";
 import { DATA_SOURCE_LABELS, type DataSourceKind } from "../../shared/schemas/data-source.js";
 import {
@@ -51,7 +52,7 @@ export class ConnectionTester {
       }
       return {
         ok: false,
-        summary: redactor.redact(error instanceof Error ? error.message : String(error)),
+        summary: redactor.redact(errorWithCause(error)),
         warnings: [],
       };
     }

@@ -232,7 +232,8 @@ describe("secret leak test (G5b)", () => {
     expect(dataResults.slice(1)).toEqual([
       "connect ECONNREFUSED 127.0.0.1:1",
       "connect ECONNREFUSED 127.0.0.1:1",
-      "fetch failed",
+      // fetch refuses port 1 itself ("bad port"); the cause is shown now, not just "fetch failed".
+      "fetch failed: bad port",
       "The saved private key can't be used: it isn't a valid key, or the passphrase is wrong.",
       // The saved key decrypts with its passphrase and reaches the (closed) server port.
       "connect ECONNREFUSED 127.0.0.1:1",

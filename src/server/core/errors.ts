@@ -77,6 +77,16 @@ export class RunStoppedError extends DomainError {
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/**
+ * The message plus its cause, for errors that hide the reason there: Node's `fetch` says only "fetch failed" and
+ * keeps "connect ECONNREFUSED …" in `cause`.
+ */
+export const errorWithCause = (error: unknown): string => {
+  const message = errorMessage(error);
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
+  return cause && !message.includes(cause) ? `${message}: ${cause}` : message;
+};
+
 /** Sign-in needed, or the credentials didn't match. */
 export class UnauthenticatedError extends DomainError {
   readonly code = "UNAUTHENTICATED";

@@ -1,3 +1,4 @@
+import { errorWithCause } from "../core/errors.js";
 import { z } from "zod";
 import type { EnvironmentKind } from "../../shared/constants.js";
 import { DATA_SOURCE_LABELS } from "../../shared/schemas/data-source.js";
@@ -105,7 +106,7 @@ export class DataToolService {
         text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(truncated)` : text;
       return { text: redactor.redact(capped), isError: false };
     } catch (error: unknown) {
-      return { text: redactor.redact(error instanceof Error ? error.message : String(error)), isError: true };
+      return { text: redactor.redact(errorWithCause(error)), isError: true };
     }
   }
 }
