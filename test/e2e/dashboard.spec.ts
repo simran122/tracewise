@@ -425,3 +425,20 @@ test("pages load without console errors (including Content-Security-Policy refus
   }
   expect(errors).toEqual([]);
 });
+
+test("settings dropdowns are as wide as their longest option, not the whole column", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await signIn(page);
+  await page.goto("/settings");
+  const effort = page.getByRole("combobox", { name: "Model effort" });
+  const zone = page.getByRole("combobox", { name: "Time zone" });
+  const effortWidth = (await effort.boundingBox())?.width ?? 0;
+  expect(effortWidth).toBeGreaterThan(80);
+  expect(effortWidth).toBeLessThan(200);
+  // Picking a shorter value doesn't change the width.
+  await effort.click();
+  await page.getByRole("option", { name: "Max" }).click();
+  expect((await effort.boundingBox())?.width).toBe(effortWidth);
+  // A list with longer labels gets a wider select.
+  expect((await zone.boundingBox())?.width ?? 0).toBeGreaterThan(effortWidth);
+});

@@ -188,7 +188,16 @@ export const Select = <T extends string>({
       >
         <span className={cx("select-value", !selected && "muted")}>
           {selected?.icon}
-          <span className="ellipsis">{selected?.label ?? placeholder}</span>
+          {/* Every label sits in the same grid cell, hidden but measured, so the select is as wide as its longest
+              option wherever it isn't stretched, and doesn't change width as the choice changes. */}
+          <span className="select-text">
+            <span className="ellipsis">{selected?.label ?? placeholder}</span>
+            {options.map((option) => (
+              <span key={option.value} className="select-sizer" aria-hidden="true">
+                {option.label}
+              </span>
+            ))}
+          </span>
         </span>
         <Icon name="chevron-down" size={16} className="select-chevron" />
       </button>

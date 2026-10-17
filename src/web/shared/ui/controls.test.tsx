@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactElement, useState } from "react";
 import { describe, expect, it } from "vitest";
-import { expectAccessible } from "../../test/render.js";
+import { expectAccessible, selectedLabel } from "../../test/render.js";
 import { SegmentedControl } from "./SegmentedControl.js";
 import { Select } from "./Select.js";
 import { Switch } from "./Switch.js";
@@ -32,7 +32,7 @@ describe("Select (select-only combobox)", () => {
     expect(screen.getByRole("listbox")).toBeInTheDocument();
     await user.keyboard("{ArrowDown}{Enter}");
     expect(combo).toHaveAttribute("aria-expanded", "false");
-    expect(combo).toHaveTextContent("Banana");
+    expect(selectedLabel(combo)).toBe("Banana");
     await expectAccessible(container);
   });
 
@@ -42,7 +42,7 @@ describe("Select (select-only combobox)", () => {
     const combo = screen.getByRole("combobox", { name: "Fruit" });
     combo.focus();
     await user.keyboard("c");
-    expect(combo).toHaveTextContent("Cherry");
+    expect(selectedLabel(combo)).toBe("Cherry");
     await user.keyboard("{Enter}");
     expect(screen.getByRole("option", { name: /Cherry/ })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{Escape}");

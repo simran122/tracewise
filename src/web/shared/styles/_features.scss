@@ -789,8 +789,9 @@
   justify-content: flex-end;
   min-width: 0;
 
+  // As wide as its longest option (see Select), never wider than the column.
   > .select {
-    width: 100%;
+    max-width: 100%;
   }
 
   @media (width <= 720px) {
