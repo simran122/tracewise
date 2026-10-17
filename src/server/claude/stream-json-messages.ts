@@ -38,6 +38,8 @@ export const systemInitMessageSchema = z.looseObject({
 export const assistantMessageSchema = z.looseObject({
   type: z.literal("assistant"),
   session_id: z.string(),
+  /** Set on a synthetic message when the API call failed (e.g. "authentication_failed", "rate_limit"). */
+  error: z.string().optional(),
   message: z.looseObject({ content: z.array(z.unknown()) }),
 });
 

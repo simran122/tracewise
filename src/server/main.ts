@@ -6,7 +6,11 @@ const container = createServerContainer({
   env: process.env,
   logSink: { write: (line) => process.stderr.write(line) },
 });
-const { config, http, logger, runs, database, skills } = container;
+const { config, http, logger, runs, database, skills, claude } = container;
+
+// Claude Code's sign-in (PLAN §10b): checked now and every 5 minutes (no model call, so no usage), and before
+// every run.
+const stopClaudeChecks = claude.start(5 * 60_000);
 
 // Skill updates (PLAN §10c): checked shortly after start and then daily; runs keep the pinned version until you
 // approve an update's diff on the Skills page.
@@ -27,6 +31,7 @@ setInterval(checkSkillUpdates, DAY_MS).unref();
 
 const shutdown = async (signal: string): Promise<void> => {
   logger.info("Shutting down", { signal });
+  stopClaudeChecks();
   await runs.stopAll();
   await http.close();
   database.close();

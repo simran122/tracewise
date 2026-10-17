@@ -38,7 +38,9 @@ import { DebugAgentFacade } from "./application/debug-agent-facade.js";
 import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
 import { RunManager } from "./application/run-manager.js";
 import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
+import { ClaudeAuthMonitor } from "./claude/claude-auth.js";
 import {
+  ClaudeAuthWatchSessionRunner,
   LoggingSessionRunner,
   TimeoutSessionRunner,
   ToolCallLimitSessionRunner,
@@ -104,25 +106,23 @@ interface Core {
   readonly ids: IdGenerator;
   readonly events: EventBus<RunEvent>;
   readonly sessions: SessionRunner;
+  readonly claude: ClaudeAuthMonitor;
 }
 
 const buildCore = (options: ContainerOptions): Core => {
   const config = loadAppConfig(options.env);
   const logger = new JsonLogger(options.logSink, config.logLevel);
   const clock = options.clock ?? new SystemClock();
-  const sessions: SessionRunner = new LoggingSessionRunner(
-    new TimeoutSessionRunner(
-      new ToolCallLimitSessionRunner(
-        new ClaudeSessionRunner(
-          config,
-          options.launcher ?? new NodeProcessLauncher(),
-          clock,
-          logger,
-          options.env,
-        ),
+  const launcher = options.launcher ?? new NodeProcessLauncher();
+  const claude = new ClaudeAuthMonitor(config, launcher, clock, logger, options.env);
+  const sessions: SessionRunner = new ClaudeAuthWatchSessionRunner(
+    new LoggingSessionRunner(
+      new TimeoutSessionRunner(
+        new ToolCallLimitSessionRunner(new ClaudeSessionRunner(config, launcher, clock, logger, options.env)),
       ),
+      logger,
     ),
-    logger,
+    claude,
   );
   return {
     config,
@@ -131,6 +131,7 @@ const buildCore = (options: ContainerOptions): Core => {
     ids: options.ids ?? new UuidGenerator(),
     events: new EventBus<RunEvent>(logger),
     sessions,
+    claude,
   };
 };
 
@@ -216,6 +217,8 @@ export interface ServerContainer {
   readonly runs: RunManager;
   readonly database: Database;
   readonly skills: SkillCatalog;
+  /** Claude Code's sign-in (PLAN §10b). */
+  readonly claude: ClaudeAuthMonitor;
 }
 
 /** The approval bridge runs as `node --import tsx <bridge>`; both paths are absolute so any cwd works. */
@@ -234,7 +237,7 @@ const KEYCHAIN_SERVICE = "debug-agent";
 /** Composition root for the server. The only place collaborators are instantiated; singletons live here. */
 export const createServerContainer = (options: ContainerOptions): ServerContainer => {
   const core = buildCore(options);
-  const { config, logger, clock, ids, events } = core;
+  const { config, logger, clock, ids, events, claude } = core;
   const database = new Database(options.databasePath ?? join(config.homeDir, "runs.db"));
 
   const projects = new ProjectStore(database, clock);
@@ -388,6 +391,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     lead,
     settings,
     sandboxChoices,
+    claude,
     markdown: new MarkdownRcaRenderer(),
     releaseRun: (runId) => {
       registry.revokeRun(runId);
@@ -413,6 +417,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     memory,
     sshKeys,
     skills,
+    claude,
     data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands },
     auth,
     canonicalOrigin: dashboard,
@@ -420,5 +425,5 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     logger,
     webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
   });
-  return { config, logger, http, facade, runs, database, skills };
+  return { config, logger, http, facade, runs, database, skills, claude };
 };

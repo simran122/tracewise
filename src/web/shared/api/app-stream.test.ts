@@ -51,6 +51,7 @@ describe("AppStreamObserver", () => {
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       queryKeys.runs(),
       queryKeys.approvals(),
+      queryKeys.claude,
     ]);
 
     invalidate.mockClear();
@@ -67,6 +68,22 @@ describe("AppStreamObserver", () => {
     invalidate.mockClear();
     source?.emit("change", { runId: "r1", type: "agentText" });
     expect(invalidate).not.toHaveBeenCalled();
+    observer.close();
+  });
+
+  it("puts a pushed Claude sign-in change straight into the cache", () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const client = new QueryClient();
+    const observer = new AppStreamObserver(client);
+    const status = {
+      state: "signedOut",
+      message: "Claude Code is signed out. Run claude in a terminal, then /login.",
+      email: null,
+      plan: null,
+      checkedAt: "2026-10-17T10:00:00.000Z",
+    };
+    FakeEventSource.last?.emit("claude", status);
+    expect(client.getQueryData(queryKeys.claude)).toEqual(status);
     observer.close();
   });
 });

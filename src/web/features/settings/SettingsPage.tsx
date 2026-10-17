@@ -3,6 +3,7 @@ import { Setting } from "./Setting.js";
 import { SshKeysPanel } from "./SshKeysPanel.js";
 import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import { AccountPanel } from "./AccountPanel.js";
+import { ClaudePanel } from "./ClaudePanel.js";
 import { EFFORT_LEVELS, RUN_MODES } from "../../../shared/constants.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
 import { errorText } from "../../shared/api/http.js";
@@ -65,6 +66,7 @@ export const SettingsPage = (): ReactElement => {
       <PageHeader title="Settings" subtitle="Defaults for new runs and the look of the app." />
       <div className="page-body">
         <div className="settings">
+          <ClaudePanel />
           <AccountPanel />
           <SshKeysPanel />
           <Panel title="New runs" className="settings-group">

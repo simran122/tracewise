@@ -1,6 +1,12 @@
-import { ClaudeSessionError, SessionLimitExceededError, errorMessage } from "../core/errors.js";
+import {
+  ClaudeSessionError,
+  ClaudeUnavailableError,
+  SessionLimitExceededError,
+  errorMessage,
+} from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { ToolCallRequested } from "../domain/run/run-events.js";
+import type { ClaudeAuthMonitor } from "./claude-auth.js";
 import type { SessionSpec } from "./session-spec.js";
 import type { SessionContext, SessionOutcome, SessionRunner } from "./session-runner.js";
 
@@ -41,6 +47,23 @@ export class ToolCallLimitSessionRunner implements SessionRunner {
         }
       },
     });
+  }
+}
+
+/** Decorator: a session that hits an account error (signed out, usage limit) re-checks Claude's sign-in at once. */
+export class ClaudeAuthWatchSessionRunner implements SessionRunner {
+  constructor(
+    private readonly inner: SessionRunner,
+    private readonly auth: Pick<ClaudeAuthMonitor, "check">,
+  ) {}
+
+  async run(spec: SessionSpec, context: SessionContext): Promise<SessionOutcome> {
+    try {
+      return await this.inner.run(spec, context);
+    } catch (error: unknown) {
+      if (error instanceof ClaudeUnavailableError) void this.auth.check();
+      throw error;
+    }
   }
 }
 

@@ -20,6 +20,7 @@ import {
 } from "../../../shared/schemas/api.js";
 import { type ProjectDto, projectSchema } from "../../../shared/schemas/project.js";
 import { type AppSettings, appSettingsSchema } from "../../../shared/schemas/settings.js";
+import { type ClaudeStatus, claudeStatusSchema } from "../../../shared/schemas/claude.js";
 import type { RunMode } from "../../../shared/constants.js";
 import { RUN_STATUS } from "../lib/status.js";
 import { request, requestVoid } from "./http.js";
@@ -76,6 +77,24 @@ export const useSettings = (): UseQueryResult<AppSettings> =>
     queryFn: ({ signal }) => request("/api/settings", appSettingsSchema, { signal }),
     staleTime: Infinity,
   });
+
+/** Claude Code's sign-in; kept fresh by the app stream, so it never polls. */
+export const useClaudeStatus = (): UseQueryResult<ClaudeStatus> =>
+  useQuery({
+    queryKey: queryKeys.claude,
+    queryFn: ({ signal }) => request("/api/claude", claudeStatusSchema, { signal }),
+    staleTime: Infinity,
+  });
+
+export const useCheckClaude = (): UseMutationResult<ClaudeStatus, Error, void> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request("/api/claude/check", claudeStatusSchema, { method: "POST" }),
+    onSuccess: (status) => {
+      client.setQueryData(queryKeys.claude, status);
+    },
+  });
+};
 
 export const useStartRun = (): UseMutationResult<RunSummary, Error, StartRunRequest> => {
   const client = useQueryClient();

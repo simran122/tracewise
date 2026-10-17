@@ -51,6 +51,11 @@ export class ClaudeSessionError extends DomainError {
   }
 }
 
+/** Claude Code can't be used: signed out, not on your subscription, a usage limit, or the CLI won't run. */
+export class ClaudeUnavailableError extends DomainError {
+  readonly code = "CLAUDE_UNAVAILABLE";
+}
+
 export class StructuredOutputError extends DomainError {
   readonly code = "STRUCTURED_OUTPUT_INVALID";
 

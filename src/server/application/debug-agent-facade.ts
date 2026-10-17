@@ -45,6 +45,7 @@ import {
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
+import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
 
 export interface FacadeDeps {
   readonly commands: CommandBus;
@@ -60,6 +61,8 @@ export interface FacadeDeps {
   readonly settings: SettingsStore;
   readonly sandboxChoices: SandboxChoiceBroker;
   readonly markdown: MarkdownRcaRenderer;
+  /** Checked before anything starts a Claude session, so a signed-out CLI is reported instead of failing a run. */
+  readonly claude: Pick<ClaudeAuthMonitor, "require">;
   /** Releases per-run resources (tokens, workspaces) after a finished run's Lead was reopened. */
   readonly releaseRun: (runId: string) => void;
 }
@@ -102,6 +105,7 @@ export class DebugAgentFacade {
   async startRun(input: StartRunRequest, actor: Actor): Promise<RunSummary> {
     const project = this.deps.projects.get(input.projectId);
     if (!project) throw new NotFoundError(`No project ${input.projectId}`);
+    await this.deps.claude.require();
     const defaults = this.deps.settings.get();
     const builder = new RunRequestBuilder()
       .forProject(project)
@@ -205,6 +209,7 @@ export class DebugAgentFacade {
   /** "Fix it": the run's specialists apply the RCA's change in their repos; the run is live until they finish. */
   async fixRun(runId: string, actor: Actor): Promise<RunSummary> {
     if (this.deps.runs.activeRun(runId)) throw new ValidationError(`Run ${runId} is still running.`);
+    await this.deps.claude.require();
     const run = this.restore(runId);
     fixTargets(run);
     await this.deps.commands.execute(
@@ -232,6 +237,7 @@ export class DebugAgentFacade {
 
   /** You → the run's Lead. Live runs answer from their running Lead; finished runs reopen the Lead's session. */
   async sendMessage(runId: string, text: string, actor: Actor): Promise<string> {
+    await this.deps.claude.require();
     const live = this.deps.runs.activeRun(runId);
     if (live) {
       return this.deps.commands.execute(

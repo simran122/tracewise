@@ -32,6 +32,8 @@ import { registerDataSourceRoutes, registerDataToolRoutes } from "./data-routes.
 import { registerSshKeyRoutes } from "./ssh-key-routes.js";
 import { registerSkillRoutes } from "./skill-routes.js";
 import type { SkillCatalog } from "../skills/skill-catalog.js";
+import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
+import { claudeStatusSchema } from "../../shared/schemas/claude.js";
 import type { SshKeyService } from "../ssh/ssh-keys.js";
 import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
@@ -52,6 +54,8 @@ export interface HttpOptions {
   /** Settings → SSH keys. */
   readonly sshKeys: SshKeyService;
   readonly skills: SkillCatalog;
+  /** Claude Code's sign-in, shown in the dashboard (PLAN §10b). */
+  readonly claude: ClaudeAuthMonitor;
   readonly data: {
     readonly sources: DataSourceService;
     readonly tools: DataToolService;
@@ -78,6 +82,7 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   ILLEGAL_STATE_TRANSITION: 409,
   STRUCTURED_OUTPUT_INVALID: 502,
   CLAUDE_SESSION_FAILED: 502,
+  CLAUDE_UNAVAILABLE: 503,
   SKILL_SOURCE_FAILED: 502,
   SKILL_SOURCE_LIMIT: 429,
 };
@@ -283,11 +288,25 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
         unsubscribe();
       });
       stream.send("ready", {});
-      unsubscribe = facade.subscribeEvents((stored) => {
+      const stopEvents = facade.subscribeEvents((stored) => {
         if (LIST_CHANGES.has(stored.event.type))
           stream.send("change", { runId: stored.event.runId, type: stored.event.type });
       });
+      const stopClaude = options.claude.subscribe((status) => {
+        stream.send("claude", status);
+      });
+      unsubscribe = () => {
+        stopEvents();
+        stopClaude();
+      };
     });
+
+    api.get("/api/claude", { schema: { response: { 200: claudeStatusSchema } } }, () =>
+      options.claude.current(),
+    );
+    api.post("/api/claude/check", { schema: { response: { 200: claudeStatusSchema } } }, () =>
+      options.claude.check(),
+    );
 
     api.post(
       "/api/runs/:id/messages",

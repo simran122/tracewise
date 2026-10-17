@@ -609,3 +609,32 @@ describe("app-wide change stream", () => {
     expect((await server.http.inject({ method: "GET", url: "/api/events" })).statusCode).toBe(401);
   });
 });
+
+describe("Claude sign-in (PLAN §10b)", () => {
+  it("shows the sign-in and refuses new runs with the reason while Claude Code is signed out", async () => {
+    const { server, launcher } = await start();
+    const status = await server.http.inject({ method: "GET", url: "/api/claude", headers: AUTH });
+    expect(status.json()).toMatchObject({ state: "connected", email: "you@example.com", plan: "max" });
+
+    launcher.authStatus = { loggedIn: false, authMethod: "none" };
+    const refused = await server.http.inject({
+      method: "POST",
+      url: "/api/runs",
+      headers: AUTH,
+      payload: { projectId: "sample-shop", environment: "local", problem: "Cart crashes", sandbox: false },
+    });
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toMatchObject({
+      code: "CLAUDE_UNAVAILABLE",
+      error: "Claude Code is signed out. Run claude in a terminal, then /login.",
+    });
+    expect(launcher.launched).toHaveLength(0);
+    const after = await server.http.inject({ method: "GET", url: "/api/claude", headers: AUTH });
+    expect(after.json()).toMatchObject({ state: "signedOut" });
+
+    launcher.authStatus = { loggedIn: true, authMethod: "claude.ai" };
+    const recheck = await server.http.inject({ method: "POST", url: "/api/claude/check", headers: AUTH });
+    expect(recheck.json()).toMatchObject({ state: "connected" });
+    await startRun(server);
+  });
+});

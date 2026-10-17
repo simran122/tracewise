@@ -11,5 +11,6 @@ export const queryKeys = {
   approvals: (status?: string): QueryKey =>
     status ? (["approvals", { status }] as const) : (["approvals"] as const),
   settings: ["settings"] as const,
+  claude: ["claude"] as const,
   memory: (query?: unknown): QueryKey => (query ? ["memory", query] : ["memory"]),
 };

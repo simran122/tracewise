@@ -7,6 +7,7 @@ import { ClaudeSessionRunner, type SessionContext } from "../../../src/server/cl
 import { ClaudeCommandBuilder } from "../../../src/server/claude/session-spec.js";
 import {
   ClaudeSessionError,
+  ClaudeUnavailableError,
   RunStoppedError,
   SessionLimitExceededError,
 } from "../../../src/server/core/errors.js";
@@ -82,6 +83,38 @@ describe("ClaudeSessionRunner", () => {
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ClaudeSessionError);
     expect((error as ClaudeSessionError).stderrTail).toContain("not logged in");
+  });
+
+  it("reports a signed-out CLI as Claude being unavailable, with the CLI's own words", async () => {
+    // Recorded from claude 2.1.302 with no login (P4d): a synthetic assistant message, then an error result.
+    const launcher = new ReplayLauncher(
+      [
+        RECORDED_SESSION[0] ?? "",
+        JSON.stringify({
+          type: "assistant",
+          session_id: "s",
+          error: "authentication_failed",
+          is_api_error_message: true,
+          message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] },
+        }),
+        JSON.stringify({
+          type: "result",
+          subtype: "success",
+          session_id: "s",
+          is_error: true,
+          num_turns: 1,
+          duration_ms: 58,
+          result: "Not logged in · Please run /login",
+          terminal_reason: "api_error",
+        }),
+      ],
+      1,
+    );
+    const error = await runner(launcher)
+      .run(spec, context())
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ClaudeUnavailableError);
+    expect((error as Error).message).toBe("Claude Code: Not logged in · Please run /login");
   });
 
   it("kills the process and reports a stop when the run is aborted", async () => {

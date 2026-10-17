@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
+import type { ClaudeStatus } from "../../../shared/schemas/claude.js";
 import { server } from "../../test/msw.js";
 import { expectAccessible, renderWithQuery, selectedLabel } from "../../test/render.js";
 import { SettingsPage } from "./SettingsPage.js";
@@ -17,6 +18,14 @@ const SETTINGS: AppSettings = {
   browser: "chrome",
 };
 
+const signedIn: ClaudeStatus = {
+  state: "connected",
+  message: "Signed in with your Claude subscription.",
+  email: "you@example.com",
+  plan: "team",
+  checkedAt: "2026-10-17T10:00:00.000Z",
+};
+
 const shown = (name: string): string => selectedLabel(screen.getByRole("combobox", { name }));
 
 describe("SettingsPage", () => {
@@ -25,6 +34,7 @@ describe("SettingsPage", () => {
     server.use(
       http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
       http.get("/api/ssh-keys", () => HttpResponse.json([])),
+      http.get("/api/claude", () => HttpResponse.json(signedIn)),
       http.get("/api/auth/state", () =>
         HttpResponse.json({
           setupRequired: false,
@@ -81,5 +91,37 @@ describe("SettingsPage", () => {
     const error = await screen.findByText("Disk is full");
     expect(error.closest(".setting-what")).not.toBeNull();
     expect(error.closest(".setting-control")).toBeNull();
+  });
+
+  it("shows Claude Code signed out with what to do, and checks again on request", async () => {
+    server.use(
+      http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
+      http.get("/api/ssh-keys", () => HttpResponse.json([])),
+      http.get("/api/auth/state", () =>
+        HttpResponse.json({
+          setupRequired: false,
+          passkeySignIn: false,
+          user: { username: "simran", passkeys: [] },
+        }),
+      ),
+      http.get("/api/claude", () =>
+        HttpResponse.json({
+          ...signedIn,
+          state: "signedOut",
+          message: "Claude Code is signed out. Run claude in a terminal, then /login.",
+          email: null,
+          plan: null,
+        }),
+      ),
+      http.post("/api/claude/check", () => HttpResponse.json(signedIn)),
+    );
+    const { container } = renderWithQuery(<SettingsPage />);
+    expect(await screen.findByText("Claude signed out")).toBeInTheDocument();
+    expect(screen.getByText("Run claude in a terminal, then /login.")).toBeInTheDocument();
+    await expectAccessible(container);
+
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Claude signed in")).toBeInTheDocument();
+    expect(screen.getByText("you@example.com · team plan")).toBeInTheDocument();
   });
 });

@@ -2,6 +2,7 @@ import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react
 import { useEffect } from "react";
 import { z } from "zod";
 import type { RunEventDto } from "../../../shared/schemas/events.js";
+import { claudeStatusSchema } from "../../../shared/schemas/claude.js";
 import { queryKeys } from "./keys.js";
 
 const changeSchema = z.object({ runId: z.string(), type: z.string() });
@@ -35,16 +36,18 @@ export class AppStreamObserver {
     this.source = new EventSource("/api/events");
     this.source.addEventListener("ready", this.onReady);
     this.source.addEventListener("change", this.onChange);
+    this.source.addEventListener("claude", this.onClaude);
   }
 
   close(): void {
     this.source.removeEventListener("ready", this.onReady);
     this.source.removeEventListener("change", this.onChange);
+    this.source.removeEventListener("claude", this.onClaude);
     this.source.close();
   }
 
   private readonly onReady = (): void => {
-    if (this.connectedBefore) this.refresh([queryKeys.runs(), queryKeys.approvals()]);
+    if (this.connectedBefore) this.refresh([queryKeys.runs(), queryKeys.approvals(), queryKeys.claude]);
     this.connectedBefore = true;
   };
 
@@ -52,6 +55,12 @@ export class AppStreamObserver {
     const parsed = changeSchema.safeParse(JSON.parse(message.data));
     if (!parsed.success) return;
     this.refresh(STALE[parsed.data.type as ChangeType]?.(parsed.data.runId) ?? []);
+  };
+
+  /** Claude Code signed in or out: the new status arrives whole, no refetch needed. */
+  private readonly onClaude = (message: MessageEvent<string>): void => {
+    const parsed = claudeStatusSchema.safeParse(JSON.parse(message.data));
+    if (parsed.success) this.client.setQueryData(queryKeys.claude, parsed.data);
   };
 
   private refresh(keys: readonly QueryKey[]): void {

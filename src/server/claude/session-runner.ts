@@ -1,5 +1,11 @@
 import type { AppConfig, SessionLimits } from "../core/config.js";
-import { ClaudeSessionError, DomainError, RunStoppedError, errorMessage } from "../core/errors.js";
+import {
+  ClaudeSessionError,
+  ClaudeUnavailableError,
+  DomainError,
+  RunStoppedError,
+  errorMessage,
+} from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { ProcessLauncher } from "../core/process.js";
 import type { Clock } from "../core/system.js";
@@ -52,6 +58,7 @@ export class ClaudeSessionRunner implements SessionRunner {
 
     let init: SessionInit | null = null;
     let result: SessionResult | null = null;
+    let accountError: string | null = null;
     try {
       for await (const line of child.lines) {
         const raw = this.parseLine(line);
@@ -59,10 +66,12 @@ export class ClaudeSessionRunner implements SessionRunner {
         const adapted = adapter.adapt(raw);
         init = adapted.init ?? init;
         result = adapted.result ?? result;
+        accountError = adapted.accountError ?? accountError;
         for (const event of adapted.events) context.onEvent(event);
       }
       const exitCode = await child.exited;
       if (isAborted(context.signal)) throw abortReason(context.signal);
+      if (accountError) throw new ClaudeUnavailableError(`Claude Code: ${accountError}`);
       if (!result) {
         throw new ClaudeSessionError(
           `Claude Code exited (code ${String(exitCode)}) without a result`,

@@ -59,8 +59,19 @@ const tokenFrom = (spec: ProcessSpec): string | null => {
 };
 
 /** A stand-in for the `claude` binary: scripted stream-json output plus real permission round-trips. */
+/** What `claude auth status` prints when signed in with a claude.ai subscription (spike: P4d). */
+export const SIGNED_IN = {
+  loggedIn: true,
+  authMethod: "claude.ai",
+  email: "you@example.com",
+  subscriptionType: "max",
+};
+
 export class FakeClaudeLauncher implements ProcessLauncher {
+  /** Sessions only; `claude auth status` checks are answered from {@link authStatus} and not recorded. */
   readonly launched: ProcessSpec[] = [];
+  /** `claude auth status` output; tests sign the fake CLI out by replacing it. */
+  authStatus: Record<string, unknown> = SIGNED_IN;
   private askPermission: AskPermission | null = null;
   private leadBridge: LeadBridge | null = null;
   private dataBridge: DataBridge | null = null;
@@ -75,6 +86,7 @@ export class FakeClaudeLauncher implements ProcessLauncher {
   }
 
   launch(spec: ProcessSpec): RunningProcess {
+    if (spec.args[0] === "auth") return this.authStatusProcess();
     this.launched.push(spec);
     this.counter += 1;
     const resume = valueAfter(spec.args, "--resume");
@@ -127,6 +139,21 @@ export class FakeClaudeLauncher implements ProcessLauncher {
       kill: () => {
         state.killed = true;
       },
+    };
+  }
+
+  private authStatusProcess(): RunningProcess {
+    const output = JSON.stringify(this.authStatus, null, 2).split("\n");
+    return {
+      lines: (async function* print() {
+        for (const line of output) {
+          await Promise.resolve();
+          yield line;
+        }
+      })(),
+      exited: Promise.resolve(this.authStatus["loggedIn"] === true ? 0 : 1),
+      stderrTail: () => "",
+      kill: () => undefined,
     };
   }
 }

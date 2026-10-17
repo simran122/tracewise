@@ -45,7 +45,15 @@ export interface SessionSpec {
 export const STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
 
 /** Environment variables that would switch Claude Code away from the subscription login. */
-const BILLING_OVERRIDE_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+const BILLING_OVERRIDE_ENV: ReadonlySet<string> = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
+
+/** The environment for any `claude` process: set values only, never one that moves it off your subscription. */
+export const subscriptionEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined && !BILLING_OVERRIDE_ENV.has(entry[0]),
+    ),
+  );
 
 /**
  * Builder for one headless Claude Code invocation. Owns every CLI flag in one place
@@ -255,16 +263,11 @@ export class ClaudeCommandBuilder {
   }
 
   private buildEnv(baseEnv: Readonly<Record<string, string | undefined>>): Record<string, string> {
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(baseEnv)) {
-      if (value !== undefined && !(BILLING_OVERRIDE_ENV as readonly string[]).includes(key)) env[key] = value;
-    }
-    if (this.spec.loadAddDirClaudeMd) env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] = "1";
-    return Object.fromEntries(
-      Object.entries({ ...env, ...this.spec.extraEnv }).filter(
-        ([key]) => !(BILLING_OVERRIDE_ENV as readonly string[]).includes(key),
-      ),
-    );
+    return subscriptionEnv({
+      ...baseEnv,
+      ...(this.spec.loadAddDirClaudeMd ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } : {}),
+      ...this.spec.extraEnv,
+    });
   }
 
   private validate(): void {

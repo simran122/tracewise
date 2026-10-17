@@ -53,7 +53,19 @@ export interface AdaptedMessage {
   readonly events: readonly RunEvent[];
   readonly init?: SessionInit;
   readonly result?: SessionResult;
+  /** The CLI's text when the account can't be used (signed out, usage limit…): the session can't succeed. */
+  readonly accountError?: string;
 }
+
+/** API errors about your Claude account, not this session (Agent SDK `SDKAssistantMessageError`). */
+const ACCOUNT_ERRORS: ReadonlySet<string> = new Set([
+  "authentication_failed",
+  "oauth_org_not_allowed",
+  "account_on_hold",
+  "verification_required",
+  "billing_error",
+  "rate_limit",
+]);
 
 export interface AdapterContext {
   readonly runId: string;
@@ -132,7 +144,10 @@ export class StreamJsonAdapter {
         events.push(new AgentText(this.context.runId, at, this.context.source, text.data.text));
       }
     }
-    return { events };
+    const { error } = parsed.data;
+    if (error === undefined || !ACCOUNT_ERRORS.has(error)) return { events };
+    const said = events.find((event): event is AgentText => event instanceof AgentText)?.text;
+    return { events, accountError: said ?? error };
   }
 
   private adaptUser(raw: unknown, at: Date): AdaptedMessage {

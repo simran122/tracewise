@@ -1,7 +1,9 @@
 import { APP_NAME } from "../../shared/constants.js";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactElement } from "react";
-import { usePendingApprovals, useProjects, useRuns } from "../shared/api/queries.js";
+import { useClaudeStatus, usePendingApprovals, useProjects, useRuns } from "../shared/api/queries.js";
+import { CLAUDE_STATE_VIEW } from "../shared/lib/claude.js";
+import { cx } from "../shared/lib/cx.js";
 import { leadAgent } from "../shared/lib/agents.js";
 import { useStore } from "../shared/lib/store.js";
 import { isLive } from "../shared/lib/status.js";
@@ -47,6 +49,36 @@ const THEME_LABELS: Readonly<Record<ThemeChoice, { readonly icon: IconName; read
   system: { icon: "monitor", label: "System" },
   light: { icon: "sun", label: "Light" },
   dark: { icon: "moon", label: "Dark" },
+};
+
+/** Claude Code's sign-in at a glance; opens Settings, where it can be checked again. */
+const ClaudeChip = ({
+  collapsed,
+  onNavigate,
+}: {
+  readonly collapsed: boolean;
+  readonly onNavigate: () => void;
+}): ReactElement | null => {
+  const { data: status } = useClaudeStatus();
+  const navigate = useNavigate();
+  if (!status) return null;
+  const view = CLAUDE_STATE_VIEW[status.state];
+  // A status that opens Settings, not a place in the app: a button, so it's never marked as the current page.
+  return (
+    <button
+      type="button"
+      className={cx("nav-link", "rail-claude", `rail-claude-${view.tone}`)}
+      title={status.message}
+      aria-label={collapsed ? view.label : undefined}
+      onClick={() => {
+        void navigate({ to: "/settings" });
+        onNavigate();
+      }}
+    >
+      <Icon name={view.icon} />
+      <span className="grow rail-label">{view.label}</span>
+    </button>
+  );
 };
 
 export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): ReactElement => {
@@ -136,6 +168,7 @@ export const Rail = ({ onNavigate }: { readonly onNavigate: () => void }): React
         })}
       </nav>
       <div className="rail-foot">
+        <ClaudeChip collapsed={collapsed} onNavigate={onNavigate} />
         <Button
           variant="ghost"
           size="sm"
