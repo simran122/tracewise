@@ -20,7 +20,7 @@ export const TRIAGE_AGENT_NAME = "dbg-triage";
 export const RUN_PHASES = ["triage", "repoInvestigation", "rcaSynthesis"] as const;
 export type RunPhase = (typeof RUN_PHASES)[number];
 
-export const ENVIRONMENT_KINDS = ["local", "staging", "production"] as const;
+export const ENVIRONMENT_KINDS = ["local", "dev", "staging", "production"] as const;
 export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number];
 
 /** investigate: read-only · approve: everything outside the read-only list asks · autoEdits: repo edits auto-accepted. */

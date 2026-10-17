@@ -8,9 +8,8 @@ import { PHASE_STEPS, RUN_STATUS, isLive, phaseIndex } from "../../shared/lib/st
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Pill, StatusPill } from "../../shared/ui/Pill.js";
+import { ENV_TONE } from "../projects/environments.js";
 import { runTitle } from "./run-title.js";
-
-const ENV_TONE = { local: "neutral", staging: "run", production: "err" } as const;
 
 export const RunHeader = ({ run }: { readonly run: RunDetail }): ReactElement => {
   const project = useProjects().data?.find((p) => p.id === run.projectId);

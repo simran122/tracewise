@@ -48,14 +48,17 @@ class LocalEnvironmentFactory implements EnvironmentFactory {
   }
 }
 
-class StagingEnvironmentFactory implements EnvironmentFactory {
+/** Dev and staging: shared servers, not your Mac. Browser interaction and machine fixes need your approval. */
+class SharedServerEnvironmentFactory implements EnvironmentFactory {
+  constructor(private readonly kind: "dev" | "staging") {}
+
   create(project: Project): EnvironmentProfile {
     return {
-      kind: "staging",
-      access: project.environment("staging").access,
+      kind: this.kind,
+      access: project.environment(this.kind).access,
       allowsMachineFixes: true,
       browserInteraction: "approve",
-      allowedOrigins: appOrigins(project, "staging"),
+      allowedOrigins: appOrigins(project, this.kind),
       internalHosts: appHosts(project),
     };
   }
@@ -80,7 +83,8 @@ export const ENVIRONMENT_FACTORIES: ReadonlyMap<EnvironmentKind, EnvironmentFact
   EnvironmentFactory
 >([
   ["local", new LocalEnvironmentFactory()],
-  ["staging", new StagingEnvironmentFactory()],
+  ["dev", new SharedServerEnvironmentFactory("dev")],
+  ["staging", new SharedServerEnvironmentFactory("staging")],
   ["production", new ProductionEnvironmentFactory()],
 ]);
 

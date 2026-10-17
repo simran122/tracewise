@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { EnvironmentKind } from "../../shared/constants.js";
+import { ENVIRONMENT_KINDS, type EnvironmentKind } from "../../shared/constants.js";
 import {
   type DataSourceConfig,
   type LogTarget,
@@ -24,7 +24,7 @@ type SourceRef = Pick<StoredDataSource, "projectId" | "environment" | "id">;
 
 const row = z.object({
   project_id: z.string(),
-  environment: z.enum(["local", "staging", "production"]),
+  environment: z.enum(ENVIRONMENT_KINDS),
   id: z.string(),
   name: z.string(),
   kind: z.string(),

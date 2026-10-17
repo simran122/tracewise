@@ -23,6 +23,10 @@ const RECOMMENDATIONS: Readonly<Record<EnvironmentKind, Recommendation>> = {
     recommended: false,
     reason: "Your own repos on this Mac: approvals already guard every action outside the read-only list.",
   },
+  dev: {
+    recommended: true,
+    reason: "A shared dev server: the sandbox adds OS-level isolation on top of approvals.",
+  },
   staging: {
     recommended: true,
     reason: "Commands may reach shared services: the sandbox adds OS-level isolation on top of approvals.",

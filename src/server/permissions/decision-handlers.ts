@@ -229,7 +229,7 @@ export const MODE_STRATEGIES: ReadonlyMap<RunMode, PermissionModeStrategy> = new
   ["autoEdits", new AutoEditsStrategy()],
 ]);
 
-/** 10. Delegates to the run's mode strategy. Browser interaction outside production asks (staging) or runs (local). */
+/** 10. Delegates to the run's mode strategy. Browser interaction outside production asks (dev, staging) or runs (local). */
 export class ModePolicyHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (isBrowserInteraction(request)) {

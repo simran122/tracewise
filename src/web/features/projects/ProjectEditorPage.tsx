@@ -286,6 +286,7 @@ const ReposSection = ({ form }: { readonly form: Form }): ReactElement => {
 // ---------------------------------------------------------------- Environments
 const URL_PLACEHOLDER: Readonly<Record<EnvironmentKind, string>> = {
   local: "http://localhost:3000",
+  dev: "https://dev.example.com",
   staging: "https://staging.example.com",
   production: "https://example.com",
 };

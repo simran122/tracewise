@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ENV_LABEL } from "../projects/environments.js";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { Controller, useForm, useFormState, useWatch } from "react-hook-form";
@@ -32,12 +33,6 @@ const MODE_HELP: Readonly<Record<(typeof RUN_MODES)[number], string>> = {
   investigate: "Read-only: agents look, never change anything.",
   approve: "Anything outside the read-only list waits for your Approve.",
   autoEdits: "Edits inside the repo are accepted; commands still ask.",
-};
-
-const ENV_LABELS: Readonly<Record<(typeof ENVIRONMENT_KINDS)[number], string>> = {
-  local: "Local",
-  staging: "Staging",
-  production: "Production",
 };
 
 interface NewRunFormProps {
@@ -115,7 +110,7 @@ const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFor
               {({ labelId }) => (
                 <SegmentedControl
                   label={{ labelledBy: labelId }}
-                  options={environments.map((kind) => ({ value: kind, label: ENV_LABELS[kind] }))}
+                  options={environments.map((kind) => ({ value: kind, label: ENV_LABEL[kind] }))}
                   value={field.value}
                   onChange={field.onChange}
                 />

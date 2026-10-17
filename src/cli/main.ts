@@ -12,7 +12,7 @@ import { errorMessage } from "../server/core/errors.js";
 import { RunRequestBuilder } from "../server/domain/run/run-request.js";
 import { ConsoleTimeline } from "./console-timeline.js";
 
-const USAGE = `Usage: npm run cli -- --project <project.json> [--env local|staging|production] [--model opus]
+const USAGE = `Usage: npm run cli -- --project <project.json> [--env local|dev|staging|production] [--model opus]
                       [--specialist <name>] [--sandbox] "<problem description>"`;
 
 const isEnvironment = (value: string): value is EnvironmentKind =>
