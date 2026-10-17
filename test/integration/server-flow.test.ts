@@ -975,6 +975,20 @@ describe("the Lead stays open between your messages (fast chat)", () => {
     await expect.poll(() => turnEnds(server, runId)).toContain("stopped");
   };
 
+  it("wraps up from what it found when an answer needs more tools than one answer allows", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await send(server, run.id, "Check everything about the infra");
+    expect(turnEnds(server, run.id)).toEqual(["answered"]);
+    const texts = server.facade
+      .eventsSince(run.id, 0)
+      .flatMap((stored) => (stored.event.type === "agentText" ? [stored.event.text] : []));
+    expect(texts.at(-1)).toBe("Here is what I found so far.");
+    // Claude Code tells the Lead "the user doesn't want to proceed": the app's message says it wasn't you.
+    expect(launcher.interactiveMessages.at(-1)).toContain("not the user");
+    expect(launcher.interactive).toHaveLength(1);
+  });
+
   it("answers your second message only after the first answer has ended", async () => {
     const { server, launcher } = await start();
     const run = await finishRun(server);

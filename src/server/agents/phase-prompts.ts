@@ -5,6 +5,8 @@ import type { RcaReport, RepoFindings, TriagePlan } from "../../shared/schemas/r
 import type { RepoInvestigation } from "../domain/run/repo-investigation.js";
 import type { RunBrief } from "../domain/run/run-brief.js";
 import type { RunRequest } from "../domain/run/run-request.js";
+import type { SessionLimits } from "../core/config.js";
+import type { SessionLimitExceededError } from "../core/errors.js";
 
 const fence = (label: string, body: string): string => `<${label}>\n${body}\n</${label}>`;
 
@@ -313,8 +315,12 @@ If the question raises something the whole run should track, put it in "openQues
           `Root cause: ${rca.rootCause.location} — ${rca.rootCause.mechanism}`,
           `Fix: ${fixState(rca.fix)}`,
           ...rca.fix.changes.map((change) => `- ${change.repoId}: ${change.description}`),
-          rca.fix.verification.length > 0 ? `Verification:\n${rca.fix.verification.map((v) => `- ${v}`).join("\n")}` : "",
-          rca.openQuestions.length > 0 ? `Open questions:\n${rca.openQuestions.map((q) => `- ${q}`).join("\n")}` : "",
+          rca.fix.verification.length > 0
+            ? `Verification:\n${rca.fix.verification.map((v) => `- ${v}`).join("\n")}`
+            : "",
+          rca.openQuestions.length > 0
+            ? `Open questions:\n${rca.openQuestions.map((q) => `- ${q}`).join("\n")}`
+            : "",
         ]
           .filter(Boolean)
           .join("\n")
@@ -341,6 +347,20 @@ they ask for something you can't do from here (for example applying a fix), say 
 
 ${this.chatTurn(text, run)}
 `.trim();
+  }
+
+  /**
+   * After the app stopped an answer at its limit. Claude Code tells the Lead "the user doesn't want to proceed" for
+   * any interrupt, so this says what really happened, and asks for the answer from what it found.
+   */
+  chatWrapUp(limit: SessionLimitExceededError["limit"], limits: SessionLimits): string {
+    const reached = {
+      turns: `This answer reached its tool limit (${String(limits.maxToolCalls)} calls)`,
+      timeout: `This answer reached its time limit (${String(Math.round(limits.timeoutMs / 60_000))} minutes)`,
+    }[limit];
+    return `# The app stopped your last step
+${reached}, so the app stopped it: not the user. Don't call more tools. Answer the user's last message now from what
+you found, and say briefly what you couldn't check.`;
   }
 
   /** Every later message of the chat: the open Lead already has the context, so only the state and the message. */

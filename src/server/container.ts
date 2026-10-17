@@ -379,6 +379,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     {
       questionsPerAgent: config.leadQuestionsPerAgent,
       sessionLimits: config.sessionLimits.rcaSynthesis,
+      chatLimits: config.chatLimits,
       chatEffort: () => settings.get().chatEffort,
       chatModel: () => settings.get().chatModel,
     },

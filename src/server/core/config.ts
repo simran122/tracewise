@@ -28,6 +28,8 @@ const appConfigSchema = z.strictObject({
   /** A finished run's Lead stays open this long after your last message (fast chat), then closes. */
   leadIdleMs: positiveInt,
   trustedDocDomains: z.array(z.string().min(3)).min(1),
+  /** One answer to your chat message: as broad as a question can be (a report may take dozens of queries). */
+  chatLimits: sessionLimitsSchema,
   sessionLimits: z.strictObject({
     triage: sessionLimitsSchema,
     repoInvestigation: sessionLimitsSchema,
@@ -86,6 +88,7 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
         .map((d) => d.trim())
         .filter(Boolean) ?? DEFAULT_DOC_DOMAINS,
     /* Wall-clock limits include time spent waiting for your approvals. */
+    chatLimits: { maxToolCalls: 80, timeoutMs: 30 * MINUTE },
     sessionLimits: {
       triage: { maxToolCalls: 40, timeoutMs: 30 * MINUTE },
       repoInvestigation: { maxToolCalls: 80, timeoutMs: 60 * MINUTE },

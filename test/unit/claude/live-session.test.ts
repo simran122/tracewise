@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ClaudeLiveSession } from "../../../src/server/claude/live-session.js";
 import { ClaudeCommandBuilder } from "../../../src/server/claude/session-spec.js";
-import { ClaudeSessionError } from "../../../src/server/core/errors.js";
+import { ClaudeSessionError, SessionLimitExceededError } from "../../../src/server/core/errors.js";
 import type {
   InteractiveProcess,
   InteractiveProcessLauncher,
@@ -100,6 +100,31 @@ const echo = (message: Message, process: ScriptedProcess): void => {
   process.emit(...turn(`echo: ${content}`));
 };
 
+/** Calls tool after tool until it's interrupted: an answer that would go on and on. */
+const busy = (message: Message, process: ScriptedProcess): void => {
+  if (message["type"] === "control_request") {
+    process.emit({
+      type: "result",
+      subtype: "error_during_execution",
+      session_id: "s1",
+      is_error: true,
+      num_turns: 3,
+      duration_ms: 5,
+    });
+    return;
+  }
+  process.emit(
+    { type: "system", subtype: "init", session_id: "s1", model: "opus", cwd: "/w", mcp_servers: [] },
+    ...[1, 2, 3].map((n) => ({
+      type: "assistant",
+      session_id: "s1",
+      message: {
+        content: [{ type: "tool_use", id: `t${String(n)}`, name: "Read", input: { file_path: "/w/a" } }],
+      },
+    })),
+  );
+};
+
 /** A stuck claude: it never answers, not even an interrupt. */
 const deaf = (): void => undefined;
 
@@ -183,6 +208,14 @@ describe("ClaudeLiveSession", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("ends an answer stopped at its tool-call limit as a limit, not as an answer, and stays open", async () => {
+    const { session } = setup(busy);
+    const answer = session.send("go", undefined, { maxToolCalls: 2, timeoutMs: 60_000 });
+    await expect(answer).rejects.toBeInstanceOf(SessionLimitExceededError);
+    await expect(answer).rejects.toMatchObject({ limit: "turns" });
+    expect(session.alive).toBe(true);
   });
 
   it("fails the answer when claude exits mid-answer, and is no longer alive", async () => {

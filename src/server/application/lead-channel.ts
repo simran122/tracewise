@@ -3,9 +3,15 @@ import { type EffortLevel, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
 import { ClaudeCommandBuilder, type SessionSpec } from "../claude/session-spec.js";
+import type { SessionResult } from "../claude/stream-json-adapter.js";
 import { chatLease, type LeadSessions } from "./lead-sessions.js";
 import type { SessionLimits } from "../core/config.js";
-import { ClaudeSessionError, RunStoppedError, errorMessage } from "../core/errors.js";
+import {
+  ClaudeSessionError,
+  RunStoppedError,
+  SessionLimitExceededError,
+  errorMessage,
+} from "../core/errors.js";
 import type { EventPublisher } from "../core/event-bus.js";
 import type { Logger } from "../core/logger.js";
 import type { Clock } from "../core/system.js";
@@ -31,7 +37,10 @@ export interface ActiveRunLookup {
 
 export interface LeadChannelOptions {
   readonly questionsPerAgent: number;
+  /** Agents' questions to the Lead. */
   readonly sessionLimits: SessionLimits;
+  /** One answer to your message: as broad as your question (a report can take dozens of queries). */
+  readonly chatLimits: SessionLimits;
   /** Effort for your chat turns (Settings → Chat effort), read at each turn. */
   readonly chatEffort: () => EffortLevel | null;
   /** Model for your chat turns (Settings → Chat model). */
@@ -74,6 +83,9 @@ export class LeadInbox {
 const AGENT_FALLBACK =
   "The Lead could not answer right now. Continue your investigation and record this as an open question.";
 const USER_FALLBACK = "The Lead could not answer right now. Try again in a moment.";
+const LIMIT_REACHED = "This answer hit its limit before it finished. Ask a narrower question.";
+/** After an answer is stopped at its limit: no more tools, only the answer from what was found. */
+const WRAP_UP_LIMITS: SessionLimits = { maxToolCalls: 0, timeoutMs: 3 * 60_000 };
 const STOPPED = "You stopped the answer.";
 /** A live chat session's messages are written to it one by one; nothing is sent at start. */
 const CHAT_PLACEHOLDER = "(each message is sent to the open session)";
@@ -196,7 +208,12 @@ export class LeadChannel {
       reason = signal.aborted || stop.signal.aborted ? "stopped" : "failed";
       if (reason === "failed")
         this.logger.warn("The Lead could not answer", { runId: run.id, error: errorMessage(error) });
-      const line = reason === "stopped" ? STOPPED : USER_FALLBACK;
+      const line =
+        reason === "stopped"
+          ? STOPPED
+          : error instanceof SessionLimitExceededError
+            ? LIMIT_REACHED
+            : USER_FALLBACK;
       this.events.publish(new AgentMessageSent(run.id, this.clock.now(), LEAD_SOURCE, lead(), you, line));
       return line;
     } finally {
@@ -281,7 +298,7 @@ export class LeadChannel {
     const result = await this.structured.execute(spec, leadAnswerSchema, validator, {
       runId: run.id,
       source: LEAD_SOURCE,
-      limits: this.options.sessionLimits,
+      limits: yours ? this.options.chatLimits : this.options.sessionLimits,
       signal,
       onEvent: (event) => {
         this.events.publish(event);
@@ -341,24 +358,28 @@ export class LeadChannel {
       ClaudeCommandBuilder.from(
         this.policy.apply(resume ? builder.resume(resume) : builder, context).value,
       ).effort(effort).value;
-    const result = await this.leads.turn(
-      run.id,
-      setup,
-      spec,
-      {
-        runId: run.id,
-        source: LEAD_SOURCE,
-        onEvent: (event) => {
-          this.events.publish(event);
-        },
+    const live = {
+      runId: run.id,
+      source: LEAD_SOURCE,
+      onEvent: (event: RunEvent) => {
+        this.events.publish(event);
       },
+    };
+    const { chatLimits } = this.options;
+    const turn = (prompt: (opened: boolean) => string, limits: SessionLimits): Promise<SessionResult> =>
+      this.leads.turn(run.id, setup, spec, live, prompt, signal, limits);
+    const result = await turn(
       (opened) =>
         opened && !resume
           ? this.prompts.chatOpening(text, brief, run, browser)
           : this.prompts.chatTurn(text, run),
-      signal,
-      this.options.sessionLimits,
-    );
+      chatLimits,
+    ).catch((error: unknown) => {
+      // Stopped at its limit, the Lead hears "the user doesn't want to proceed" from Claude Code: the app says what
+      // really happened, and the Lead answers from what it found instead of the chat showing an error.
+      if (!(error instanceof SessionLimitExceededError)) throw error;
+      return turn(() => this.prompts.chatWrapUp(error.limit, chatLimits), WRAP_UP_LIMITS);
+    });
     run.recordChatSession(result.sessionId);
     const answer = result.text.trim();
     if (result.isError || !answer) throw new ClaudeSessionError("The Lead returned no answer", "");

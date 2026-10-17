@@ -1,6 +1,11 @@
 import type { LiveDrafts } from "../application/live-drafts.js";
 import type { SessionLimits } from "../core/config.js";
-import { ClaudeSessionError, ClaudeUnavailableError, errorMessage } from "../core/errors.js";
+import {
+  ClaudeSessionError,
+  ClaudeUnavailableError,
+  SessionLimitExceededError,
+  errorMessage,
+} from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { InteractiveProcess, InteractiveProcessLauncher } from "../core/process.js";
 import type { Clock } from "../core/system.js";
@@ -42,9 +47,10 @@ export class ClaudeLiveSession {
   private drafting = false;
   private exited = false;
   private interrupts = 0;
-  /** The current answer's tool calls and limits. */
+  /** The current answer's tool calls and limits, and the limit that stopped it (if one did). */
   private toolCalls = 0;
   private limits: SessionLimits | null = null;
+  private exceeded: SessionLimitExceededError["limit"] | null = null;
 
   constructor(
     spec: SessionSpec,
@@ -83,11 +89,16 @@ export class ClaudeLiveSession {
     this.accountError = null;
     this.toolCalls = 0;
     this.limits = limits ?? null;
+    this.exceeded = null;
     const onAbort = (): void => {
       this.interrupt();
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = limits ? setTimeout(onAbort, limits.timeoutMs) : null;
+    const timer = limits
+      ? setTimeout(() => {
+          this.stopAt("timeout");
+        }, limits.timeoutMs)
+      : null;
     const startedAt = Date.now();
     this.process.write(JSON.stringify({ type: "user", message: { role: "user", content: text } }));
     return turn.promise.finally(() => {
@@ -143,7 +154,7 @@ export class ClaudeLiveSession {
             this.limits &&
             ++this.toolCalls > this.limits.maxToolCalls
           )
-            this.interrupt();
+            this.stopAt("turns");
         }
         if (adapted.result) this.settle(adapted.result);
       }
@@ -160,12 +171,19 @@ export class ClaudeLiveSession {
     }
   }
 
+  /** The answer ran into its time or tool-call limit: it's interrupted, and fails as that limit. */
+  private stopAt(limit: SessionLimitExceededError["limit"]): void {
+    this.exceeded ??= limit;
+    this.interrupt();
+  }
+
   private settle(result: SessionResult): void {
     const pending = this.pending;
     this.pending = null;
     if (this.drafting) this.draft("");
     if (!pending) return;
     if (this.accountError) pending.reject(new ClaudeUnavailableError(`Claude Code: ${this.accountError}`));
+    else if (this.exceeded) pending.reject(new SessionLimitExceededError(this.exceeded));
     else pending.resolve(result);
   }
 

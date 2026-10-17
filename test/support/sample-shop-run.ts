@@ -48,6 +48,23 @@ export const decisions: PromptDecision[] = [];
 export async function* sampleShopBehaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
   yield init(session);
   // Your chat comes first: a compact chat Lead is a new session, like triage, but its prompt is your message.
+  if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("Check everything")) {
+    // An answer that would call tools on and on: the app stops it at the chat's tool limit.
+    for (let n = 0; n < 200; n += 1) yield toolUse(`toolu_check_${String(n)}`, "Read", { file_path: "/x" });
+    await session.untilKilled();
+    return;
+  }
+  if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("tool limit")) {
+    // The app's wrap-up message after that stop: the Lead answers from what it found.
+    const answer = "Here is what I found so far.";
+    yield {
+      type: "assistant",
+      session_id: session.sessionId,
+      message: { content: [{ type: "text", text: answer }] },
+    };
+    yield { ...result(session, undefined), result: answer };
+    return;
+  }
   if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("Crash now")) {
     // The claude process dies mid-answer.
     session.crash();
