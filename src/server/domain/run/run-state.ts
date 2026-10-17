@@ -6,6 +6,7 @@ export type RunStatus =
   | "triage"
   | "repoInvestigation"
   | "rcaSynthesis"
+  | "fixing"
   | "awaitingApproval"
   | "awaitingUserReply"
   | "pausedForUsageLimit"
@@ -40,6 +41,14 @@ export abstract class RunState {
 
   succeed(): RunState {
     return this.illegal("succeed");
+  }
+
+  beginFix(): RunState {
+    return this.illegal("start fixing");
+  }
+
+  finishFix(): RunState {
+    return this.illegal("finish fixing");
   }
 
   awaitApproval(): RunState {
@@ -178,6 +187,35 @@ export class PausedForUsageLimitState extends SuspendedState {
 
 export class SucceededState extends TerminalState {
   readonly status = "succeeded";
+
+  /** "Fix it": the RCA's proposed changes are applied in each repo. */
+  override beginFix(): RunState {
+    return new FixingState();
+  }
+}
+
+/**
+ * Applying the RCA's fix. Approvals suspend it like any working phase. However it ends (done, failed, stopped,
+ * timed out) the run goes back to succeeded: the RCA stays valid, and the fix's outcome is in the fix reports.
+ */
+export class FixingState extends WorkingState {
+  readonly status = "fixing";
+
+  override finishFix(): RunState {
+    return new SucceededState();
+  }
+
+  override fail(): RunState {
+    return new SucceededState();
+  }
+
+  override stop(): RunState {
+    return new SucceededState();
+  }
+
+  override timeOut(): RunState {
+    return new SucceededState();
+  }
 }
 
 export class FailedState extends TerminalState {

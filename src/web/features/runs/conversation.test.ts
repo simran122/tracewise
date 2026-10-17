@@ -140,6 +140,31 @@ describe("buildConversation", () => {
 });
 
 describe("withNotes", () => {
+  it("shows a fix as a hand-off to the repo's specialist, its work in that repo's lane, and how it ended", () => {
+    const items = buildConversation([
+      ev({ type: "fixStarted", phase: "fix", repoId: "shop-web", specialist: "dbg-frontend-debugger" }),
+      ev({ type: "agentText", phase: "fix", repoId: "shop-web", text: "Renaming quantity to qty" }),
+      ev({
+        type: "fixFinished",
+        phase: "fix",
+        repoId: "shop-web",
+        outcome: "partial",
+        summary: "Renamed; lint still fails",
+        filesChanged: 2,
+      }),
+    ]);
+    expect(items.map((item) => [item.kind, item.lane])).toEqual([
+      ["handoff", "*"],
+      ["message", "shop-web"],
+      ["notice", "shop-web"],
+    ]);
+    expect(items[1]).toMatchObject({ agent: "dbg-frontend-debugger" });
+    expect(items[2]).toMatchObject({
+      tone: "warn",
+      text: "Partly fixed shop-web (2 files): Renamed; lint still fails",
+    });
+  });
+
   it("puts each local note right after the items that existed when it was added", () => {
     const items = buildConversation([
       ev({ type: "agentText", phase: "triage", text: "one" }),

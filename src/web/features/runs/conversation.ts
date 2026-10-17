@@ -1,4 +1,5 @@
 import { TRIAGE_AGENT_NAME } from "../../../shared/constants.js";
+import type { FixOutcome } from "../../../shared/schemas/fix.js";
 import type { ApprovalDecisionDto, RunEventDto, StoredRunEvent } from "../../../shared/schemas/events.js";
 
 /** One row of the Conversation tab, derived from the run's event stream. */
@@ -41,8 +42,19 @@ export type ChatItemBody =
   | { readonly kind: "rca"; readonly id: string; readonly title: string }
   | { readonly kind: "notice"; readonly id: string; readonly tone: NoticeTone; readonly text: string };
 
-/** err: something failed · neutral: the run paused or stopped · run: an answer to you (e.g. /status). */
-export type NoticeTone = "err" | "neutral" | "run";
+/**
+ * err: something failed · neutral: the run paused or stopped · run: an answer to you (e.g. /status) ·
+ * ok / warn: a fix landed / landed with something still failing.
+ */
+export type NoticeTone = "err" | "neutral" | "run" | "ok" | "warn";
+
+/** How a repo's finished fix shows in the chat (lookup map). */
+const FIX_NOTICE: Readonly<Record<FixOutcome, { readonly tone: NoticeTone; readonly verb: string }>> = {
+  applied: { tone: "ok", verb: "Fixed" },
+  partial: { tone: "warn", verb: "Partly fixed" },
+  failed: { tone: "err", verb: "Couldn't fix" },
+  notNeeded: { tone: "neutral", verb: "No change needed in" },
+};
 
 /** A line the page adds to the chat itself (command answers, failed actions), placed where it happened. */
 export interface LocalNote {
@@ -113,15 +125,18 @@ interface Builder {
   sandboxAt: number | null;
 }
 
+/** Phases whose events belong to one repo's specialist (its investigation, then its fix). */
+const REPO_PHASES: ReadonlySet<RunEventDto["phase"]> = new Set(["repoInvestigation", "fix"]);
+
 const laneOf = (event: RunEventDto): string =>
-  event.phase === "repoInvestigation" && event.repoId ? event.repoId : LEAD_LANE;
+  REPO_PHASES.has(event.phase) && event.repoId ? event.repoId : LEAD_LANE;
 
 const push = (b: Builder, lane: string, item: ChatItemBody): void => {
   b.items.push({ ...item, lane });
 };
 
 const speaker = (b: Builder, event: RunEventDto): string =>
-  event.phase === "repoInvestigation" && event.repoId
+  REPO_PHASES.has(event.phase) && event.repoId
     ? (b.specialists.get(event.repoId) ?? "dbg-debugger")
     : TRIAGE_AGENT_NAME;
 
@@ -200,6 +215,29 @@ const HANDLERS: Handlers = {
     if (last?.kind === "handoff")
       replace(b, b.items.length - 1, { ...last, agents: [...last.agents, agent] });
     else push(b, EVERY_LANE, { kind: "handoff", id: `h${seq}`, agents: [agent] });
+  },
+  fixStarted: (b, event, seq) => {
+    if (!event.repoId) return;
+    b.specialists.set(event.repoId, event.specialist);
+    const agent: HandoffAgent = {
+      agent: event.specialist,
+      repoId: event.repoId,
+      focus: "Apply the fix and run the repo's checks",
+    };
+    const last = b.items.at(-1);
+    if (last?.kind === "handoff")
+      replace(b, b.items.length - 1, { ...last, agents: [...last.agents, agent] });
+    else push(b, EVERY_LANE, { kind: "handoff", id: `h${seq}`, agents: [agent] });
+  },
+  fixFinished: (b, event, seq) => {
+    const { tone, verb } = FIX_NOTICE[event.outcome];
+    const files = event.filesChanged === 1 ? "1 file" : `${String(event.filesChanged)} files`;
+    push(b, event.repoId ?? LEAD_LANE, {
+      kind: "notice",
+      id: `n${seq}`,
+      tone,
+      text: `${verb} ${event.repoId ?? "the repo"} (${files}): ${event.summary}`,
+    });
   },
   investigationFailed: (b, event, seq) => {
     push(b, event.repoId ?? LEAD_LANE, {

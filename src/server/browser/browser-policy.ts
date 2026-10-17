@@ -66,7 +66,7 @@ export class ClaudeInChromePolicy implements BrowserPolicy {
     if (urls.length === 0) return null;
     const needsBrowser =
       source.phase === "triage" ||
-      (source.phase === "repoInvestigation" &&
+      ((source.phase === "repoInvestigation" || source.phase === "fix") &&
         source.repoId !== undefined &&
         request.project.repo(source.repoId).role === "frontend");
     return needsBrowser ? { tools: CHROME_TOOLS, urls } : null;

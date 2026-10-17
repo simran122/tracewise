@@ -7,6 +7,7 @@ export interface CommandActions {
   readonly status: () => void;
   readonly sandbox: (answer: string) => void;
   readonly mode: (mode: string) => void;
+  readonly fix: () => void;
 }
 
 export interface ChatCommand {
@@ -56,6 +57,14 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     help: "Deny the latest pending action",
     run: (a: CommandActions, reason: string): void => {
       a.deny(reason);
+    },
+  },
+  {
+    name: "fix",
+    argument: null,
+    help: "Apply the RCA's fix in each repo",
+    run: (a: CommandActions): void => {
+      a.fix();
     },
   },
   {

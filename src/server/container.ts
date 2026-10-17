@@ -51,6 +51,8 @@ import {
   RunWorkspaces,
 } from "./orchestrator/guarded-session-policy.js";
 import { RunOrchestrator } from "./orchestrator/run-orchestrator.js";
+import { FixOrchestrator } from "./orchestrator/fix-orchestrator.js";
+import { GitRepoChanges } from "./fix/repo-changes.js";
 import { type SandboxGate, noSandboxQuestion } from "./orchestrator/sandbox-gate.js";
 import { ReadOnlyInvestigationPolicy, type SessionPolicy } from "./orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "./orchestrator/structured-session.js";
@@ -259,15 +261,21 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const parts = buildAgentParts(core);
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
+  const browser = new ClaudeInChromePolicy(() => settings.get().browser === "chrome");
   const runs = new RunManager(
-    buildOrchestrator(
-      core,
+    buildOrchestrator(core, policy, parts, sandboxChoices, memory, browser),
+    new FixOrchestrator({
+      structured: parts.structured,
+      catalog: parts.catalog,
+      prompts: parts.prompts,
       policy,
-      parts,
-      sandboxChoices,
-      memory,
-      new ClaudeInChromePolicy(() => settings.get().browser === "chrome"),
-    ),
+      browser,
+      changes: new GitRepoChanges(),
+      events: core.events,
+      clock: core.clock,
+      logger: core.logger,
+      config: core.config,
+    }),
     runStore,
     approvals,
     [

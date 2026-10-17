@@ -175,6 +175,8 @@ const NOTICE_ICONS: Readonly<Record<NoticeTone, IconName>> = {
   err: "triangle-alert",
   neutral: "circle-pause",
   run: "info",
+  ok: "check",
+  warn: "triangle-alert",
 };
 
 const NoticeRow = ({ item }: { readonly item: Item<"notice"> }): ReactElement => (

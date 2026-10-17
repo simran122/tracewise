@@ -97,6 +97,8 @@ test("asks about the sandbox, waits for approval, and delivers the RCA; then the
   await conversation(page).getByRole("link", { name: "Open the RCA" }).click();
   await expect(page.getByRole("heading", { level: 2, name: sampleRca().title })).toBeVisible();
   await expect(page.getByRole("tab", { name: /RCA/ })).toHaveAttribute("aria-selected", "true");
+  // The RCA proposes a change in shop-web, so it can be applied from here (the fix itself: fix-flow.test.ts).
+  await expect(page.getByRole("button", { name: "Fix it" })).toBeVisible();
 
   await page.getByRole("tab", { name: /Conversation/ }).click();
   await page.getByLabel("Message the Lead").fill("Why is the total null?");

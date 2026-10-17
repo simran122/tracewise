@@ -1,4 +1,5 @@
 import type { RunPhase, SpecialistName } from "../../../shared/constants.js";
+import type { FixOutcome } from "../../../shared/schemas/fix.js";
 import type { RcaReport } from "../../../shared/schemas/rca.js";
 import type { RunStatus } from "./run-state.js";
 
@@ -21,6 +22,8 @@ export interface RunEventVisitor<TResult> {
   visitInvestigationCompleted(event: InvestigationCompleted): TResult;
   visitInvestigationFailed(event: InvestigationFailed): TResult;
   visitRcaReady(event: RcaReady): TResult;
+  visitFixStarted(event: FixStarted): TResult;
+  visitFixFinished(event: FixFinished): TResult;
   visitRunFailed(event: RunFailed): TResult;
   visitApprovalRequested(event: ApprovalRequested): TResult;
   visitApprovalResolved(event: ApprovalResolved): TResult;
@@ -243,6 +246,42 @@ export class RcaReady extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitRcaReady(this);
+  }
+}
+
+/** A repo's specialist starts applying the RCA's fix (PLAN §10d). */
+export class FixStarted extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly repoId: string,
+    readonly specialist: SpecialistName,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitFixStarted(this);
+  }
+}
+
+/** One repo's fix is done; `summary` is the agent's, or why it failed. */
+export class FixFinished extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly repoId: string,
+    readonly outcome: FixOutcome,
+    readonly summary: string,
+    readonly filesChanged: number,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitFixFinished(this);
   }
 }
 

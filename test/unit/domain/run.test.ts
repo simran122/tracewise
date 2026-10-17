@@ -84,6 +84,44 @@ describe("RunState (State pattern)", () => {
     }).toThrow(IllegalStateTransitionError);
   });
 
+  it("fixes a finished run and always returns to succeeded, however the fix ends", () => {
+    const finished = (): Run => {
+      const run = newRun();
+      run.startTriage();
+      run.beginInvestigation([]);
+      run.beginSynthesis();
+      run.succeed(sampleRca());
+      return run;
+    };
+    const run = finished();
+    run.beginFix();
+    expect(run.status).toBe("fixing");
+    expect(run.isTerminal).toBe(false);
+    run.awaitApproval();
+    run.resume();
+    run.finishFix(sampleRca({ title: "Fixed" }));
+    expect([run.status, run.rca?.title]).toEqual(["succeeded", "Fixed"]);
+
+    for (const end of [
+      (r: Run) => {
+        r.stop();
+      },
+      (r: Run) => {
+        r.timeOut();
+      },
+    ]) {
+      const stopped = finished();
+      stopped.beginFix();
+      end(stopped);
+      expect(stopped.status).toBe("succeeded");
+      expect(stopped.rca?.title).toBe(sampleRca().title);
+    }
+    // Only a run with an RCA can be fixed.
+    expect(() => {
+      newRun().beginFix();
+    }).toThrow(ValidationError);
+  });
+
   it("allows no transitions once terminal", () => {
     const run = newRun();
     run.stop();

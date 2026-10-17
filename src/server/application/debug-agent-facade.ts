@@ -17,6 +17,7 @@ import type { DecisionChannel } from "../domain/approval/approval.js";
 import type { RunMode } from "../../shared/constants.js";
 import { RunRequestBuilder } from "../domain/run/run-request.js";
 import type { Run } from "../domain/run/run.js";
+import { fixTargets } from "../orchestrator/fix-orchestrator.js";
 import type { PermissionGate, PromptToolDecision } from "../permissions/permission-gate.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import type { ApprovalBroker } from "../permissions/approval-broker.js";
@@ -36,6 +37,7 @@ import {
   SaveSettingsCommand,
   SendChatMessageCommand,
   ChangeModeCommand,
+  FixRunCommand,
   ChooseSandboxCommand,
   StartRunCommand,
   StopRunCommand,
@@ -198,6 +200,20 @@ export class DebugAgentFacade {
       ),
       actor,
     );
+  }
+
+  /** "Fix it": the run's specialists apply the RCA's change in their repos; the run is live until they finish. */
+  async fixRun(runId: string, actor: Actor): Promise<RunSummary> {
+    if (this.deps.runs.activeRun(runId)) throw new ValidationError(`Run ${runId} is still running.`);
+    const run = this.restore(runId);
+    fixTargets(run);
+    await this.deps.commands.execute(
+      new FixRunCommand(runId, () => {
+        this.deps.runs.startFix(run);
+      }),
+      actor,
+    );
+    return this.summary(runId);
   }
 
   /** `/mode manual|auto` on a live or finished run (a finished run's follow-up chat uses it too). */

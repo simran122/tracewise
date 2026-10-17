@@ -13,6 +13,8 @@ import type {
   RcaReady,
   RunEvent,
   RunEventVisitor,
+  FixFinished,
+  FixStarted,
   RunFailed,
   RunStatusChanged,
   SessionCompleted,
@@ -129,6 +131,20 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
 
   visitRcaReady(event: RcaReady): RunEventDto {
     return { ...this.base(event), type: "rcaReady", report: event.report };
+  }
+
+  visitFixStarted(event: FixStarted): RunEventDto {
+    return { ...this.base(event), type: "fixStarted", specialist: event.specialist };
+  }
+
+  visitFixFinished(event: FixFinished): RunEventDto {
+    return {
+      ...this.base(event),
+      type: "fixFinished",
+      outcome: event.outcome,
+      summary: event.summary,
+      filesChanged: event.filesChanged,
+    };
   }
 
   visitRunFailed(event: RunFailed): RunEventDto {

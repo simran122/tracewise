@@ -18,6 +18,8 @@ const STALE: Readonly<Partial<Record<ChangeType, (runId: string) => readonly Que
   investigationStarted: (runId) => [queryKeys.run(runId)],
   investigationCompleted: (runId) => [queryKeys.run(runId)],
   investigationFailed: (runId) => [queryKeys.run(runId)],
+  fixStarted: (runId) => [queryKeys.run(runId)],
+  fixFinished: (runId) => [queryKeys.run(runId)],
 };
 
 /**

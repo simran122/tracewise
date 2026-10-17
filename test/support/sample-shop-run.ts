@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { SPECIALIST_NAMES, type SpecialistName, TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
 import type { ProjectDto } from "../../src/shared/schemas/project.js";
@@ -68,6 +69,29 @@ export async function* sampleShopBehaviour(session: FakeSession): AsyncGenerator
   }
   if (session.agent === TRIAGE_AGENT_NAME) {
     yield result(session, sampleRca());
+    return;
+  }
+  if (session.prompt.includes("# Fix — apply the RCA's change")) {
+    // The RCA's change for shop-web: rename quantity → qty, through an Edit the permission chain decides.
+    const repoId = session.spec.cwd.endsWith("shop-web") ? "shop-web" : "shop-api";
+    const file = join(session.spec.cwd, "src/api/quote.js");
+    const edit = { file_path: file, old_string: "quantity: line.count", new_string: "qty: line.count" };
+    yield toolUse("toolu_edit", "Edit", edit);
+    const decision = await session.ask("Edit", edit);
+    decisions.push(decision);
+    const allowed = decision.behavior === "allow";
+    if (allowed) writeFileSync(file, readFileSync(file, "utf8").replace(edit.old_string, edit.new_string));
+    yield toolResult("toolu_edit", allowed ? "Edited" : (decision.message ?? "denied"), !allowed);
+    yield result(session, {
+      repoId,
+      outcome: allowed ? "applied" : "failed",
+      summary: allowed ? "Send qty instead of quantity." : "The edit was denied.",
+      checks: allowed ? [{ kind: "test", command: "npm test", passed: true, summary: "3 passed" }] : [],
+      uiVerification: null,
+      machineActions: [],
+      rollback: ["git checkout -- src/api/quote.js"],
+      risks: [],
+    });
     return;
   }
   const repoId = session.spec.cwd.endsWith("shop-web") ? "shop-web" : "shop-api";

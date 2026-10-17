@@ -18,7 +18,8 @@ export type SpecialistName = (typeof SPECIALIST_NAMES)[number];
 
 export const TRIAGE_AGENT_NAME = "dbg-triage";
 
-export const RUN_PHASES = ["triage", "repoInvestigation", "rcaSynthesis"] as const;
+/** `fix`: after the RCA, each repo's specialist applies its fix (PLAN §10d, code fixes). */
+export const RUN_PHASES = ["triage", "repoInvestigation", "rcaSynthesis", "fix"] as const;
 export type RunPhase = (typeof RUN_PHASES)[number];
 
 export const ENVIRONMENT_KINDS = ["local", "dev", "staging", "production"] as const;

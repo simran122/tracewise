@@ -28,6 +28,7 @@ const ANY = "any";
 
 const FIX_LABEL: Readonly<Record<PastFix["fixStatus"], { readonly label: string; readonly tone: Tone }>> = {
   applied: { label: "Applied", tone: "ok" },
+  partial: { label: "Partly applied", tone: "warn" },
   proposed: { label: "Proposed", tone: "run" },
   none: { label: "None", tone: "neutral" },
 };

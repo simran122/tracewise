@@ -125,6 +125,24 @@ export class SendChatMessageCommand implements Command<string> {
   }
 }
 
+/** "Fix it" / `/fix`: apply the RCA's proposed change in each repo (PLAN §10d). */
+export class FixRunCommand implements Command<void> {
+  readonly name = "run.fix";
+
+  constructor(
+    private readonly runId: string,
+    private readonly start: () => void,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId };
+  }
+
+  execute(): void {
+    this.start();
+  }
+}
+
 /** `/mode manual|auto`: how the run's next permission prompts are answered (PLAN §9.6). */
 export class ChangeModeCommand implements Command<void> {
   readonly name = "run.mode";

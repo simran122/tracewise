@@ -13,6 +13,8 @@ import type {
   RcaReady,
   RunEvent,
   RunEventVisitor,
+  FixFinished,
+  FixStarted,
   RunFailed,
   RunStatusChanged,
   SessionCompleted,
@@ -87,6 +89,14 @@ export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer
 
   visitRcaReady(event: RcaReady): string {
     return `📄 RCA ready: ${event.report.title} (confidence ${event.report.confidence})`;
+  }
+
+  visitFixStarted(event: FixStarted): string {
+    return `🔧 ${event.specialist} fixing ${event.repoId}`;
+  }
+
+  visitFixFinished(event: FixFinished): string {
+    return `${event.outcome === "applied" ? "✓" : "•"} fix ${event.outcome} in ${event.repoId}: ${oneLine(event.summary)}`;
   }
 
   visitRunFailed(event: RunFailed): string {

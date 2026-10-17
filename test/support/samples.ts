@@ -1,6 +1,7 @@
 import type { SpecialistName } from "../../src/shared/constants.js";
 import type { RcaReport, RepoFindings, TriagePlan } from "../../src/shared/schemas/rca.js";
 import { Project } from "../../src/server/domain/project/project.js";
+import type { RepoFix } from "../../src/shared/schemas/fix.js";
 import { RunRequestBuilder, type RunRequest } from "../../src/server/domain/run/run-request.js";
 
 export const sampleProject = (): Project =>
@@ -97,5 +98,20 @@ export const sampleRca = (overrides: Partial<RcaReport> = {}): RcaReport => ({
   evidenceGaps: [],
   confidence: "high",
   openQuestions: [],
+  ...overrides,
+});
+
+export const sampleRepoFix = (overrides: Partial<RepoFix> = {}): RepoFix => ({
+  repoId: "shop-web",
+  outcome: "applied",
+  summary: "Send qty instead of quantity in the quote request.",
+  checks: [{ kind: "test", command: "npm test", passed: true, summary: "12 passed" }],
+  uiVerification: null,
+  machineActions: [],
+  rollback: ["git checkout -- src/api/quote.js"],
+  risks: [],
+  diff: "-      quantity: line.count,\n+      qty: line.count,\n",
+  filesChanged: ["src/api/quote.js"],
+  finishedAt: "2026-10-17T10:00:00.000Z",
   ...overrides,
 });

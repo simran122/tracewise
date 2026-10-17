@@ -89,6 +89,8 @@ const LIST_CHANGES: ReadonlySet<RunEventDto["type"]> = new Set([
   "investigationStarted",
   "investigationCompleted",
   "investigationFailed",
+  "fixStarted",
+  "fixFinished",
 ]);
 
 export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
@@ -306,6 +308,12 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
         await facade.chooseSandbox(request.params.id, request.body.enabled, "dashboard");
         await reply.code(204).send();
       },
+    );
+
+    api.post(
+      "/api/runs/:id/fix",
+      { schema: { params: idParams, response: { 202: runSummarySchema } } },
+      async (request, reply) => reply.code(202).send(await facade.fixRun(request.params.id, "dashboard")),
     );
 
     api.post(

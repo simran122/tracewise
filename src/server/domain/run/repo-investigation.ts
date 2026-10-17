@@ -1,4 +1,5 @@
 import type { SpecialistName } from "../../../shared/constants.js";
+import type { RepoFix } from "../../../shared/schemas/fix.js";
 import type { RepoFindings } from "../../../shared/schemas/rca.js";
 import { IllegalStateTransitionError } from "../../core/errors.js";
 
@@ -10,6 +11,7 @@ export class RepoInvestigation {
   private sessionIdValue: string | null = null;
   private findingsValue: RepoFindings | null = null;
   private failureValue: string | null = null;
+  private fixValue: RepoFix | null = null;
 
   constructor(
     readonly repoId: string,
@@ -28,12 +30,14 @@ export class RepoInvestigation {
     sessionId: string | null;
     findings: RepoFindings | null;
     failure: string | null;
+    fix: RepoFix | null;
   }): RepoInvestigation {
     const investigation = new RepoInvestigation(params.repoId, params.specialist, params.focus, params.cwd);
     investigation.statusValue = params.status;
     investigation.sessionIdValue = params.sessionId;
     investigation.findingsValue = params.findings;
     investigation.failureValue = params.failure;
+    investigation.fixValue = params.fix;
     return investigation;
   }
 
@@ -51,6 +55,11 @@ export class RepoInvestigation {
 
   get failure(): string | null {
     return this.failureValue;
+  }
+
+  /** The latest fix applied in this repo (a later "Fix it" replaces it). */
+  get fix(): RepoFix | null {
+    return this.fixValue;
   }
 
   start(): void {
@@ -72,6 +81,12 @@ export class RepoInvestigation {
   revise(findings: RepoFindings): void {
     this.require("completed", "revise findings");
     this.findingsValue = findings;
+  }
+
+  /** The fix phase resumes this investigation's own session, so only a completed investigation can be fixed. */
+  recordFix(fix: RepoFix): void {
+    this.require("completed", "record a fix");
+    this.fixValue = fix;
   }
 
   fail(reason: string): void {

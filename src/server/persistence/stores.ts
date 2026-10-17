@@ -5,6 +5,7 @@ import { approvalDtoSchema } from "../../shared/schemas/api.js";
 import { runEventDtoSchema, runStatusSchema, type StoredRunEvent } from "../../shared/schemas/events.js";
 import { type ProjectDto, projectSchema } from "../../shared/schemas/project.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "../../shared/schemas/rca.js";
+import { repoFixSchema } from "../../shared/schemas/fix.js";
 import { runBriefSchema } from "../../shared/schemas/brief.js";
 import type { Clock } from "../core/system.js";
 import type { ApprovalSnapshot } from "../domain/approval/approval.js";
@@ -98,6 +99,7 @@ const investigationRow = z.object({
   status: z.enum(["pending", "running", "completed", "failed"]),
   findings_json: nullableJson(repoFindingsSchema),
   failure: z.string().nullable(),
+  fix_json: nullableJson(repoFixSchema),
 });
 
 type RunRow = z.infer<typeof runRow>;
@@ -160,10 +162,10 @@ export class RunStore {
       );
       for (const investigation of run.investigations) {
         this.db.run(
-          `INSERT INTO repo_investigations (run_id, repo_id, specialist, focus, cwd, session_id, status, findings_json, failure)
-           VALUES (:run, :repo, :specialist, :focus, :cwd, :session, :status, :findings, :failure)
+          `INSERT INTO repo_investigations (run_id, repo_id, specialist, focus, cwd, session_id, status, findings_json, failure, fix_json)
+           VALUES (:run, :repo, :specialist, :focus, :cwd, :session, :status, :findings, :failure, :fix)
            ON CONFLICT (run_id, repo_id) DO UPDATE SET session_id = excluded.session_id, status = excluded.status,
-             findings_json = excluded.findings_json, failure = excluded.failure`,
+             findings_json = excluded.findings_json, failure = excluded.failure, fix_json = excluded.fix_json`,
           {
             run: run.id,
             repo: investigation.repoId,
@@ -174,6 +176,7 @@ export class RunStore {
             status: investigation.status,
             findings: investigation.findings ? JSON.stringify(investigation.findings) : null,
             failure: investigation.failure,
+            fix: investigation.fix ? JSON.stringify(investigation.fix) : null,
           },
         );
       }
@@ -224,6 +227,7 @@ export class RunStore {
         sessionId: inv.session_id,
         findings: inv.findings_json,
         failure: inv.failure,
+        fix: inv.fix_json,
       })),
     };
   }
@@ -244,6 +248,7 @@ export class RunStore {
           sessionId: inv.session_id,
           findings: inv.findings_json,
           failure: inv.failure,
+          fix: inv.fix_json,
         }),
       );
     const trigger: { kind: TriggerKind; reference?: string } = { kind: row.trigger_kind };
@@ -285,6 +290,10 @@ export class RunStore {
 
   /** Runs that were active when the app stopped can't continue: mark them failed on startup. */
   failInterrupted(reason: string): number {
+    // A fix cut short leaves the RCA valid: the run goes back to succeeded (that repo's fix report is not saved).
+    this.db.run(`UPDATE runs SET status = 'succeeded', updated_at = :at WHERE status = 'fixing'`, {
+      at: this.clock.now().toISOString(),
+    });
     const active = this.db.all(
       `SELECT id FROM runs WHERE status NOT IN ('succeeded', 'failed', 'stopped', 'timedOut')`,
       z.object({ id: z.string() }),

@@ -79,6 +79,7 @@ const setup = (script: Script, retries = 2, crossCheckRounds = 0, browser: Brows
         triage: { maxToolCalls: 40, timeoutMs: 1000 },
         repoInvestigation: { maxToolCalls: 80, timeoutMs: 1000 },
         rcaSynthesis: { maxToolCalls: 15, timeoutMs: 1000 },
+        fix: { maxToolCalls: 120, timeoutMs: 1000 },
       },
     },
   });

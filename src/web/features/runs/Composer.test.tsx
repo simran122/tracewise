@@ -14,6 +14,7 @@ const setup = () => {
     status: vi.fn(),
     sandbox: vi.fn(),
     mode: vi.fn(),
+    fix: vi.fn(),
   };
   const onSend = vi.fn();
   const view = render(
@@ -27,7 +28,7 @@ describe("Composer: / command menu", () => {
     const { actions, input, view } = setup();
     expect(screen.queryByRole("listbox")).toBeNull();
     await userEvent.type(input, "/");
-    expect(screen.getAllByRole("option")).toHaveLength(7);
+    expect(screen.getAllByRole("option")).toHaveLength(8);
     await expectAccessible(view.container);
 
     await userEvent.type(input, "st");

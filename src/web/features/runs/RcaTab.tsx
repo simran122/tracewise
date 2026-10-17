@@ -5,6 +5,9 @@ import { Button } from "../../shared/ui/Button.js";
 import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import type { RunDetail } from "../../../shared/schemas/api.js";
 import type { RcaReport } from "../../../shared/schemas/rca.js";
+import type { FixOutcome } from "../../../shared/schemas/fix.js";
+import { useFixRun } from "../../shared/api/queries.js";
+import type { Tone } from "../../shared/lib/status.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
 import { CONFIDENCE_TONE, RUN_STATUS, SEVERITY_TONE } from "../../shared/lib/status.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
@@ -89,15 +92,85 @@ const CopyMarkdown = ({ runId }: { readonly runId: string }): ReactElement => {
   );
 };
 
-const Report = ({ rca, runId }: { readonly rca: RcaReport; readonly runId: string }): ReactElement => (
+const FIXABLE: ReadonlySet<RcaReport["fix"]["status"]> = new Set(["proposed", "partial"]);
+
+/** "Fix it" shows on a finished run whose RCA still has a change to apply in a repo that was investigated. */
+const canFix = (run: RunDetail): boolean => {
+  const rca = run.rca;
+  if (run.status !== "succeeded" || !rca || !FIXABLE.has(rca.fix.status)) return false;
+  const proposed = new Set(rca.fix.changes.map((change) => change.repoId));
+  return run.investigations.some(
+    (inv) => proposed.has(inv.repoId) && inv.status === "completed" && inv.sessionId,
+  );
+};
+
+const FixIt = ({ run }: { readonly run: RunDetail }): ReactElement => {
+  const fix = useFixRun(run.id);
+  const [note, setNote] = useNote();
+  return (
+    <span className="row">
+      <InlineNote note={note} />
+      <Button
+        size="sm"
+        variant="primary"
+        icon="wrench"
+        busy={fix.isPending}
+        onClick={() => {
+          fix.mutate(undefined, {
+            onError: (error) => {
+              setNote({ tone: "err", text: errorText(error) });
+            },
+          });
+        }}
+      >
+        {run.rca?.fix.status === "partial" ? "Fix again" : "Fix it"}
+      </Button>
+    </span>
+  );
+};
+
+const FIX_TONE: Readonly<Record<FixOutcome, Tone>> = {
+  applied: "ok",
+  partial: "warn",
+  failed: "err",
+  notNeeded: "neutral",
+};
+
+/** Each repo's latest fix: outcome, what changed, how to undo it. The diffs are on the Changes tab. */
+const FixReports = ({ run }: { readonly run: RunDetail }): ReactElement | null => {
+  const fixed = run.investigations.flatMap((inv) => (inv.fix ? [inv.fix] : []));
+  if (fixed.length === 0) return null;
+  return (
+    <ul className="fix-reports">
+      {fixed.map((fix) => (
+        <li key={fix.repoId} className="stack">
+          <span className="row">
+            <b className="mono">{fix.repoId}</b>
+            <Pill tone={FIX_TONE[fix.outcome]}>{fix.outcome}</Pill>
+            <span className="muted">
+              {fix.filesChanged.length === 1 ? "1 file" : `${String(fix.filesChanged.length)} files`}
+            </span>
+          </span>
+          <p>{fix.summary}</p>
+          <Bullets items={fix.rollback.map((step) => `Undo: ${step}`)} />
+          <Bullets items={fix.risks.map((risk) => `Risk: ${risk}`)} />
+        </li>
+      ))}
+    </ul>
+  );
+};
+
+const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail }): ReactElement => (
   <article className="doc">
     <header className="stack">
       <div className="row">
         <Pill tone={SEVERITY_TONE[rca.impact.severity]}>{rca.impact.severity.toUpperCase()}</Pill>
         <Pill tone={CONFIDENCE_TONE[rca.confidence]}>{rca.confidence} confidence</Pill>
         <Pill>fix {rca.fix.status}</Pill>
-        <span className="grow" />
-        <CopyMarkdown runId={runId} />
+        <span className="doc-actions">
+          <CopyMarkdown runId={run.id} />
+          {canFix(run) ? <FixIt run={run} /> : null}
+        </span>
       </div>
       <h2 className="doc-title">{rca.title}</h2>
       <p>{rca.summary}</p>
@@ -144,6 +217,7 @@ const Report = ({ rca, runId }: { readonly rca: RcaReport; readonly runId: strin
     ) : null}
     <Section title="Fix">
       <Bullets items={rca.fix.changes.map((change) => `${change.repoId}: ${change.description}`)} />
+      <FixReports run={run} />
       {rca.fix.verification.length > 0 ? (
         <>
           <p className="muted">Verify by:</p>
@@ -187,7 +261,7 @@ export const RcaTab = ({ run }: { readonly run: RunDetail }): ReactElement => (
   <div className="tab-scroll">
     <div className="rca-layout">
       {run.rca ? (
-        <Report rca={run.rca} runId={run.id} />
+        <Report rca={run.rca} run={run} />
       ) : (
         <EmptyState
           title={run.failure ? "No RCA: the run did not finish" : "The RCA isn't ready yet"}

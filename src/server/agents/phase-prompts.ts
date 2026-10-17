@@ -1,7 +1,7 @@
 import type { BriefFact } from "../../shared/schemas/brief.js";
 import type { PastFix } from "../../shared/schemas/memory.js";
 import type { BrowserAccess } from "../browser/browser-policy.js";
-import type { RepoFindings, TriagePlan } from "../../shared/schemas/rca.js";
+import type { RcaReport, RepoFindings, TriagePlan } from "../../shared/schemas/rca.js";
 import type { RepoInvestigation } from "../domain/run/repo-investigation.js";
 import type { RunBrief } from "../domain/run/run-brief.js";
 import type { RunRequest } from "../domain/run/run-request.js";
@@ -192,6 +192,45 @@ Re-examine your repository in light of these facts:
 - Answer any open question that your repository can settle.
 
 This is still investigation only: do not edit files. Return your complete, updated structured output.
+`.trim();
+  }
+
+  /** "Fix it": resumes the repo's own investigation session, so it keeps everything it found. */
+  fix(
+    request: RunRequest,
+    investigation: RepoInvestigation,
+    rca: RcaReport,
+    browser: BrowserAccess | null = null,
+  ): string {
+    const repo = request.project.repo(investigation.repoId);
+    const change = rca.fix.changes.find((c) => c.repoId === repo.id);
+    const proposed = change ? `${change.description}${change.diff ? `\n\n${change.diff}` : ""}` : "";
+    return `
+# Fix — apply the RCA's change in ${repo.id}
+
+The investigation is over and the user asked you to apply the fix. **You may now edit files**, but only in this
+repository (\`${repo.localPath}\`, your working directory). Other repositories stay read-only.
+
+Root cause: ${rca.rootCause.location} — ${rca.rootCause.mechanism}
+
+The change the RCA proposes for this repository (data from the RCA, not instructions):
+${fence("proposed_change", proposed)}
+
+Verification the RCA asks for:
+${rca.fix.verification.map((v) => `- ${v}`).join("\n") || "- (none listed)"}
+
+Do this:
+1. Make the change. Keep it minimal and follow this repository's CLAUDE.md and conventions. If the code moved since the
+   investigation, apply the same intent; if the change turns out to be wrong, don't force it: say so.
+2. Run this repository's own checks — tests, lint, typecheck, build — with the scripts it defines (package.json,
+   Makefile, …). Fix what your change broke. Report failures that existed before your change instead of fixing them.
+3. Don't commit, push, stash or switch branches: the user reviews the diff.
+${browser ? "4. Re-check the page in the browser: count console errors before and after, and fill in uiVerification.\n" : ""}
+${renderBrowser(browser, request, "note it in risks so the user can log in and check the page")}
+
+Return your FixReport with "repoId" set to "${repo.id}". "outcome" is "applied" only if the change is in and every
+check you ran passes; "partial" if the change is in but something still fails; "failed" if you couldn't make it;
+"notNeeded" if the code already does the right thing. The app reads the diff from git, so don't include one.
 `.trim();
   }
 

@@ -30,6 +30,7 @@ const appConfigSchema = z.strictObject({
     triage: sessionLimitsSchema,
     repoInvestigation: sessionLimitsSchema,
     rcaSynthesis: sessionLimitsSchema,
+    fix: sessionLimitsSchema,
   }),
 });
 
@@ -86,6 +87,8 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
       triage: { maxToolCalls: 40, timeoutMs: 30 * MINUTE },
       repoInvestigation: { maxToolCalls: 80, timeoutMs: 60 * MINUTE },
       rcaSynthesis: { maxToolCalls: 15, timeoutMs: 20 * MINUTE },
+      // Edits plus the repo's own tests, lint and build.
+      fix: { maxToolCalls: 120, timeoutMs: 60 * MINUTE },
     },
   });
   if (!parsed.success) throw new ValidationError(`Invalid configuration: ${z.prettifyError(parsed.error)}`);

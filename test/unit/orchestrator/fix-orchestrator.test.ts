@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { AgentCatalog } from "../../../src/server/agents/agent-catalog.js";
+import { PhasePromptFactory } from "../../../src/server/agents/phase-prompts.js";
+import { NO_BROWSER } from "../../../src/server/browser/browser-policy.js";
+import { RunStoppedError } from "../../../src/server/core/errors.js";
+import { EventBus } from "../../../src/server/core/event-bus.js";
+import { RepoInvestigation } from "../../../src/server/domain/run/repo-investigation.js";
+import { FixFinished, type RunEvent } from "../../../src/server/domain/run/run-events.js";
+import { Run } from "../../../src/server/domain/run/run.js";
+import type { RepoChanges } from "../../../src/server/fix/repo-changes.js";
+import { FixOrchestrator } from "../../../src/server/orchestrator/fix-orchestrator.js";
+import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
+import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
+import { FixedClock, type ScriptedTurn, ScriptedSessionRunner, silentLogger } from "../../support/fakes.js";
+import { sampleFindings, sampleRca, sampleRequest } from "../../support/samples.js";
+
+/** git stand-in: the fix "changed" quote.js. */
+const changes: RepoChanges = {
+  snapshot: (cwd) => Promise.resolve({ cwd, commit: "base", untracked: new Set() }),
+  since: () => Promise.resolve({ diff: "+      qty: line.count,\n", filesChanged: ["src/api/quote.js"] }),
+};
+
+const finishedRun = (): Run => {
+  const run = new Run("run-1", sampleRequest(), new Date());
+  run.startTriage();
+  const web = new RepoInvestigation("shop-web", "dbg-frontend-debugger", "focus", "/repos/shop-web");
+  run.beginInvestigation([web]);
+  web.start();
+  web.attachSession("web-session");
+  web.complete(sampleFindings("shop-web", "dbg-frontend-debugger"));
+  run.beginSynthesis();
+  run.succeed(sampleRca());
+  return run;
+};
+
+const setup = (script: () => ScriptedTurn | Error) => {
+  const runner = new ScriptedSessionRunner(script);
+  const events: RunEvent[] = [];
+  const bus = new EventBus<RunEvent>(silentLogger());
+  bus.subscribe({ notify: (event) => events.push(event) });
+  const prompts = new PhasePromptFactory();
+  const fixer = new FixOrchestrator({
+    structured: new StructuredSessionExecutor(runner, prompts, 0),
+    catalog: new AgentCatalog(),
+    prompts,
+    policy: new ReadOnlyInvestigationPolicy(),
+    browser: NO_BROWSER,
+    changes,
+    events: bus,
+    clock: new FixedClock(),
+    logger: silentLogger(),
+    config: {
+      investigationConcurrency: 2,
+      sessionLimits: {
+        triage: { maxToolCalls: 1, timeoutMs: 1000 },
+        repoInvestigation: { maxToolCalls: 1, timeoutMs: 1000 },
+        rcaSynthesis: { maxToolCalls: 1, timeoutMs: 1000 },
+        fix: { maxToolCalls: 120, timeoutMs: 1000 },
+      },
+    },
+  });
+  return { runner, events, fixer };
+};
+
+describe("FixOrchestrator", () => {
+  it("resumes the repo's own investigation session in that repo, as its specialist", async () => {
+    const { runner, fixer } = setup(() => ({
+      structuredOutput: {
+        repoId: "shop-web",
+        outcome: "applied",
+        summary: "Send qty.",
+        checks: [],
+        uiVerification: null,
+        machineActions: [],
+        rollback: ["git checkout -- src/api/quote.js"],
+        risks: [],
+      },
+    }));
+    const run = await fixer.execute(finishedRun(), new AbortController().signal);
+    const { spec, context } = runner.calls[0] ?? {};
+    expect(spec).toMatchObject({
+      cwd: "/repos/shop-web",
+      agent: "dbg-frontend-debugger",
+      resumeSessionId: "web-session",
+    });
+    expect(spec?.prompt).toContain("You may now edit files");
+    expect(context?.source).toEqual({ phase: "fix", repoId: "shop-web" });
+    expect(context?.limits.maxToolCalls).toBe(120);
+    expect(run.rca?.fix.status).toBe("applied");
+  });
+
+  it("records a crashed session as failed, with whatever it changed on disk, and keeps the proposal", async () => {
+    const { events, fixer } = setup(() => new Error("CLI exited 1"));
+    const run = await fixer.execute(finishedRun(), new AbortController().signal);
+    expect(run.status).toBe("succeeded");
+    expect(run.rca?.fix.status).toBe("proposed");
+    expect(run.investigations[0]?.fix).toMatchObject({
+      outcome: "failed",
+      summary: expect.stringContaining("CLI exited 1") as unknown,
+      diff: "+      qty: line.count,\n",
+    });
+    expect(events.find((e) => e instanceof FixFinished)).toMatchObject({
+      outcome: "failed",
+      filesChanged: 1,
+    });
+  });
+
+  it("goes back to succeeded when you stop it, keeping the RCA's proposal", async () => {
+    const controller = new AbortController();
+    const { fixer } = setup(() => {
+      controller.abort(new RunStoppedError("Stopped by the user"));
+      return new RunStoppedError("Stopped by the user");
+    });
+    const run = await fixer.execute(finishedRun(), controller.signal);
+    expect(run.status).toBe("succeeded");
+    expect(run.rca?.fix.status).toBe("proposed");
+  });
+});

@@ -180,6 +180,11 @@ const MIGRATIONS: readonly Migration[] = [
       UPDATE settings SET value_json = json_set(value_json, '$.defaultMode', 'manual') WHERE key = 'app';
     `,
   },
+  {
+    // Code fixes (PLAN §10d): the latest fix report per repo of a run.
+    version: 10,
+    sql: `ALTER TABLE repo_investigations ADD COLUMN fix_json TEXT;`,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

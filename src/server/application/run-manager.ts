@@ -7,6 +7,8 @@ import {
   ApprovalResolved,
   InvestigationCompleted,
   InvestigationFailed,
+  FixFinished,
+  FixStarted,
   InvestigationStarted,
   RcaReady,
   type RunEvent,
@@ -14,6 +16,7 @@ import {
 } from "../domain/run/run-events.js";
 import type { RunRequest } from "../domain/run/run-request.js";
 import type { Run } from "../domain/run/run.js";
+import type { FixOrchestrator } from "../orchestrator/fix-orchestrator.js";
 import type { RunOrchestrator } from "../orchestrator/run-orchestrator.js";
 import type { ApprovalBroker } from "../permissions/approval-broker.js";
 import type { RunStore } from "../persistence/stores.js";
@@ -41,6 +44,7 @@ export class RunManager implements Observer<RunEvent>, ActiveRunLookup {
 
   constructor(
     private readonly orchestrator: RunOrchestrator,
+    private readonly fixer: FixOrchestrator,
     private readonly store: RunStore,
     private readonly approvals: ApprovalBroker,
     /** Per-run resources to release when a run ends: session tokens, workspaces, Lead inboxes. */
@@ -61,6 +65,8 @@ export class RunManager implements Observer<RunEvent>, ActiveRunLookup {
       [InvestigationCompleted, persist],
       [InvestigationFailed, persist],
       [RcaReady, persist],
+      [FixStarted, persist],
+      [FixFinished, persist],
       [
         ApprovalRequested,
         (run) => {
@@ -79,11 +85,24 @@ export class RunManager implements Observer<RunEvent>, ActiveRunLookup {
   start(request: RunRequest): Run {
     this.assertNoConflictingWriter(request);
     const run = this.orchestrator.create(request);
-    const controller = new AbortController();
     this.store.save(run);
+    return this.launch(run, (signal) => this.orchestrator.execute(run, signal));
+  }
+
+  /** "Fix it" on a finished run (restored from the store): it's live again until the fix phase ends. */
+  startFix(run: Run): Run {
+    if (this.active.has(run.id)) throw new ValidationError(`Run ${run.id} is still running.`);
+    if (run.status !== "succeeded")
+      throw new ValidationError(`Only a run with an RCA can be fixed (it is ${run.status}).`);
+    this.assertNoConflictingWriter(run.request);
+    return this.launch(run, (signal) => this.fixer.execute(run, signal));
+  }
+
+  private launch(run: Run, work: (signal: AbortSignal) => Promise<Run>): Run {
+    const controller = new AbortController();
     // Execution starts after the run is registered, so the first events it publishes already find it here.
     const done = Promise.resolve()
-      .then(() => this.orchestrator.execute(run, controller.signal))
+      .then(() => work(controller.signal))
       .catch((error: unknown) => {
         this.logger.error("Run crashed", { runId: run.id, error: errorMessage(error) });
         return run;
@@ -138,14 +157,17 @@ export class RunManager implements Observer<RunEvent>, ActiveRunLookup {
     for (const { run } of this.active.values()) {
       const shared = run.request.project.repos.find((repo) => paths.has(repo.localPath));
       if (shared) {
-        throw new ValidationError(`Run ${run.id} can already edit ${shared.id}. Wait for it to finish, or stop it.`);
+        throw new ValidationError(
+          `Run ${run.id} can already edit ${shared.id}. Wait for it to finish, or stop it.`,
+        );
       }
     }
   }
 
   private suspendForApproval(run: Run): void {
     // Auto mode's approvals are decided on the spot: nothing to wait for.
-    if (run.isTerminal || run.status === "awaitingApproval" || this.approvals.pendingCount(run.id) === 0) return;
+    if (run.isTerminal || run.status === "awaitingApproval" || this.approvals.pendingCount(run.id) === 0)
+      return;
     run.awaitApproval();
     this.events.publish(new RunStatusChanged(run.id, this.clock.now(), RUN_SOURCE, run.status));
   }

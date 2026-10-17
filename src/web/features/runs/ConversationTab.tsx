@@ -4,6 +4,7 @@ import type { RunDetail } from "../../../shared/schemas/api.js";
 import { errorText } from "../../shared/api/http.js";
 import {
   useChangeMode,
+  useFixRun,
   useChooseSandbox,
   useDecideApproval,
   useSendMessage,
@@ -53,6 +54,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const decide = useDecideApproval();
   const chooseSandbox = useChooseSandbox(run.id);
   const changeMode = useChangeMode(run.id);
+  const fixRun = useFixRun(run.id);
   const navigate = useNavigate();
   const [lane, setLane] = useState(ALL_LANES);
   const chatArea = useRef<HTMLDivElement>(null);
@@ -128,6 +130,10 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
         },
         onError: fail,
       });
+    },
+    fix: () => {
+      // The chat shows the hand-off to each repo's specialist when the fix starts.
+      fixRun.mutate(undefined, { onError: fail });
     },
     status: () => {
       const count = run.investigations.length;

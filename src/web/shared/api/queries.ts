@@ -127,6 +127,15 @@ export const useChooseSandbox = (runId: string): UseMutationResult<void, Error, 
   });
 };
 
+/** "Fix it" / `/fix`: the run's specialists apply the RCA's change in their repos. */
+export const useFixRun = (runId: string): UseMutationResult<RunSummary, Error, void> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request(`/api/runs/${encodeURIComponent(runId)}/fix`, runSummarySchema, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
+  });
+};
+
 /** `/mode manual|auto`: the run's next permission prompts follow it. */
 export const useChangeMode = (runId: string): UseMutationResult<RunSummary, Error, RunMode> => {
   const client = useQueryClient();

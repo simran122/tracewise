@@ -172,6 +172,18 @@ export class Run {
     this.rcaValue = rca;
   }
 
+  /** "Fix it" on a finished run whose RCA proposes changes. */
+  beginFix(): void {
+    if (!this.rcaValue) throw new ValidationError(`Run ${this.id} has no RCA to fix from`);
+    this.state = this.state.beginFix();
+  }
+
+  /** The fix phase is over; `rca` carries the merged fix reports. */
+  finishFix(rca: RcaReport): void {
+    this.state = this.state.finishFix();
+    this.rcaValue = rca;
+  }
+
   fail(reason: string): void {
     this.state = this.state.fail();
     this.failureValue = reason;

@@ -3,7 +3,7 @@ import { CONFIDENCE_LEVELS, ENVIRONMENT_KINDS } from "../constants.js";
 import { codeLocationSchema } from "./rca.js";
 
 export const SEVERITIES = ["sev1", "sev2", "sev3", "sev4"] as const;
-export const FIX_STATUSES = ["proposed", "applied", "none"] as const;
+export const FIX_STATUSES = ["proposed", "applied", "partial", "none"] as const;
 
 /** A past RCA found by fix memory: what broke, where, and how it was fixed. Links back to its run. */
 export const pastFixSchema = z.strictObject({

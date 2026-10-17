@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RUN_PHASES, SPECIALIST_NAMES } from "../constants.js";
+import { FIX_OUTCOMES } from "./fix.js";
 import { rcaReportSchema } from "./rca.js";
 
 /** Wire format of run events: stored in SQLite, streamed over SSE, rendered by the UI. One schema for all (DRY). */
@@ -10,6 +11,7 @@ export const runStatusSchema = z.enum([
   "triage",
   "repoInvestigation",
   "rcaSynthesis",
+  "fixing",
   "awaitingApproval",
   "awaitingUserReply",
   "pausedForUsageLimit",
@@ -91,6 +93,14 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("investigationCompleted"), summary: z.string() }),
   z.strictObject({ ...base, type: z.literal("investigationFailed"), reason: z.string() }),
   z.strictObject({ ...base, type: z.literal("rcaReady"), report: rcaReportSchema }),
+  z.strictObject({ ...base, type: z.literal("fixStarted"), specialist: z.enum(SPECIALIST_NAMES) }),
+  z.strictObject({
+    ...base,
+    type: z.literal("fixFinished"),
+    outcome: z.enum(FIX_OUTCOMES),
+    summary: z.string(),
+    filesChanged: z.number().int().min(0),
+  }),
   z.strictObject({ ...base, type: z.literal("runFailed"), reason: z.string() }),
   z.strictObject({
     ...base,

@@ -29,7 +29,7 @@ describe("slashOptions", () => {
   const names = (text: string): string[] => slashOptions(text).map((c) => c.name);
 
   it("lists every command for a bare slash and narrows by prefix while the name is typed", () => {
-    expect(names("/")).toEqual(["sandbox", "mode", "stop", "approve", "deny", "rca", "status"]);
+    expect(names("/")).toEqual(["sandbox", "mode", "stop", "approve", "deny", "fix", "rca", "status"]);
     expect(names("/st")).toEqual(["stop", "status"]);
     expect(names("/DE")).toEqual(["deny"]);
   });

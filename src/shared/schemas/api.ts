@@ -7,6 +7,7 @@ import {
   SPECIALIST_NAMES,
   TRIGGER_KINDS,
 } from "../constants.js";
+import { repoFixSchema } from "./fix.js";
 import { runBriefSchema } from "./brief.js";
 import { runStatusSchema } from "./events.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "./rca.js";
@@ -62,6 +63,8 @@ export const investigationDtoSchema = z.strictObject({
   sessionId: z.string().nullable(),
   findings: repoFindingsSchema.nullable(),
   failure: z.string().nullable(),
+  /** The latest fix applied in this repo (PLAN §10d). */
+  fix: repoFixSchema.nullable(),
 });
 
 export const runDetailSchema = runSummarySchema.extend({

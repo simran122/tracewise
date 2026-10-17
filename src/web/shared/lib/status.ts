@@ -17,6 +17,7 @@ export const RUN_STATUS: Readonly<Record<RunStatusDto, StatusMeta>> = {
   triage: { label: "Triage", tone: "run", active: true, needsYou: false },
   repoInvestigation: { label: "Investigating", tone: "run", active: true, needsYou: false },
   rcaSynthesis: { label: "Writing RCA", tone: "run", active: true, needsYou: false },
+  fixing: { label: "Fixing", tone: "run", active: true, needsYou: false },
   awaitingApproval: { label: "Needs approval", tone: "warn", active: false, needsYou: true },
   awaitingUserReply: { label: "Waiting for you", tone: "warn", active: false, needsYou: true },
   pausedForUsageLimit: { label: "Paused (usage limit)", tone: "warn", active: false, needsYou: false },

@@ -103,7 +103,8 @@ export const rcaReportSchema = z.strictObject({
   rootCause: codeLocationSchema,
   contributingFactors: z.array(text),
   fix: z.strictObject({
-    status: z.enum(["proposed", "applied", "none"]),
+    // partial: a fix was applied but something still fails (set by the fix phase, never by the RCA itself).
+    status: z.enum(["proposed", "applied", "partial", "none"]),
     changes: z.array(
       z.strictObject({ repoId: z.string().min(1), description: text, diff: z.string().optional() }),
     ),
