@@ -34,7 +34,6 @@ export const sampleShopProject: ProjectDto = {
       kind: "local",
       access: "readWrite",
       urls: [{ label: "Web app", url: "http://localhost:5173" }],
-      sites: [],
     },
   ],
 };

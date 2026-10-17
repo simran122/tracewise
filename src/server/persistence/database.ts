@@ -6,6 +6,7 @@ import { ValidationError } from "../core/errors.js";
 import { FIX_MEMORY_TABLE_SQL, indexExistingRuns } from "../memory/fix-memory.js";
 import { SKILLS_TABLES_SQL, SKILL_LISTINGS_SQL, SKILL_TREES_SQL } from "../skills/skill-catalog.js";
 import { migrateProjectUrls } from "./migrations/project-urls.js";
+import { dropEnvironmentSites } from "./migrations/drop-environment-sites.js";
 
 /** Ordered, append-only schema migrations. Never edit an applied one: add a new version. */
 type Migration =
@@ -201,6 +202,7 @@ const MIGRATIONS: readonly Migration[] = [
     version: 13,
     sql: SKILL_TREES_SQL,
   },
+  { version: 14, apply: dropEnvironmentSites },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

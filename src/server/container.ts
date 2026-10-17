@@ -16,7 +16,6 @@ import {
 import { GitHubSkillSource, type SkillSourceAdapter } from "./skills/github-skill-source.js";
 import { SkillCatalog, SqliteSourceCache } from "./skills/skill-catalog.js";
 import { FixApprovals } from "./data/fix-actions.js";
-import { LookOnlyTabs } from "./browser/look-only-tabs.js";
 import { SshKeyService } from "./ssh/ssh-keys.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
 import { type BrowserPolicy, ClaudeInChromePolicy, NO_BROWSER } from "./browser/browser-policy.js";
@@ -260,7 +259,6 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     clock,
   );
   const registry = new PermissionSessionRegistry();
-  const browserTabs = new LookOnlyTabs();
   const workspaces = new RunWorkspaces();
   // One database connection per source per run, closed when the run ends (see RunManager cleanups below).
   const connections = new RunConnections(clock);
@@ -306,7 +304,6 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     [
       (runId) => {
         registry.revokeRun(runId);
-        browserTabs.forgetRun(runId);
       },
       (runId) => {
         workspaces.release(runId);
@@ -329,6 +326,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     parts.catalog,
     parts.prompts,
     policy,
+    browser,
     events,
     clock,
     logger,
@@ -385,7 +383,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     approvals,
     approvalStore,
     events: eventLog,
-    gate: new PermissionGate(approvals, { catalog: dataTools, approvals: fixApprovals }, browserTabs),
+    gate: new PermissionGate(approvals, { catalog: dataTools, approvals: fixApprovals }),
     sessions: registry,
     lead,
     settings,

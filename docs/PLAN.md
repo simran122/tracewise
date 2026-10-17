@@ -8,11 +8,11 @@
 
 Read this block first in a new session; the detailed history follows under "Progress".
 
-**State:** everything is committed and pushed — `origin/main` = `b0d62c2`, working tree clean. Green at that commit:
+**State:** everything is committed and pushed — run `git log -1` for the latest commit; the working tree should be clean. Green at that commit:
 `npm run check` (typecheck, lint, **375** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
 OpenSSH / k3s containers, bundle budget) and `npm run e2e` (**16** Playwright tests, fake Claude CLI). The app runs as a
 launchd service at http://localhost:4317 (`npm run service:restart` after every change; logs in
-`~/.debug-agent/logs/server.log`). Database at migration **13**.
+`~/.debug-agent/logs/server.log`). Database at migration **14**.
 
 | Phase | Status |
 |-------|--------|
@@ -23,7 +23,7 @@ launchd service at http://localhost:4317 (`npm run service:restart` after every 
 | P4 Data sources (M1–M5) | ✅ done — M5's acceptance run is the same open item |
 | P4b Machines, fixes, skills (M1–M5) | ✅ done (diagnostics, Kubernetes, fix actions, code fixes + FixReport, skills + own SKILL.md upload) |
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
-| Browser: other sites (look only) per environment | ✅ done (§9.2 rule 3) |
+| Browser: any site on request (asks in Manual), Lead chat gets Chrome | ✅ done (§9.2 rule 3) |
 | **P4d Claude integration** | ⬜ **next** (below; your call, 2026-10-17) |
 | P5 Jira + Bitbucket | ⬜ after P4d (§16 row, §9.3 Jira hard rule, §10 Jira / Bitbucket, backlog E5) |
 | P6 Slack | ⬜ not started |
@@ -618,7 +618,7 @@ sequenceDiagram
 1. `RemoteAccessHandler`: deny `ssh`, `scp`, `sftp`, `rsync` (remote), `mosh`, `telnet`, `nc` to servers, `kubectl exec` — your Mac's SSH keys give root on servers, so agents must only reach servers through `dbg-data` → **deny**
 1. `JiraWriteBlockHandler`: any Jira write tool from a run → **deny** (writes only via approved `JiraActionExecutor`)
 2. `ProductionGuardHandler`: in production, deny browser interaction tools and non-GET network commands to prod hosts
-3. `BrowserScopeHandler`: browser navigation outside the project's Deployment URLs → deny. **Other sites (look only)** (your call, 2026-10-17): each environment also lists sites agents may open but never use (e.g. its Grafana, Sentry, Coroot UI). They open only in a named tab; that tab is then look-only (`LookOnlyTabs`, per run): clicks, typing, form input and scripts are refused in every mode, Auto included; opening an app URL in the tab clears it; back/forward in a tab that showed one keeps it look-only
+3. `BrowserScopeHandler`: the project's URLs for the environment open directly; other web pages ask; non-web addresses → deny. **Other sites** (your call, 2026-10-17, replacing a short-lived per-environment "look only" list): agents may open any web page you ask for or they need (docs, dashboards); the project's app URLs open directly, any other site asks you first in Manual mode and opens without asking in Auto. Only http/https (no `file:`, `chrome:`, `javascript:`). Using a page follows the environment's rules (local runs, dev/staging ask in Manual, production look-only). Your chat turns with the Lead get Chrome too, so "go to this site" works in chat. Migration 14 drops the saved `sites` lists.
 4. `PathScopeHandler`: file access outside the project's repos/worktree → deny
 5a. `WebQueryGuardHandler`: WebSearch queries containing known secret values, PII (emails, phone numbers, tokens), internal hostnames, or project URLs → **deny**, with a message telling the agent to search generic terms
 5b. `WebFetchDomainHandler`: WebFetch to a trusted documentation domain → allow; any other domain → human approval; URLs carrying query data that looks like secrets/PII → deny

@@ -371,10 +371,6 @@ test("new project: ids are generated from names, kept unique, and never typed", 
       .nth(index)
       .fill(url ?? "");
   }
-  // Another site the agents may look at only (e.g. the team's Grafana).
-  await page.getByRole("button", { name: "Add site" }).first().click();
-  await page.getByLabel("Label").nth(2).fill("Grafana");
-  await page.getByLabel("URL", { exact: true }).nth(2).fill("https://grafana.example.com/d/billing");
   await page.getByRole("tab", { name: "General" }).click();
 
   await page.getByRole("button", { name: "Save" }).click();
@@ -384,10 +380,6 @@ test("new project: ids are generated from names, kept unique, and never typed", 
   await page.getByRole("tab", { name: "Environments" }).click();
   await expect(page.getByLabel("Label").nth(1)).toHaveValue("Admin panel");
   await expect(page.getByLabel("URL", { exact: true }).nth(1)).toHaveValue("http://localhost:5173/admin");
-  await expect(page.getByText("Other sites (look only)").first()).toBeVisible();
-  await expect(page.getByLabel("URL", { exact: true }).nth(2)).toHaveValue(
-    "https://grafana.example.com/d/billing",
-  );
 });
 
 test("adds a data source; its secret is saved write-only and never comes back to the page", async ({

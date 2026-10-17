@@ -38,8 +38,6 @@ export const environmentSchema = z.strictObject({
   kind: environmentKindSchema,
   access: environmentAccessSchema,
   urls: z.array(appUrlSchema).default([]),
-  /** Other sites agents may look at in Chrome (e.g. this environment's Grafana or Sentry): never click or type there. */
-  sites: z.array(appUrlSchema).default([]),
 });
 
 export const projectSchema = z

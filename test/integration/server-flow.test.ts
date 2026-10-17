@@ -392,6 +392,8 @@ describe("chat with the Lead", () => {
 
     const leadTurn = launcher.launched.at(-1)?.args ?? [];
     expect(leadTurn).toEqual(expect.arrayContaining(["--agent", TRIAGE_AGENT_NAME, "--resume"]));
+    // You can ask the Lead to open a site: your chat turns get Chrome.
+    expect(leadTurn).toContain("--chrome");
 
     const messages = server.facade
       .eventsSince(run.id, 0)

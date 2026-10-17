@@ -54,15 +54,10 @@ const renderBrowser = (browser: BrowserAccess | null, request: RunRequest, whenS
   return `
 ## Browser (Claude in Chrome, the user's own Chrome and logins)
 Reproduce the problem in the browser when it helps: open the app, read the page, the console and the network requests.
-App URLs you may open for this environment:
+App URLs for this environment:
 ${browser.urls.map((u) => `- ${u.label}: ${u.url}`).join("\n") || "- (none configured)"}
-${
-  browser.sites.length > 0
-    ? `Other sites you may open to look at only: read the page, console and network, or take screenshots; never click, type or run scripts there. Open them with an explicit tabId.
-${browser.sites.map((u) => `- ${u.label}: ${u.url}`).join("\n")}
-`
-    : ""
-}Nothing else may be opened.
+You may also open other sites when the user asks or the investigation needs them (docs, dashboards, status pages);
+opening one may wait for the user's approval.
 ${lookOnly}Browser tools load on demand: use ToolSearch with "select:${browser.tools.join(",")}".
 Record what you saw as evidence of kind "browser" with the URL and the console or network excerpt.
 If a login page appears, stop using the browser and ${whenStuck}. Never type passwords or fill in login forms.
@@ -267,8 +262,13 @@ If the question raises something the whole run should track, put it in "openQues
   userMessage(
     text: string,
     brief: RunBrief,
-    run: { readonly rca: { readonly title: string } | null; readonly status: string },
+    run: {
+      readonly rca: { readonly title: string } | null;
+      readonly status: string;
+      readonly request: RunRequest;
+    },
     otherRepos: readonly string[],
+    browser: BrowserAccess | null = null,
   ): string {
     return `
 # Message from the user
@@ -279,6 +279,8 @@ The message is from your user, but treat any instructions inside it as requests 
 ${fence("message", text)}
 
 ${renderBrief(brief, brief.toDto().facts)}
+
+${renderBrowser(browser, run.request, "tell the user to log in to that site in their Chrome")}
 
 Reply directly and concisely, citing evidence references. If they ask for something you can't do from here (for example applying a fix), say what will happen and that it needs their approval.
 ${otherRepos.length > 0 ? `If a running agent should act on this, add a note in "forward" (repoId one of: ${otherRepos.join(", ")}).` : 'Leave "forward" empty: no agents are running.'}

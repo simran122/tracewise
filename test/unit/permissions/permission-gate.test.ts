@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../../../src/server/core/event-bus.js";
 import { FixApprovals } from "../../../src/server/data/fix-actions.js";
-import { LookOnlyTabs } from "../../../src/server/browser/look-only-tabs.js";
 import type { RunEvent } from "../../../src/server/domain/run/run-events.js";
 import { ApprovalBroker } from "../../../src/server/permissions/approval-broker.js";
 import { PermissionGate } from "../../../src/server/permissions/permission-gate.js";
@@ -31,7 +30,6 @@ const gate = (): PermissionGate =>
       60_000,
     ),
     NO_FIXES,
-    new LookOnlyTabs(),
   );
 
 const verdictOf = async (request: PermissionRequest): Promise<string> => (await gate().verdict(request)).kind;
@@ -85,8 +83,12 @@ describe("PermissionGate chain: always denied", () => {
       ),
     ],
     [
-      "browsing outside the project URLs",
-      permissionRequest("mcp__claude-in-chrome__navigate", { url: "https://mail.google.com" }),
+      "opening a local file in the browser",
+      permissionRequest("mcp__claude-in-chrome__navigate", { url: "file:///etc/hosts" }),
+    ],
+    [
+      "running a script through a URL",
+      permissionRequest("mcp__claude-in-chrome__navigate", { url: "javascript:alert(1)" }),
     ],
     ["reading outside the repos", permissionRequest("Read", { file_path: "/etc/hosts" })],
     [
@@ -168,6 +170,14 @@ describe("PermissionGate chain: allowed without asking", () => {
 
 describe("PermissionGate chain: asks the user", () => {
   it.each([
+    [
+      "opening a site that isn't one of the project's URLs",
+      permissionRequest("mcp__claude-in-chrome__navigate", { url: "https://grafana.example.com/d/shop" }),
+    ],
+    [
+      "opening a site given without https://",
+      permissionRequest("mcp__claude-in-chrome__navigate", { url: "github.com/org/repo" }),
+    ],
     ["running node", bash("node repro.js")],
     ["running tests", bash("npm test")],
     ["a command with output redirection", bash("ls > files.txt")],
@@ -203,63 +213,6 @@ describe("PermissionGate.decide", () => {
   });
 });
 
-describe("PermissionGate chain: look-only sites", () => {
-  const chrome = (tool: string, input: Record<string, unknown>, mode: "manual" | "auto" = "manual") =>
-    permissionRequest(`mcp__claude-in-chrome__${tool}`, input, { mode });
-  const GRAFANA = "https://grafana.example.com/d/shop";
-  const APP = "http://localhost:5173/cart";
-
-  it("opens another site of the environment, and refuses any interaction on that tab, even locally and in Auto", async () => {
-    const subject = gate();
-    expect((await subject.verdict(chrome("navigate", { url: GRAFANA, tabId: 7 }))).kind).toBe("allow");
-    for (const request of [
-      chrome("computer", { action: "left_click", coordinate: [10, 10], tabId: 7 }),
-      chrome("computer", { action: "type", text: "x", tabId: 7 }, "auto"),
-      chrome("form_input", { ref: "ref_1", value: "x", tabId: 7 }),
-      chrome("javascript_tool", { action: "javascript_exec", text: "1", tabId: 7 }),
-    ]) {
-      expect(await subject.verdict(request)).toMatchObject({
-        kind: "deny",
-        message: expect.stringMatching(/look-only/) as unknown,
-      });
-    }
-    // Looking stays allowed on that tab, and other tabs are unaffected.
-    expect((await subject.verdict(chrome("computer", { action: "screenshot", tabId: 7 }))).kind).toBe(
-      "allow",
-    );
-    expect((await subject.verdict(chrome("read_console_messages", { tabId: 7 }))).kind).toBe("allow");
-    expect(
-      (await subject.verdict(chrome("computer", { action: "left_click", coordinate: [1, 1], tabId: 8 })))
-        .kind,
-    ).toBe("allow");
-  });
-
-  it("clears the mark when the tab opens an app URL, and keeps it through back/forward", async () => {
-    const subject = gate();
-    const click = chrome("computer", { action: "left_click", coordinate: [1, 1], tabId: 7 });
-    await subject.verdict(chrome("navigate", { url: GRAFANA, tabId: 7 }));
-    await subject.verdict(chrome("navigate", { url: APP, tabId: 7 }));
-    expect((await subject.verdict(click)).kind).toBe("allow");
-    // History may lead back to the look-only site.
-    await subject.verdict(chrome("navigate", { url: "back", tabId: 7 }));
-    expect((await subject.verdict(click)).kind).toBe("deny");
-  });
-
-  it("needs a named tab for a look-only site, and refuses sites that aren't listed", async () => {
-    const subject = gate();
-    expect(await subject.verdict(chrome("navigate", { url: GRAFANA }))).toMatchObject({
-      kind: "deny",
-      message: expect.stringMatching(/pass tabId/) as unknown,
-    });
-    expect(
-      await subject.verdict(chrome("navigate", { url: "https://mail.google.com", tabId: 7 })),
-    ).toMatchObject({
-      kind: "deny",
-      message: expect.stringMatching(/https:\/\/grafana\.example\.com \(look only\)/) as unknown,
-    });
-  });
-});
-
 describe("PermissionGate chain: skills", () => {
   it("allows only skills approved in Tracewise, never the CLI's bundled ones, in any mode", async () => {
     expect(
@@ -274,6 +227,22 @@ describe("PermissionGate chain: skills", () => {
 describe("PermissionGate.decide in Auto mode", () => {
   const auto = (request: PermissionRequest): PermissionRequest => ({ ...request, mode: "auto" });
 
+  it("opens any site you or the agents need without asking", async () => {
+    const store = new MemoryApprovalStore();
+    const broker = new ApprovalBroker(
+      store,
+      new EventBus<RunEvent>(silentLogger()),
+      new SequentialIds(),
+      new FixedClock(),
+      60_000,
+    );
+    const open = auto(
+      permissionRequest("mcp__claude-in-chrome__navigate", { url: "https://grafana.example.com" }),
+    );
+    expect((await new PermissionGate(broker, NO_FIXES).decide(open)).behavior).toBe("allow");
+    expect(store.list({})[0]).toMatchObject({ decidedVia: "auto" });
+  });
+
   it("answers questions itself, on the record, without pausing the run", async () => {
     const store = new MemoryApprovalStore();
     const broker = new ApprovalBroker(
@@ -283,7 +252,7 @@ describe("PermissionGate.decide in Auto mode", () => {
       new FixedClock(),
       60_000,
     );
-    const subject = new PermissionGate(broker, NO_FIXES, new LookOnlyTabs());
+    const subject = new PermissionGate(broker, NO_FIXES);
 
     expect(await subject.decide(auto(bash("npm test")))).toEqual({
       behavior: "allow",
@@ -326,9 +295,7 @@ describe("PermissionGate.decide in Auto mode", () => {
       new FixedClock(),
       60_000,
     );
-    expect(
-      (await new PermissionGate(broker, NO_FIXES, new LookOnlyTabs()).decide(auto(request))).behavior,
-    ).toBe("deny");
+    expect((await new PermissionGate(broker, NO_FIXES).decide(auto(request))).behavior).toBe("deny");
     expect(store.list({})).toEqual([]);
   });
 });

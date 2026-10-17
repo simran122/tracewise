@@ -11,6 +11,7 @@ import type { Clock } from "../core/system.js";
 import { AgentMessageSent, type Participant, type RunEvent } from "../domain/run/run-events.js";
 import type { Run } from "../domain/run/run.js";
 import type { SessionPolicy } from "../orchestrator/session-policy.js";
+import type { BrowserPolicy } from "../browser/browser-policy.js";
 import type { StructuredSessionExecutor } from "../orchestrator/structured-session.js";
 import type { SessionPermissionContext } from "../permissions/permission-sessions.js";
 
@@ -77,6 +78,8 @@ export class LeadChannel {
     private readonly catalog: AgentCatalog,
     private readonly prompts: PhasePromptFactory,
     private readonly policy: SessionPolicy,
+    /** Chrome for your chat turns with the Lead ("go to this site"); agents' questions don't get it. */
+    private readonly browser: BrowserPolicy,
     private readonly events: EventPublisher<RunEvent>,
     private readonly clock: Clock,
     private readonly logger: Logger,
@@ -126,12 +129,13 @@ export class LeadChannel {
       return "This run has no Lead session to talk to (it ended before triage finished).";
     const you: Participant = { role: "user", agent: "you", repoId: null };
     const otherRepos = live ? run.investigations.map((inv) => inv.repoId) : [];
+    const browser = this.browser.access(run.request, LEAD_SOURCE);
     return this.enqueue(run.id, () =>
       this.consult(
         run,
         signal,
         you,
-        this.prompts.userMessage(text, brief, run, otherRepos),
+        this.prompts.userMessage(text, brief, run, otherRepos, browser),
         otherRepos,
         text,
         USER_FALLBACK,
@@ -187,6 +191,7 @@ export class LeadChannel {
     const builder = new ClaudeCommandBuilder(request.project.primaryRepo.localPath, prompt, request.model)
       .asAgent(TRIAGE_AGENT_NAME, this.catalog.definitions(request.model))
       .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
+      .useBrowser(from.role === "user" ? (this.browser.access(request, LEAD_SOURCE)?.tools ?? null) : null)
       .resume(sessionId);
 
     const validator = leadAnswerSchema.superRefine((answer, ctx) => {

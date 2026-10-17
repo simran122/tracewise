@@ -10,7 +10,6 @@ const everywhere = new Project({
     kind,
     access: "readWrite" as const,
     urls: [{ label: "Web app", url: `https://${kind}.shop.example.com` }],
-    sites: [{ label: "Grafana", url: `https://grafana.example.com/${kind}` }],
   })),
 });
 

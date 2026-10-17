@@ -2,7 +2,6 @@ import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { errorMessage } from "../core/errors.js";
 import { type FixActionCatalog, previewText } from "../data/fix-actions.js";
-import type { LookOnlyTabs } from "../browser/look-only-tabs.js";
 import { CommandAnalyzer } from "./command-analyzer.js";
 import {
   type PermissionRequest,
@@ -186,58 +185,34 @@ export class ProductionGuardHandler extends PermissionHandler {
   }
 }
 
+/** Only real web pages: no file:, chrome:, javascript:, data: or other schemes. */
+const WEB_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
+
 /**
- * 6. The browser may open the project's app URLs for the run's environment, and its "other sites" to look at only
- * (Grafana, Sentry, …): on a tab showing one of those, clicking, typing and scripts are refused in every mode.
+ * 6. The browser opens the project's app URLs for the run's environment directly. Any other web page is a question
+ * for you (Manual asks, Auto doesn't): you may ask the Lead to visit a site, and agents may need docs or dashboards.
+ * Using a page (click, type, scripts) follows the environment's rules either way; production stays look-only.
  */
 export class BrowserScopeHandler extends PermissionHandler {
-  constructor(private readonly tabs: LookOnlyTabs) {
-    super();
-  }
-
   protected evaluate(request: PermissionRequest): Verdict | null {
-    const tabId = request.input["tabId"];
-    const tab = typeof tabId === "number" ? tabId : null;
-    if (request.toolName === "mcp__claude-in-chrome__navigate") return this.navigate(request, tab);
-    if (tab !== null && isBrowserInteraction(request) && this.tabs.isLookOnly(request.runId, tab)) {
-      return deny(
-        "Blocked: this tab shows a look-only site. Read the page, console and network, or take a screenshot; " +
-          "don't click, type or run scripts there.",
-      );
-    }
-    return null;
-  }
-
-  private navigate(request: PermissionRequest, tab: number | null): Verdict | null {
+    if (request.toolName !== "mcp__claude-in-chrome__navigate") return null;
     const url = stringInput(request, "url") ?? "";
-    const { allowedOrigins, lookOnlyOrigins, kind } = request.environment;
-    if (/^(back|forward)$/i.test(url)) {
-      if (tab !== null) this.tabs.movedInHistory(request.runId, tab);
-      return null;
-    }
-    let origin: string;
+    if (/^(back|forward)$/i.test(url)) return null;
+    let parsed: URL;
     try {
-      origin = new URL(url).origin;
+      // The tool adds https:// when it's missing; so does this check.
+      parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`);
     } catch {
       return deny(`Blocked: "${url}" is not a valid URL.`);
     }
-    if (allowedOrigins.includes(origin)) {
-      if (tab !== null) this.tabs.opened(request.runId, tab, false);
-      return null;
+    if (!WEB_PROTOCOLS.has(parsed.protocol)) {
+      return deny(
+        `Blocked: the browser opens web pages only (http and https), not ${parsed.protocol} addresses.`,
+      );
     }
-    if (lookOnlyOrigins.includes(origin)) {
-      // The mark follows the tab, so a look-only site opens only in a tab named by id.
-      if (tab === null) {
-        return deny(
-          "Open look-only sites in a tab you name: pass tabId (from tabs_context_mcp or tabs_create_mcp).",
-        );
-      }
-      this.tabs.opened(request.runId, tab, true);
-      return null;
-    }
-    const allowed = [...allowedOrigins, ...lookOnlyOrigins.map((o) => `${o} (look only)`)];
-    return deny(
-      `Blocked: the browser may only open this project's ${kind} URLs (${allowed.join(", ") || "none configured"}).`,
+    if (request.environment.allowedOrigins.includes(parsed.origin)) return null;
+    return ask(
+      `Open ${parsed.origin} in Chrome (not one of this project's ${request.environment.kind} URLs).`,
     );
   }
 }

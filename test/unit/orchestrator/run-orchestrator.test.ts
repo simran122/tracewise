@@ -101,12 +101,7 @@ describe("RunOrchestrator", () => {
     const withUrls = new Project({
       ...sampleProject().toDto(),
       environments: [
-        {
-          kind: "local",
-          access: "readWrite",
-          urls: [{ label: "Web app", url: "http://localhost:5180" }],
-          sites: [{ label: "Grafana", url: "https://grafana.example.com/d/shop" }],
-        },
+        { kind: "local", access: "readWrite", urls: [{ label: "Web app", url: "http://localhost:5180" }] },
       ],
     });
     const { runner, execute } = setup(happyScript, 2, 0, new ClaudeInChromePolicy(() => true));
@@ -122,7 +117,6 @@ describe("RunOrchestrator", () => {
       expect(spec?.agents[spec.agent ?? ""]?.tools).toEqual(expect.arrayContaining([...CHROME_TOOLS]));
       expect(spec?.prompt).toContain("## Browser (Claude in Chrome");
       expect(spec?.prompt).toContain("- Web app: http://localhost:5180");
-      expect(spec?.prompt).toMatch(/look at only[\s\S]*- Grafana: https:\/\/grafana\.example\.com\/d\/shop/);
       expect(spec?.prompt).toContain("Never type passwords");
     }
     expect(backend?.chrome).toBe(false);
