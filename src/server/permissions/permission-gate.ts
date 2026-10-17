@@ -1,7 +1,9 @@
+import type { FixActionCatalog, FixApprovals } from "../data/fix-actions.js";
 import type { ApprovalBroker } from "./approval-broker.js";
 import {
   BrowserScopeHandler,
   DangerousCommandHandler,
+  FixActionHandler,
   JiraWriteBlockHandler,
   PathScopeHandler,
   ProductionGuardHandler,
@@ -21,6 +23,12 @@ export type PromptToolDecision =
   | { readonly behavior: "allow"; readonly updatedInput: Readonly<Record<string, unknown>> }
   | { readonly behavior: "deny"; readonly message: string };
 
+/** Fix actions: which tools they are, and where an approved call is handed to the data tool service. */
+export interface FixActionGate {
+  readonly catalog: FixActionCatalog;
+  readonly approvals: FixApprovals;
+}
+
 /**
  * Proxy in front of tool execution: every permission prompt from a session passes the chain;
  * "ask" verdicts become approvals the user decides in the dashboard or Slack.
@@ -28,11 +36,15 @@ export type PromptToolDecision =
 export class PermissionGate {
   private readonly chain: PermissionHandler;
 
-  constructor(private readonly approvals: ApprovalBroker) {
+  constructor(
+    private readonly approvals: ApprovalBroker,
+    private readonly fixes: FixActionGate,
+  ) {
     const handlers: PermissionHandler[] = [
       new SecretAccessHandler(),
       new RemoteAccessHandler(),
       new JiraWriteBlockHandler(),
+      new FixActionHandler(fixes.catalog),
       new ProductionGuardHandler(),
       new BrowserScopeHandler(),
       new PathScopeHandler(),
@@ -66,6 +78,12 @@ export class PermissionGate {
       input: request.input,
       reason: verdict.reason,
     });
+    if (resolution.outcome === "approved" && this.fixes.catalog.isFixAction(request.toolName)) {
+      this.fixes.approvals.grant(request.runId, request.toolName, request.input, {
+        approvalId: resolution.approvalId,
+        via: resolution.via,
+      });
+    }
     return resolution.outcome === "approved"
       ? { behavior: "allow", updatedInput: request.input }
       : {

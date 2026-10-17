@@ -26,6 +26,7 @@ import {
   NEEDS,
   dockerSince,
 } from "./server-diagnostics.js";
+import { FIX_ACTIONS, FIX_NAMES, resolveFix } from "./server-fixes.js";
 
 const READY_TIMEOUT_MS = 10_000;
 const COMMAND_TIMEOUT_MS = 20_000;
@@ -35,6 +36,8 @@ interface CommandOutput {
   readonly output: string;
   /** Cut at the byte cap or the timeout. */
   readonly truncated: boolean;
+  /** Null when the server didn't report one (cut off, or killed by a signal). */
+  readonly exitCode: number | null;
 }
 
 /** One SSH connection that can only run commands built by remote-log-commands (no shell, no agent text). */
@@ -60,6 +63,7 @@ const exec = (client: SshClient, command: RemoteCommand): Promise<CommandOutput>
       const chunks: Buffer[] = [];
       let size = 0;
       let truncated = false;
+      let exitCode: number | null = null;
       const stop = (): void => {
         truncated = true;
         stream.close();
@@ -73,9 +77,16 @@ const exec = (client: SshClient, command: RemoteCommand): Promise<CommandOutput>
       };
       stream.on("data", take);
       stream.stderr.on("data", take);
+      stream.on("exit", (code: number | null) => {
+        exitCode = code;
+      });
       stream.on("close", () => {
         clearTimeout(timer);
-        resolve({ output: Buffer.concat(chunks).subarray(0, MAX_OUTPUT_BYTES).toString("utf8"), truncated });
+        resolve({
+          output: Buffer.concat(chunks).subarray(0, MAX_OUTPUT_BYTES).toString("utf8"),
+          truncated,
+          exitCode,
+        });
       });
     });
   });
@@ -116,8 +127,24 @@ const findTarget = (shell: ServerShell, id: string): LogTarget => {
   return target;
 };
 
+/** One diagnostic, read into what the agent gets. `value` was validated by the caller. */
+const runCheck = async (
+  shell: ServerShell,
+  name: CheckName,
+  value: string,
+): Promise<{ readonly result: unknown; readonly truncated?: true }> => {
+  const check: DiagnosticCheck = DIAGNOSTIC_CHECKS[name];
+  const output = await shell.run(check.build(value));
+  return { result: check.read(output.output), ...(output.truncated ? { truncated: true } : {}) };
+};
+
+/** Fix action output kept for the agent: the end, where errors are. */
+const FIX_OUTPUT_LINES = 60;
+
 /** The checks agents can run, one line each, from the catalog (so the description can't drift from it). */
 const CHECK_LIST = CHECK_NAMES.map((name) => `- ${name}: ${DIAGNOSTIC_CHECKS[name].summary}`).join("\n");
+
+const FIX_LIST = FIX_NAMES.map((name) => `- ${name}: ${FIX_ACTIONS[name].summary}`).join("\n");
 
 const TOOLS: readonly SourceToolSpec<ServerShell>[] = [
   sourceTool<ServerShell>({
@@ -158,20 +185,53 @@ const TOOLS: readonly SourceToolSpec<ServerShell>[] = [
         .describe("For docker_events: 'now-1h' or an ISO time with a zone"),
     }),
     run: async (shell, args) => {
-      const check: DiagnosticCheck = DIAGNOSTIC_CHECKS[args["check"] as CheckName];
+      const name = args["check"] as CheckName;
+      const check: DiagnosticCheck = DIAGNOSTIC_CHECKS[name];
       let value = "";
       if (check.needs !== null) {
         const given = check.needs === "since" ? args["since"] : args["target"];
         const need = NEEDS[check.needs];
         value = typeof given === "string" ? (check.needs === "since" ? dockerSince(given) : given) : "";
-        if (!need.pattern.test(value)) throw new Error(`${String(args["check"])} needs ${need.hint}.`);
+        if (!need.pattern.test(value)) throw new Error(`${name} needs ${need.hint}.`);
       }
-      const result = await shell.run(check.build(value));
+      return { check: name, server: shell.login, ...(await runCheck(shell, name, value)) };
+    },
+  }),
+  sourceTool<ServerShell>({
+    name: "server_fix",
+    description:
+      "Runs one fix action on a server: local, dev and staging only, never production. The user approves each " +
+      "call after seeing the exact command; the action's check runs before and after. Diagnose first.\n" +
+      FIX_LIST,
+    input: z.object({
+      action: z.enum(FIX_NAMES),
+      target: z
+        .string()
+        .min(1)
+        .max(260)
+        .optional()
+        .describe("A container, systemd unit or PM2 app, for the actions that need one"),
+      pid: z.number().int().optional().describe("For stop_process and kill_process: from top_processes"),
+      days: z.number().int().min(1).max(90).optional().describe("For vacuum_journal: days of journal to keep"),
+    }),
+    preview: (args) => {
+      const { fix, value } = resolveFix(args);
+      return { action: fix.label(value), command: fix.build(value), undo: fix.undo };
+    },
+    run: async (shell, args) => {
+      const { fix, value } = resolveFix(args);
+      const before = await runCheck(shell, fix.check, value);
+      const done = await shell.run(fix.build(value));
+      const after = await runCheck(shell, fix.check, value);
       return {
-        check: args["check"],
+        action: args["action"],
         server: shell.login,
-        result: check.read(result.output),
-        ...(result.truncated ? { truncated: true } : {}),
+        ok: done.exitCode === 0,
+        exitCode: done.exitCode,
+        output: lines(done.output).slice(-FIX_OUTPUT_LINES),
+        check: fix.check,
+        before: before.result,
+        after: after.result,
       };
     },
   }),

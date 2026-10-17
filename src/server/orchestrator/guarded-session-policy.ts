@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import type { ClaudeCommandBuilder } from "../claude/session-spec.js";
+import { dataToolName } from "../data/data-tools.js";
 import { environmentProfile } from "../environment/environment-profile.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import {
@@ -23,8 +24,10 @@ export interface GuardedPolicyOptions {
   readonly dataBridge: BridgeLaunch;
   /** Base URL of the server's internal endpoints. */
   readonly internalUrl: string;
-  /** Names of the server's data tools, granted to every agent (read-only by construction). */
+  /** Names of the server's data tools, granted to every agent. */
   readonly dataTools: () => readonly string[];
+  /** The ones that run without asking: all but fix actions, which go through the permission chain each time. */
+  readonly readOnlyDataTools: () => readonly string[];
   /** URL of the server's internal permission endpoint. */
   readonly permissionUrl: string;
   readonly trustedDocDomains: readonly string[];
@@ -38,7 +41,6 @@ export const ASK_LEAD_TOOL = `mcp__${BRIDGE_SERVER}__ask_lead`;
 export const CHECK_MESSAGES_TOOL = `mcp__${BRIDGE_SERVER}__check_lead_messages`;
 const LEAD_TOOLS = [ASK_LEAD_TOOL, CHECK_MESSAGES_TOOL] as const;
 const DATA_SERVER = "dbg-data";
-export const dataToolName = (tool: string): string => `mcp__${DATA_SERVER}__${tool}`;
 
 /**
  * Per-run private folder (0700) for session MCP configs. Paths stay short: macOS limits socket paths,
@@ -110,6 +112,7 @@ export class GuardedSessionPolicy implements SessionPolicy {
       },
     });
     const dataTools = this.options.dataTools().map(dataToolName);
+    const readOnlyDataTools = this.options.readOnlyDataTools().map(dataToolName);
 
     const isSpecialist = source.phase === "repoInvestigation";
     return builder
@@ -117,7 +120,7 @@ export class GuardedSessionPolicy implements SessionPolicy {
       .grantTools(dataTools)
       .permissions({
         mode: "manual",
-        allowedTools: isSpecialist ? [...LEAD_TOOLS, ...dataTools] : dataTools,
+        allowedTools: isSpecialist ? [...LEAD_TOOLS, ...readOnlyDataTools] : readOnlyDataTools,
         disallowedTools: ALWAYS_DENIED_TOOLS,
         prompts: "host",
         promptTool: APPROVE_TOOL,

@@ -6,23 +6,40 @@ import type { PastFixLookup } from "../memory/fix-memory.js";
 import type { DataSourceService } from "./data-source-service.js";
 import { Redactor } from "./redactor.js";
 import type { StoredDataSource } from "../persistence/data-source-store.js";
+import type { AuditEntry } from "../persistence/stores.js";
+import { type FixActionCatalog, type FixApprovals, type FixPreview, previewText } from "./fix-actions.js";
 
-export interface DataToolContext {
+/** The run a data tool call belongs to (from the session token). */
+export interface DataToolScope {
   readonly runId: string;
   readonly projectId: string;
   readonly environment: EnvironmentKind;
+}
+
+export interface DataToolContext extends DataToolScope {
   /** This run's sources only (its project, its environment). */
   readonly sources: readonly StoredDataSource[];
   /** Server-side secrets lookup for connectors. */
   readonly secretsFor: (source: StoredDataSource) => Promise<Readonly<Record<string, string>>>;
 }
 
-/** One read-only tool agents can call through `dbg-data` (Strategy; connectors add their own). */
+/** One tool agents can call through `dbg-data` (Strategy; connectors add their own). Read-only unless it has a preview. */
 export interface DataTool {
   readonly name: string;
   readonly description: string;
   readonly input: z.ZodType;
+  /** Only fix actions have one: what the user approves (gets parsed arguments; throws when they make no action). */
+  readonly preview?: (args: unknown) => FixPreview;
   run(args: unknown, context: DataToolContext): Promise<string>;
+}
+
+const DATA_SERVER = "dbg-data";
+/** The name a data tool has in Claude Code: `mcp__dbg-data__<tool>`. */
+export const dataToolName = (tool: string): string => `mcp__${DATA_SERVER}__${tool}`;
+const DATA_TOOL_PREFIX = dataToolName("");
+
+export interface AuditTrail {
+  record(entry: AuditEntry): void;
 }
 
 export interface DataToolDescriptor {
@@ -61,18 +78,47 @@ export const dataSourcesListTool: DataTool = {
 
 const MAX_RESULT_CHARS = 20_000;
 
+/** Fix action results kept in the audit log (the redacted text the agent got). */
+const MAX_AUDIT_CHARS = 4000;
+
 /**
  * Registry + executor for data tools. Every call is scoped to the session's run, validated with the tool's zod
- * schema, size-capped, and scrubbed by the Redactor before it leaves the server.
+ * schema, size-capped, and scrubbed by the Redactor before it leaves the server. Fix actions additionally need
+ * the user's approval of exactly that call, never run in production, and are written to the audit log.
  */
-export class DataToolService {
+export class DataToolService implements FixActionCatalog {
   private readonly tools: ReadonlyMap<string, DataTool>;
 
   constructor(
     tools: readonly DataTool[],
     private readonly sources: DataSourceService,
+    private readonly fixes: FixApprovals,
+    private readonly audit: AuditTrail,
   ) {
     this.tools = new Map(tools.map((tool) => [tool.name, tool]));
+  }
+
+  /** Tools agents may call without asking: every data tool except fix actions. */
+  readOnlyNames(): string[] {
+    return [...this.tools.values()].filter((tool) => !tool.preview).map((tool) => tool.name);
+  }
+
+  isFixAction(toolName: string): boolean {
+    return Boolean(this.fixTool(toolName));
+  }
+
+  preview(toolName: string, input: Readonly<Record<string, unknown>>): FixPreview {
+    const tool = this.fixTool(toolName);
+    if (!tool?.preview) throw new Error(`${toolName} isn't a fix action.`);
+    const parsed = tool.input.safeParse(input);
+    if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.message}`);
+    return tool.preview(parsed.data);
+  }
+
+  private fixTool(toolName: string): DataTool | null {
+    if (!toolName.startsWith(DATA_TOOL_PREFIX)) return null;
+    const tool = this.tools.get(toolName.slice(DATA_TOOL_PREFIX.length));
+    return tool?.preview ? tool : null;
   }
 
   describe(): DataToolDescriptor[] {
@@ -86,13 +132,41 @@ export class DataToolService {
   async call(
     name: string,
     args: unknown,
-    scope: { readonly runId: string; readonly projectId: string; readonly environment: EnvironmentKind },
+    scope: DataToolScope,
   ): Promise<DataToolResult> {
     const tool = this.tools.get(name);
     if (!tool) return { text: `Unknown data tool "${name}".`, isError: true };
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) return { text: `Invalid arguments: ${parsed.error.message}`, isError: true };
+    if (!tool.preview) return this.run(tool, parsed.data, scope);
 
+    if (scope.environment === "production") {
+      return { text: "Production is read-only: put this fix in the RCA for the user to apply.", isError: true };
+    }
+    const approval = this.fixes.take(scope.runId, dataToolName(name), args ?? {});
+    if (!approval) {
+      return { text: "This fix action wasn't approved. Each one runs only after the user approves it.", isError: true };
+    }
+    const result = await this.run(tool, parsed.data, scope);
+    this.audit.record({
+      actor: approval.via,
+      command: `fix:${name}`,
+      payload: {
+        runId: scope.runId,
+        approvalId: approval.approvalId,
+        approved: previewText(tool.preview(parsed.data)),
+        result: result.text.slice(0, MAX_AUDIT_CHARS),
+      },
+      outcome: result.isError ? "error" : "ok",
+    });
+    return result;
+  }
+
+  private async run(
+    tool: DataTool,
+    args: unknown,
+    scope: DataToolScope,
+  ): Promise<DataToolResult> {
     const sources = this.sources.forEnvironment(scope.projectId, scope.environment);
     const context: DataToolContext = { ...scope, sources, secretsFor: (s) => this.sources.secretsFor(s) };
     const redactor = new Redactor(
@@ -101,7 +175,7 @@ export class DataToolService {
       ),
     );
     try {
-      const text = await tool.run(parsed.data, context);
+      const text = await tool.run(args, context);
       const capped =
         text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(truncated)` : text;
       return { text: redactor.redact(capped), isError: false };

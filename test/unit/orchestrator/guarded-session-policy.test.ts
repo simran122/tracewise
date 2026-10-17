@@ -22,7 +22,8 @@ describe("GuardedSessionPolicy", () => {
     approvalTimeoutMs: 1000,
     dataBridge: { command: "/usr/bin/node", args: ["data-bridge.js"] },
     internalUrl: "http://127.0.0.1:4317",
-    dataTools: () => ["data_sources_list"],
+    dataTools: () => ["data_sources_list", "server_fix"],
+    readOnlyDataTools: () => ["data_sources_list"],
   });
   const run = new Run("run-1", sampleRequest(), new Date());
 
@@ -56,6 +57,8 @@ describe("GuardedSessionPolicy", () => {
       DBG_SESSION_TOKEN: token,
     });
     expect(valueAfter(process.args, "--allowedTools")).toContain("mcp__dbg-data__data_sources_list");
+    // Fix actions are never pre-approved: each call goes through the permission chain.
+    expect(process.args).not.toContain("mcp__dbg-data__server_fix");
     expect(registry.resolve(token)).toMatchObject({
       runId: "run-1",
       projectId: "sample-shop",

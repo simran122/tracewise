@@ -1,10 +1,13 @@
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
+import { errorMessage } from "../core/errors.js";
+import { type FixActionCatalog, previewText } from "../data/fix-actions.js";
 import { CommandAnalyzer } from "./command-analyzer.js";
 import {
   type PermissionRequest,
   PermissionHandler,
   type Verdict,
+  ask,
   deny,
   isBash,
   stringInput,
@@ -129,6 +132,31 @@ export class JiraWriteBlockHandler extends PermissionHandler {
   }
 }
 
+/**
+ * 4. Fix actions change a machine: never in production or in investigation runs. Everywhere else each one asks,
+ * in every mode, showing the exact command and how to undo it.
+ */
+export class FixActionHandler extends PermissionHandler {
+  constructor(private readonly fixes: FixActionCatalog) {
+    super();
+  }
+
+  protected evaluate(request: PermissionRequest): Verdict | null {
+    if (!this.fixes.isFixAction(request.toolName)) return null;
+    if (!request.environment.allowsMachineFixes) {
+      return deny(`Blocked: ${request.environment.kind} is read-only. Put this fix in the RCA for the user to apply.`);
+    }
+    if (request.mode === "investigate") {
+      return deny("This run is investigation-only: put this fix in the RCA instead of running it.");
+    }
+    try {
+      return ask(previewText(this.fixes.preview(request.toolName, request.input)));
+    } catch (error: unknown) {
+      return deny(errorMessage(error));
+    }
+  }
+}
+
 const BROWSER_INTERACTION_TOOLS = new Set([
   "mcp__claude-in-chrome__form_input",
   "mcp__claude-in-chrome__javascript_tool",
@@ -145,7 +173,7 @@ export const isBrowserInteraction = (request: PermissionRequest): boolean => {
   return !READ_ONLY_COMPUTER_ACTIONS.has(action);
 };
 
-/** 4. Production is read-only: no browser interaction there. */
+/** 5. Production is read-only: no browser interaction there. */
 export class ProductionGuardHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (request.environment.kind !== "production") return null;
@@ -158,7 +186,7 @@ export class ProductionGuardHandler extends PermissionHandler {
   }
 }
 
-/** 5. The browser may only open the project's own URLs for the run's environment. */
+/** 6. The browser may only open the project's own URLs for the run's environment. */
 export class BrowserScopeHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (request.toolName !== "mcp__claude-in-chrome__navigate") return null;
@@ -178,7 +206,7 @@ export class BrowserScopeHandler extends PermissionHandler {
   }
 }
 
-/** 6. File tools stay inside the project's repos. */
+/** 7. File tools stay inside the project's repos. */
 export class PathScopeHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     const paths = toolPaths(request).map((path) => resolve(path));
@@ -255,7 +283,7 @@ const DANGEROUS: readonly {
   },
 ];
 
-/** 7. Destructive commands are denied in every mode; machine changes go through the remediation catalog. */
+/** 8. Destructive commands are denied in every mode; machine changes go through the remediation catalog. */
 export class DangerousCommandHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (!isBash(request)) return null;

@@ -31,8 +31,10 @@ export interface ApprovalRequestInput {
 }
 
 export interface Resolution {
+  readonly approvalId: string;
   readonly outcome: ApprovalOutcome;
   readonly note: string | null;
+  readonly via: DecisionChannel;
 }
 
 interface Pending {
@@ -130,7 +132,7 @@ export class ApprovalBroker {
         note,
       ),
     );
-    entry.resolve({ outcome, note });
+    entry.resolve({ approvalId, outcome, note, via });
     return snapshot;
   }
 }

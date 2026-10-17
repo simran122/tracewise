@@ -5,10 +5,10 @@ import { sourceTool } from "./connector.js";
 import type { ConnectionTestResult, Connector, SourceToolSpec } from "./connector.js";
 
 /**
- * Kubernetes, read-only (PLAN §10d). The kubeconfig lives in the Keychain and only ever in this process's memory.
- * Agents read pods, events, a describe-style summary, logs, rollout history, usage, HPAs and nodes. Nothing here
- * writes, `Secret` objects are never read, ConfigMap contents are never read, and env values and exec-probe commands
- * are dropped (they're where passwords live). A `view` role is all it needs; Test connection warns about more.
+ * Kubernetes (PLAN §10d). The kubeconfig lives in the Keychain and only ever in this process's memory. Agents read
+ * pods, events, a describe-style summary, logs, rollout history, usage, HPAs and nodes: `Secret` objects and
+ * ConfigMap contents are never read, and env values and exec-probe commands are dropped (they're where passwords
+ * live). The one writing tool, `k8s_fix`, is a fix action: approved per call, never in production.
  */
 
 const CALL_TIMEOUT_MS = 20_000;
@@ -27,7 +27,11 @@ interface Kube {
   readonly authorization: k8s.AuthorizationV1Api;
   readonly version: k8s.VersionApi;
   readonly metrics: k8s.Metrics;
+  /** Request options for fix actions' patches (Content-Type per patch kind). */
+  readonly patch: { readonly merge: PatchOptions; readonly json: PatchOptions };
 }
+
+type PatchOptions = ReturnType<typeof k8s.setHeaderOptions>;
 
 /** Every API call gets a deadline: an unreachable cluster must not hang a run. */
 const timed = <T>(call: Promise<T>): Promise<T> =>
@@ -239,6 +243,23 @@ const DESCRIBE: Readonly<Record<string, (kube: Kube, name: string, namespace: st
     node: async (kube, n) => nodeRow(await timed(kube.core.readNode({ name: n })), null),
   };
 
+const REVISION = "deployment.kubernetes.io/revision";
+const revisionOf = (o: { readonly metadata?: k8s.V1ObjectMeta }): number =>
+  Number(o.metadata?.annotations?.[REVISION] ?? 0);
+
+/** A deployment's ReplicaSets, newest revision first (what `kubectl rollout history` reads). */
+const revisions = async (kube: Kube, d: k8s.V1Deployment): Promise<k8s.V1ReplicaSet[]> => {
+  const selector = Object.entries(d.spec?.selector.matchLabels ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join(",");
+  const sets = await timed(
+    kube.apps.listNamespacedReplicaSet({ namespace: d.metadata?.namespace ?? "", labelSelector: selector }),
+  );
+  return sets.items
+    .filter((rs) => (rs.metadata?.ownerReferences ?? []).some((o) => o.uid === d.metadata?.uid))
+    .sort((a, b) => revisionOf(b) - revisionOf(a));
+};
+
 const hpaRow = (h: k8s.V2HorizontalPodAutoscaler) => ({
   name: h.metadata?.name ?? "",
   target: `${h.spec.scaleTargetRef.kind}/${h.spec.scaleTargetRef.name}`,
@@ -265,6 +286,161 @@ const nodeRow = (node: k8s.V1Node, usage: k8s.Usage | null) => {
     os: node.status?.nodeInfo?.osImage ?? null,
   };
 };
+
+// ---------------------------------------------------------------- fix actions (local, dev, staging; each approved)
+
+const ROLLOUT_WAIT_MS = 90_000;
+const POLL_MS = 2000;
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+const rolloutState = (d: k8s.V1Deployment) => {
+  const wanted = d.spec?.replicas ?? 0;
+  const status = d.status ?? {};
+  return {
+    revision: revisionOf(d),
+    replicas: wanted,
+    updated: status.updatedReplicas ?? 0,
+    ready: status.readyReplicas ?? 0,
+    // Old pods still counted while they shut down.
+    total: status.replicas ?? 0,
+    done:
+      (status.observedGeneration ?? 0) >= (d.metadata?.generation ?? 0) &&
+      (status.updatedReplicas ?? 0) === wanted &&
+      (status.readyReplicas ?? 0) === wanted &&
+      (status.replicas ?? 0) === wanted,
+  };
+};
+
+/** Polls until the rollout finishes or the wait runs out (then `done: false`: check k8s_pods). */
+const waitForRollout = async (kube: Kube, name: string, namespace: string) => {
+  const until = Date.now() + ROLLOUT_WAIT_MS;
+  for (;;) {
+    const state = rolloutState(await timed(kube.apps.readNamespacedDeployment({ name, namespace })));
+    if (state.done || Date.now() >= until) return state;
+    await pause(POLL_MS);
+  }
+};
+
+/** Waits for a ready pod of `ownerUid` other than `gone` (the controller's replacement). */
+const waitForReplacement = async (kube: Kube, namespace: string, ownerUid: string, gone: string) => {
+  const until = Date.now() + ROLLOUT_WAIT_MS;
+  for (;;) {
+    const pods = await timed(kube.core.listNamespacedPod({ namespace }));
+    const replacement = pods.items.find(
+      (p) =>
+        p.metadata?.name !== gone && (p.metadata?.ownerReferences ?? []).some((o) => o.uid === ownerUid),
+    );
+    const row = replacement ? podRow(replacement) : null;
+    if ((row?.problems.length === 0 && !row.ready.startsWith("0/")) || Date.now() >= until) {
+      return row ?? { problems: ["No replacement pod yet."] };
+    }
+    await pause(POLL_MS);
+  }
+};
+
+interface KubeFix {
+  readonly summary: string;
+  /** What it acts on: "Restart deployment shop-api". */
+  readonly verb: string;
+  readonly kind: "deployment" | "pod";
+  /** The kubectl command that does the same, for the approval. */
+  kubectl(name: string, namespace: string, args: Record<string, unknown>): string;
+  readonly undo: string;
+  run(kube: Kube, name: string, namespace: string, args: Record<string, unknown>): Promise<object>;
+}
+
+/** The catalog (lookup map): action → what it does through the API, and its kubectl equivalent. */
+const KUBE_FIXES = {
+  rollout_restart: {
+    summary: "restart a deployment's pods one by one (rollout restart)",
+    verb: "Restart",
+    kind: "deployment",
+    kubectl: (name, namespace) => `kubectl rollout restart deployment/${name} -n ${namespace}`,
+    undo: "not needed; the pods are replaced with the same spec",
+    run: async (kube, name, namespace) => {
+      const before = rolloutState(await timed(kube.apps.readNamespacedDeployment({ name, namespace })));
+      const restartedAt = new Date().toISOString();
+      const body = {
+        spec: { template: { metadata: { annotations: { "kubectl.kubernetes.io/restartedAt": restartedAt } } } },
+      };
+      await timed(kube.apps.patchNamespacedDeployment({ name, namespace, body }, kube.patch.merge));
+      return { before, after: await waitForRollout(kube, name, namespace) };
+    },
+  },
+  rollout_undo: {
+    summary: "roll a deployment back to its previous revision (rollout undo)",
+    verb: "Roll back",
+    kind: "deployment",
+    kubectl: (name, namespace) => `kubectl rollout undo deployment/${name} -n ${namespace}`,
+    undo: "run rollout_undo again to return to the revision you left",
+    run: async (kube, name, namespace) => {
+      const d = await timed(kube.apps.readNamespacedDeployment({ name, namespace }));
+      const current = revisionOf(d);
+      const previous = (await revisions(kube, d)).find((rs) => revisionOf(rs) < current);
+      const template = previous?.spec?.template;
+      if (!previous || !template) throw new Error(`${name} has no earlier revision to roll back to.`);
+      // What kubectl does: the old ReplicaSet's pod template, without the hash label the controller adds.
+      const body = [
+        { op: "replace", path: "/spec/template", value: template },
+        ...(template.metadata?.labels?.["pod-template-hash"]
+          ? [{ op: "remove", path: "/spec/template/metadata/labels/pod-template-hash" }]
+          : []),
+      ];
+      await timed(kube.apps.patchNamespacedDeployment({ name, namespace, body }, kube.patch.json));
+      return {
+        before: rolloutState(d),
+        rolledBackTo: revisionOf(previous),
+        after: await waitForRollout(kube, name, namespace),
+      };
+    },
+  },
+  delete_pod: {
+    summary: "delete a crash-looping pod so its controller replaces it (only pods that have one)",
+    verb: "Delete",
+    kind: "pod",
+    kubectl: (name, namespace) => `kubectl delete pod/${name} -n ${namespace}`,
+    undo: "not needed; its controller creates a replacement",
+    run: async (kube, name, namespace) => {
+      const pod = await timed(kube.core.readNamespacedPod({ name, namespace }));
+      const owner = (pod.metadata?.ownerReferences ?? []).find((o) => o.controller);
+      if (!owner) throw new Error(`${name} has no controller, so nothing would replace it. Not deleted.`);
+      await timed(kube.core.deleteNamespacedPod({ name, namespace }));
+      return {
+        before: podRow(pod),
+        controller: `${owner.kind}/${owner.name}`,
+        replacement: await waitForReplacement(kube, namespace, owner.uid, name),
+      };
+    },
+  },
+  scale: {
+    summary: "set a deployment's replica count (1–50; the old count is returned for rollback)",
+    verb: "Scale",
+    kind: "deployment",
+    kubectl: (name, namespace, args) =>
+      `kubectl scale deployment/${name} --replicas=${String(args["replicas"])} -n ${namespace}`,
+    undo: "scale back to the replica count shown in the result",
+    run: async (kube, name, namespace, args) => {
+      const before = rolloutState(await timed(kube.apps.readNamespacedDeployment({ name, namespace })));
+      const body = { spec: { replicas: args["replicas"] } };
+      await timed(kube.apps.patchNamespacedDeployment({ name, namespace, body }, kube.patch.merge));
+      return { previousReplicas: before.replicas, before, after: await waitForRollout(kube, name, namespace) };
+    },
+  },
+} as const satisfies Readonly<Record<string, KubeFix>>;
+
+type KubeFixName = keyof typeof KUBE_FIXES;
+const KUBE_FIX_NAMES = Object.keys(KUBE_FIXES) as [KubeFixName, ...KubeFixName[]];
+
+const kubeFix = (args: Record<string, unknown>): KubeFix => {
+  if (args["action"] === "scale" && typeof args["replicas"] !== "number") {
+    throw new Error("scale needs replicas (1–50).");
+  }
+  return KUBE_FIXES[args["action"] as KubeFixName];
+};
+
+/** The namespace as the approval shows it (the source's default is resolved when it runs). */
+const shownNamespace = (args: Record<string, unknown>): string =>
+  typeof args["namespace"] === "string" ? args["namespace"] : "<source namespace>";
 
 const METRICS_MISSING =
   "The metrics API isn't available (metrics-server not installed?): showing requests and limits only.";
@@ -395,20 +571,13 @@ const TOOLS: readonly SourceToolSpec<Kube>[] = [
       const d = await timed(
         kube.apps.readNamespacedDeployment({ name: String(args["deployment"]), namespace }),
       );
-      const selector = Object.entries(d.spec?.selector.matchLabels ?? {})
-        .map(([k, v]) => `${k}=${v}`)
-        .join(",");
-      const sets = await timed(kube.apps.listNamespacedReplicaSet({ namespace, labelSelector: selector }));
-      return sets.items
-        .filter((rs) => (rs.metadata?.ownerReferences ?? []).some((o) => o.uid === d.metadata?.uid))
-        .map((rs) => ({
-          revision: Number(rs.metadata?.annotations?.["deployment.kubernetes.io/revision"] ?? 0),
-          images: (rs.spec?.template?.spec?.containers ?? []).map((c) => c.image ?? ""),
-          replicas: rs.status?.replicas ?? 0,
-          ready: rs.status?.readyReplicas ?? 0,
-          createdAt: iso(rs.metadata?.creationTimestamp),
-        }))
-        .sort((a, b) => b.revision - a.revision);
+      return (await revisions(kube, d)).map((rs) => ({
+        revision: revisionOf(rs),
+        images: (rs.spec?.template?.spec?.containers ?? []).map((c) => c.image ?? ""),
+        replicas: rs.status?.replicas ?? 0,
+        ready: rs.status?.readyReplicas ?? 0,
+        createdAt: iso(rs.metadata?.creationTimestamp),
+      }));
     },
   }),
   sourceTool<Kube>({
@@ -471,6 +640,35 @@ const TOOLS: readonly SourceToolSpec<Kube>[] = [
       };
     },
   }),
+  sourceTool<Kube>({
+    name: "k8s_fix",
+    description:
+      "Runs one fix action on the cluster: local, dev and staging only, never production. The user approves each " +
+      "call after seeing the kubectl equivalent; the result shows the state before and after. Diagnose first.\n" +
+      KUBE_FIX_NAMES.map((n) => `- ${n}: ${KUBE_FIXES[n].summary}`).join("\n"),
+    input: z.object({
+      action: z.enum(KUBE_FIX_NAMES),
+      name: name.describe("The deployment (or the pod, for delete_pod)"),
+      namespace,
+      replicas: z.number().int().min(1).max(50).optional().describe("For scale"),
+    }),
+    preview: (args) => {
+      const fix = kubeFix(args);
+      const target = String(args["name"]);
+      return {
+        action: `${fix.verb} ${fix.kind} ${target}`,
+        command: fix.kubectl(target, shownNamespace(args), args),
+        undo: fix.undo,
+      };
+    },
+    run: async (kube, args) => {
+      const fix = kubeFix(args);
+      const target = String(args["name"]);
+      const namespace = ns(kube, args);
+      const result = await fix.run(kube, target, namespace, args);
+      return { action: args["action"], [fix.kind]: target, namespace, ...result };
+    },
+  }),
 ];
 
 // ---------------------------------------------------------------- connect + test
@@ -510,10 +708,14 @@ export const kubernetesConnector: Connector<"kubernetes", Kube> = {
       authorization: kc.makeApiClient(client.AuthorizationV1Api),
       version: kc.makeApiClient(client.VersionApi),
       metrics: new client.Metrics(kc),
+      patch: {
+        merge: client.setHeaderOptions("Content-Type", client.PatchStrategy.MergePatch),
+        json: client.setHeaderOptions("Content-Type", client.PatchStrategy.JsonPatch),
+      },
     };
     return { handle: kube, close: () => Promise.resolve() };
   },
-  test: async (kube): Promise<ConnectionTestResult> => {
+  test: async (kube, scope): Promise<ConnectionTestResult> => {
     const version = await timed(kube.version.getCode());
     const pods = await timed(kube.core.listNamespacedPod({ namespace: kube.namespace, limit: 500 }));
     const allowed = await Promise.all(
@@ -526,14 +728,15 @@ export const kubernetesConnector: Connector<"kubernetes", Kube> = {
         return review?.status?.allowed === true ? `${a.verb} ${a.resource}` : null;
       }),
     );
-    const risky = allowed.filter((a) => a !== null);
+    // Fix actions on local, dev and staging need delete/patch; production should only ever read.
+    const risky = allowed.filter((a) => a !== null && (scope.environment === "production" || a === "get secrets"));
     return {
       ok: true,
       summary: `Kubernetes ${version.gitVersion} · context ${kube.context} · ${kube.namespace}: ${String(pods.items.length)} pods`,
       warnings:
         risky.length > 0
           ? [
-              `These credentials can ${risky.join(", ")}. Tracewise only reads (and never reads Secrets), but a "view" role makes anything else impossible.`,
+              `These credentials can ${risky.join(", ")}. Tracewise never does that here, but a narrower role makes it impossible.`,
             ]
           : [],
     };

@@ -3,6 +3,8 @@ import { connectorTools } from "../../src/server/data/connectors/connector.js";
 import type { Connector } from "../../src/server/data/connectors/connector.js";
 import { DataSourceService, type SshKeyLookup } from "../../src/server/data/data-source-service.js";
 import { type DataToolResult, DataToolService } from "../../src/server/data/data-tools.js";
+import { FixApprovals } from "../../src/server/data/fix-actions.js";
+import type { AuditEntry } from "../../src/server/persistence/stores.js";
 import { RunConnections } from "../../src/server/data/run-connections.js";
 import { DataSourceStore } from "../../src/server/persistence/data-source-store.js";
 import { Database } from "../../src/server/persistence/database.js";
@@ -14,6 +16,9 @@ export interface Harness {
   readonly service: DataSourceService;
   readonly connections: RunConnections;
   readonly tools: DataToolService;
+  /** Fix actions run only against an approval granted here (the permission gate does it in the app). */
+  readonly fixApprovals: FixApprovals;
+  readonly audit: AuditEntry[];
   readonly call: (
     environment: EnvironmentKind,
     name: string,
@@ -48,8 +53,12 @@ export const harness = async <K extends DataSourceKind, H>(
     }
   }
   const connections = new RunConnections(clock);
-  const tools = new DataToolService(connectorTools(connector, connections), service);
+  const fixApprovals = new FixApprovals(clock);
+  const audit: AuditEntry[] = [];
+  const tools = new DataToolService(connectorTools(connector, connections), service, fixApprovals, {
+    record: (entry) => audit.push(entry),
+  });
   const call = (environment: EnvironmentKind, name: string, args: Record<string, unknown>, runId = "run-1") =>
     tools.call(name, args, { runId, projectId: "shop", environment });
-  return { service, connections, tools, call };
+  return { service, connections, tools, fixApprovals, audit, call };
 };

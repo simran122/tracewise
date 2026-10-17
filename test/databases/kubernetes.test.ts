@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConnectionTester } from "../../src/server/data/connection-tester.js";
 import { testerFor } from "../../src/server/data/connectors/connector.js";
 import { kubernetesConnector } from "../../src/server/data/connectors/kubernetes.js";
+import { dataToolName } from "../../src/server/data/data-tools.js";
 import { harness } from "./harness.js";
 
 /** Values that must never reach an agent: a Secret's data and a plain env value. */
@@ -173,7 +174,8 @@ describe("Kubernetes, read-only (real k3s)", () => {
     );
     expect(asAdmin.ok).toBe(true);
     expect(asAdmin.summary).toMatch(/^Kubernetes v1\.31.* · shop: \d+ pods$/);
-    expect(asAdmin.warnings[0]).toMatch(/can delete pods.*get secrets/);
+    // Staging may change the cluster (fix actions), so only reading Secrets is worth a warning there.
+    expect(asAdmin.warnings).toEqual([expect.stringMatching(/^These credentials can get secrets\./)]);
 
     const viewer = await harness(kubernetesConnector, [source(viewConfig)]);
     const asViewer = await new ConnectionTester([testerFor(kubernetesConnector)], viewer.service).test(
@@ -183,6 +185,38 @@ describe("Kubernetes, read-only (real k3s)", () => {
     );
     expect(asViewer).toMatchObject({ ok: true, warnings: [] });
   });
+
+  it("runs approved fix actions and waits for the cluster to settle", async () => {
+    const h = await harness(kubernetesConnector, [source(adminConfig)]);
+    const fix = async (args: Record<string, unknown>) => {
+      const full = { source: "cluster", ...args };
+      h.fixApprovals.grant("run-1", dataToolName("k8s_fix"), full, { approvalId: "a1", via: "dashboard" });
+      const result = await h.call("staging", "k8s_fix", full);
+      expect(result.isError, result.text).toBe(false);
+      return JSON.parse(result.text) as Record<string, unknown>;
+    };
+
+    const scaled = await fix({ action: "scale", name: "shop-api", replicas: 2 });
+    expect(scaled).toMatchObject({ previousReplicas: 1, after: { replicas: 2, ready: 2, done: true } });
+
+    const restarted = await fix({ action: "rollout_restart", name: "shop-api" });
+    expect(restarted).toMatchObject({ before: { revision: 1 }, after: { revision: 2, ready: 2, done: true } });
+    const undone = await fix({ action: "rollout_undo", name: "shop-api" });
+    expect(undone).toMatchObject({ rolledBackTo: 1, after: { done: true } });
+
+    const kc = new k8s.KubeConfig();
+    kc.loadFromString(adminConfig);
+    const core = kc.makeApiClient(k8s.CoreV1Api);
+    const pods = await core.listNamespacedPod({ namespace: NS, labelSelector: "app=shop-api" });
+    const pod = pods.items[0]?.metadata?.name ?? "";
+    const deleted = await fix({ action: "delete_pod", name: pod });
+    expect(deleted).toMatchObject({ pod, controller: expect.stringMatching(/^ReplicaSet\//) as unknown });
+    const replacement = deleted["replacement"] as { name?: string; ready?: string };
+    expect(replacement.name).toMatch(/^shop-api-/);
+    expect(replacement.name).not.toBe(pod);
+    expect(replacement.ready).toBe("1/1");
+    await h.connections.closeAll();
+  }, 300_000);
 
   it("names the available contexts when the configured one doesn't exist", async () => {
     const h = await harness(kubernetesConnector, [

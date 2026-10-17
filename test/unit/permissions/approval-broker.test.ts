@@ -40,7 +40,12 @@ describe("ApprovalBroker", () => {
     expect(store.list({ status: "pending" })).toHaveLength(1);
 
     const snapshot = broker.decide("id-1", true, "dashboard", "looks safe");
-    await expect(pending).resolves.toEqual({ outcome: "approved", note: "looks safe" });
+    await expect(pending).resolves.toEqual({
+      approvalId: "id-1",
+      outcome: "approved",
+      note: "looks safe",
+      via: "dashboard",
+    });
     expect(snapshot).toMatchObject({ status: "approved", decidedVia: "dashboard", note: "looks safe" });
     expect(events.map((e) => e.constructor)).toEqual([ApprovalRequested, ApprovalResolved]);
     expect(broker.pendingCount("run-1")).toBe(0);
@@ -71,8 +76,8 @@ describe("ApprovalBroker", () => {
     const other = request("run-2");
     broker.expireRun("run-1", "stopped");
     await expect(Promise.all([a, b])).resolves.toEqual([
-      { outcome: "expired", note: "stopped" },
-      { outcome: "expired", note: "stopped" },
+      { approvalId: "id-1", outcome: "expired", note: "stopped", via: "system" },
+      { approvalId: "id-2", outcome: "expired", note: "stopped", via: "system" },
     ]);
     expect(broker.pendingCount("run-2")).toBe(1);
     broker.decide("id-3", true, "dashboard", null);

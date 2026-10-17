@@ -9,6 +9,7 @@ import {
 } from "../../../shared/schemas/data-source.js";
 import type { StoredDataSource } from "../../persistence/data-source-store.js";
 import type { DataTool } from "../data-tools.js";
+import type { FixPreview } from "../fix-actions.js";
 import { PiiMasker } from "../pii-masker.js";
 import type { OpenConnection, RunConnections } from "../run-connections.js";
 
@@ -46,11 +47,15 @@ export interface ToolScope {
   readonly environment: EnvironmentKind;
 }
 
-/** One read-only operation on one kind of source. Inputs never include hosts or credentials. */
+/**
+ * One operation on one kind of source. Inputs never include hosts or credentials. Read-only, unless it has a
+ * `preview`: then it's a fix action, which runs only after the user approves that preview (never in production).
+ */
 export interface SourceToolSpec<H> {
   readonly name: string;
   readonly description: string;
   readonly input: z.ZodObject;
+  readonly preview?: (args: Record<string, unknown>) => FixPreview;
   run(handle: H, args: Record<string, unknown>, scope: ToolScope): Promise<unknown>;
 }
 
@@ -82,6 +87,15 @@ export const missingSecrets = (
   secrets: Readonly<Record<string, string>>,
 ): boolean => !hasRequiredSecrets(source.config.kind, (field) => Boolean(secrets[field]));
 
+/** A fix action's preview, naming the source it runs on. */
+const onSource =
+  (preview: (args: Record<string, unknown>) => FixPreview) =>
+  (raw: unknown): FixPreview => {
+    const args = raw as Record<string, unknown> & { readonly source: string };
+    const shown = preview(args);
+    return { ...shown, action: `${shown.action} on ${args.source}` };
+  };
+
 /**
  * Turns a connector's tools into agent tools: the agent names a source; the wrapper finds it in this run's
  * environment, reuses the run's connection, masks PII (always in production) and returns JSON.
@@ -99,6 +113,7 @@ export const connectorTools = <K extends DataSourceKind, H>(
         .min(1)
         .describe(`Name of a ${DATA_SOURCE_LABELS[connector.kind]} source from data_sources_list`),
     }),
+    ...(spec.preview ? { preview: onSource(spec.preview) } : {}),
     run: async (raw, context) => {
       const args = raw as Record<string, unknown> & { readonly source: string };
       const source = context.sources.find((s) => s.id === args.source);

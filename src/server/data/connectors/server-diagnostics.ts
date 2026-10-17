@@ -58,6 +58,10 @@ const dockerPsRow = z
     ports: r.Ports ?? "",
   }));
 
+const dockerDiskRow = z
+  .object({ Type: z.string(), TotalCount: z.unknown(), Size: z.string(), Reclaimable: z.string() })
+  .transform((r) => ({ type: r.Type, count: String(r.TotalCount), size: r.Size, reclaimable: r.Reclaimable }));
+
 const dockerStatsRow = z
   .object({
     Name: z.string(),
@@ -379,6 +383,13 @@ export const DIAGNOSTIC_CHECKS = {
     needs: null,
     build: () => cmd("docker stats --no-stream --format '{{json .}}' 2>&1"),
     read: (output) => orDockerProblem(output, parseEach(dockerStatsRow, jsonLines(output))),
+  },
+  docker_disk: {
+    area: "docker",
+    summary: "space used and reclaimable by images, containers, volumes and build cache",
+    needs: null,
+    build: () => cmd("docker system df --format '{{json .}}' 2>&1"),
+    read: (output) => orDockerProblem(output, parseEach(dockerDiskRow, jsonLines(output))),
   },
   docker_events: {
     area: "docker",

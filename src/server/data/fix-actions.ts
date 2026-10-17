@@ -1,0 +1,70 @@
+import type { Clock } from "../core/system.js";
+
+/**
+ * Fix actions (PLAN §10d): data tools that change a machine. They exist on local, dev and staging only, and each
+ * call runs only after the user approves the exact command. Three walls: the permission chain refuses them in
+ * production and investigation runs and asks otherwise; the data tool service runs one only against a matching
+ * approval it consumes; and it refuses production again on its own.
+ */
+
+/** What the user sees before approving. */
+export interface FixPreview {
+  /** E.g. "Restart container shop-api on web-1". */
+  readonly action: string;
+  /** The exact command or API call. */
+  readonly command: string;
+  /** How to roll it back, or why there's nothing to roll back. */
+  readonly undo: string;
+}
+
+export const previewText = (preview: FixPreview): string =>
+  `${preview.action}: ${preview.command}. Undo: ${preview.undo}`;
+
+/** The permission chain's view of the fix tools (implemented by the data tool service). */
+export interface FixActionCatalog {
+  isFixAction(toolName: string): boolean;
+  /** Throws when the arguments don't make a valid action. */
+  preview(toolName: string, input: Readonly<Record<string, unknown>>): FixPreview;
+}
+
+export interface FixApproval {
+  readonly approvalId: string;
+  /** Where the user approved it: "dashboard" or "slack". */
+  readonly via: string;
+}
+
+/** A grant unused for this long is dropped: an approval is for now, not for later. */
+const GRANT_TTL_MS = 10 * 60_000;
+
+/** JSON with sorted keys, so the same arguments always give the same key. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+
+/** Approved fix actions waiting to run: each approval runs exactly the approved call, once. */
+export class FixApprovals {
+  private readonly grants = new Map<string, FixApproval & { readonly at: number }>();
+
+  constructor(private readonly clock: Clock) {}
+
+  grant(runId: string, toolName: string, input: unknown, approval: FixApproval): void {
+    this.grants.set(this.key(runId, toolName, input), { ...approval, at: this.clock.now().getTime() });
+  }
+
+  /** The approval for exactly this call, consumed; null when there is none (or it expired). */
+  take(runId: string, toolName: string, input: unknown): FixApproval | null {
+    const key = this.key(runId, toolName, input);
+    const grant = this.grants.get(key);
+    if (!grant) return null;
+    this.grants.delete(key);
+    if (this.clock.now().getTime() - grant.at > GRANT_TTL_MS) return null;
+    return { approvalId: grant.approvalId, via: grant.via };
+  }
+
+  private key(runId: string, toolName: string, input: unknown): string {
+    return `${runId}\n${toolName}\n${canonical(input ?? {})}`;
+  }
+}

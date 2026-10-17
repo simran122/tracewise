@@ -8,6 +8,7 @@ import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { DataToolService, dataSourcesListTool, memorySearchTool } from "./data/data-tools.js";
+import { FixApprovals } from "./data/fix-actions.js";
 import { SshKeyService } from "./ssh/ssh-keys.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
 import { type BrowserPolicy, ClaudeInChromePolicy, NO_BROWSER } from "./browser/browser-policy.js";
@@ -243,11 +244,13 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const workspaces = new RunWorkspaces();
   // One database connection per source per run, closed when the run ends (see RunManager cleanups below).
   const connections = new RunConnections(clock);
+  const fixApprovals = new FixApprovals(clock);
   const policy = new GuardedSessionPolicy(registry, workspaces, {
     bridge: bridgeLaunch("approve-bridge.ts"),
     dataBridge: bridgeLaunch("data-bridge.ts"),
     internalUrl: `http://127.0.0.1:${config.port}`,
     dataTools: () => dataTools.describe().map((tool) => tool.name),
+    readOnlyDataTools: () => dataTools.readOnlyNames(),
     permissionUrl: `http://127.0.0.1:${config.port}/internal/permission`,
     trustedDocDomains: config.trustedDocDomains,
     approvalTimeoutMs: config.approvalTimeoutMs,
@@ -307,7 +310,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const interrupted = runStore.failInterrupted("The app stopped while this run was in progress.");
   if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
 
-  const commands = new CommandBus(new AuditLog(database, clock), logger);
+  const audit = new AuditLog(database, clock);
+  const commands = new CommandBus(audit, logger);
   const secrets = options.secrets ?? new MacKeychain(KEYCHAIN_SERVICE);
   const sshKeys = new SshKeyService(database, secrets, clock, config.sshDir);
   const dataSources = new DataSourceService(new DataSourceStore(database), secrets, projects, clock, sshKeys);
@@ -334,6 +338,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       ...connectorTools(kubernetesConnector, connections),
     ],
     dataSources,
+    fixApprovals,
+    audit,
   );
   const facade = new DebugAgentFacade({
     commands,
@@ -343,7 +349,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     approvals,
     approvalStore,
     events: eventLog,
-    gate: new PermissionGate(approvals),
+    gate: new PermissionGate(approvals, { catalog: dataTools, approvals: fixApprovals }),
     sessions: registry,
     lead,
     settings,

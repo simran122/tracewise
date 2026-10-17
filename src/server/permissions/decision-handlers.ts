@@ -25,7 +25,7 @@ const TOKEN_LIKE = [
 ];
 const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 
-/** 8a. Web search queries must not carry secrets, personal data, or internal hostnames. */
+/** 9a. Web search queries must not carry secrets, personal data, or internal hostnames. */
 export class WebQueryGuardHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (request.toolName !== "WebSearch") return null;
@@ -52,7 +52,7 @@ export class WebQueryGuardHandler extends PermissionHandler {
 
 const hostMatches = (host: string, domain: string): boolean => host === domain || host.endsWith(`.${domain}`);
 
-/** 8b. WebFetch: trusted documentation domains run directly, anything else needs approval. */
+/** 9b. WebFetch: trusted documentation domains run directly, anything else needs approval. */
 export class WebFetchDomainHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (request.toolName !== "WebFetch") return null;
@@ -172,7 +172,7 @@ const isReadOnlyIntegrationTool = (toolName: string): boolean =>
   /^mcp__.*(atlassian|jira|confluence|slack)/i.test(toolName) &&
   READ_VERBS.test(toolName.split("__").at(-1) ?? "");
 
-/** 9. Read-only actions run without asking (they already passed every guard above). */
+/** 10. Read-only actions run without asking (they already passed every guard above). */
 export class ReadOnlyAllowlistHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (READ_ONLY_TOOLS.has(request.toolName)) return allow();
@@ -229,7 +229,7 @@ export const MODE_STRATEGIES: ReadonlyMap<RunMode, PermissionModeStrategy> = new
   ["autoEdits", new AutoEditsStrategy()],
 ]);
 
-/** 10. Delegates to the run's mode strategy. Browser interaction outside production asks (dev, staging) or runs (local). */
+/** 11. Delegates to the run's mode strategy. Browser interaction outside production asks (dev, staging) or runs (local). */
 export class ModePolicyHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (isBrowserInteraction(request)) {

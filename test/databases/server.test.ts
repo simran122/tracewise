@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConnectionTester } from "../../src/server/data/connection-tester.js";
 import { testerFor } from "../../src/server/data/connectors/connector.js";
 import { serverConnector } from "../../src/server/data/connectors/server.js";
+import { dataToolName } from "../../src/server/data/data-tools.js";
 import type { EnvironmentKind } from "../../src/shared/constants.js";
 import { harness } from "./harness.js";
 import { MemorySecretStore } from "../../src/server/core/keychain.js";
@@ -188,6 +189,40 @@ describe("server logs over SSH (real OpenSSH)", () => {
       /needs a container name/,
     );
     expect(await sh("test -e /tmp/pwned && echo pwned || echo clean")).toBe("clean");
+    await h.connections.closeAll();
+  });
+
+  it("runs an approved fix action once, with the check before and after and the real exit code", async () => {
+    const h = await harness(serverConnector, [server("staging", { password: PASSWORD })]);
+    h.service.pinHostKey("shop", "staging", "box", fingerprint);
+    await sh(`su ${USER} -s /bin/sh -c 'nohup sleep 4321 >/dev/null 2>&1 &'`);
+    const pid = Number(await sh("pgrep -f 'sleep 4321'"));
+    const stop = { source: "box", action: "stop_process", pid };
+    const approve = (args: Record<string, unknown>) => {
+      h.fixApprovals.grant("run-1", dataToolName("server_fix"), args, { approvalId: "a1", via: "dashboard" });
+    };
+
+    expect((await h.call("staging", "server_fix", stop)).text).toMatch(/wasn't approved/);
+    expect(await sh(`kill -0 ${String(pid)} && echo alive`)).toBe("alive");
+
+    approve(stop);
+    const result = await h.call("staging", "server_fix", stop);
+    expect(result.isError, result.text).toBe(false);
+    expect(JSON.parse(result.text)).toMatchObject({ action: "stop_process", ok: true, exitCode: 0, check: "top_processes" });
+    expect(await sh(`kill -0 ${String(pid)} 2>/dev/null && echo alive || echo gone`)).toBe("gone");
+    expect(h.audit).toEqual([expect.objectContaining({ command: "fix:server_fix", outcome: "ok" })]);
+
+    // A failing action says so with its exit code (this server has no Docker).
+    const restart = { source: "box", action: "restart_container", target: "shop-api" };
+    approve(restart);
+    const failed = JSON.parse((await h.call("staging", "server_fix", restart)).text) as Record<string, unknown>;
+    expect(failed).toMatchObject({ ok: false, exitCode: 127 });
+    expect(String(failed["output"])).toMatch(/docker: command not found/);
+
+    // Production never runs one, approved or not.
+    const prod = await harness(serverConnector, [server("production", { password: PASSWORD })]);
+    prod.fixApprovals.grant("run-1", dataToolName("server_fix"), stop, { approvalId: "a2", via: "dashboard" });
+    expect((await prod.call("production", "server_fix", stop)).text).toMatch(/^Production is read-only/);
     await h.connections.closeAll();
   });
 

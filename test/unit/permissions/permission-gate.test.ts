@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../../../src/server/core/event-bus.js";
+import { FixApprovals } from "../../../src/server/data/fix-actions.js";
 import type { RunEvent } from "../../../src/server/domain/run/run-events.js";
 import { ApprovalBroker } from "../../../src/server/permissions/approval-broker.js";
 import { PermissionGate } from "../../../src/server/permissions/permission-gate.js";
@@ -7,6 +8,17 @@ import type { PermissionRequest } from "../../../src/server/permissions/permissi
 import { FixedClock, SequentialIds, silentLogger } from "../../support/fakes.js";
 import { HOME, REPO, bash, permissionRequest } from "../../support/permissions.js";
 import { MemoryApprovalStore } from "../../support/memory-approval-store.js";
+
+/** No fix actions here: they're covered in fix-actions.test.ts. */
+const NO_FIXES = {
+  catalog: {
+    isFixAction: () => false,
+    preview: () => {
+      throw new Error("not a fix action");
+    },
+  },
+  approvals: new FixApprovals(new FixedClock()),
+};
 
 const gate = (): PermissionGate =>
   new PermissionGate(
@@ -17,6 +29,7 @@ const gate = (): PermissionGate =>
       new FixedClock(),
       60_000,
     ),
+    NO_FIXES,
   );
 
 const verdictOf = async (request: PermissionRequest): Promise<string> => (await gate().verdict(request)).kind;
