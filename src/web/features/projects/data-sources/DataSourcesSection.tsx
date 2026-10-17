@@ -121,7 +121,7 @@ const SourceCard = ({
       {savedKey !== null ? (
         <span className="muted saved-key-line">
           <Icon name="key-round" size={14} /> SSH key: <b>{savedKey?.name ?? sshKeyId}</b>
-          {savedKey ? <code>{savedKey.fingerprint}</code> : null}
+          {savedKey ? <span className="ssh-key-fingerprint">{savedKey.fingerprint}</span> : null}
         </span>
       ) : (
         <div className="form-grid">

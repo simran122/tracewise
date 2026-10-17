@@ -1216,10 +1216,10 @@ kbd {
   & + & {
     border-top: 1px solid var(--hairline);
   }
+}
 
-  > .icon {
-    color: var(--muted);
-  }
+.ssh-key-icon {
+  color: var(--muted);
 }
 
 .ssh-key-text {
@@ -1227,11 +1227,36 @@ kbd {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  font-size: 13px;
+}
 
-  code {
-    font-size: 12px;
-  }
+.ssh-key-title {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 14px;
+}
+
+.ssh-key-meta {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+// Plain muted text, no code box; long fingerprints are shortened.
+.ssh-key-fingerprint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-key-usage {
+  flex-shrink: 0;
 }
 
 // Settings panels have almost no bottom padding (rows bring their own): give the line room below.
@@ -1242,14 +1267,10 @@ kbd {
 
 .saved-key-line {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+  min-width: 0;
   font-size: 13px;
-
-  code {
-    overflow-wrap: anywhere;
-  }
 }
 
 // Key picker with its Add button on one line.

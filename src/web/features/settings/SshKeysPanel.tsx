@@ -4,10 +4,18 @@ import { errorText } from "../../shared/api/http.js";
 import { useDefaultSshKey, useRemoveSshKey, useSshKeys } from "../../shared/api/ssh-keys.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Icon } from "../../shared/ui/Icon.js";
-import { InlineNote } from "../../shared/ui/InlineNote.js";
 import { Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
 import { AddSshKeyDialog } from "./AddSshKeyDialog.js";
+
+/** Friendly names for SSH key types (lookup map; anything else shows as-is). */
+const KEY_TYPE_LABELS: Readonly<Record<string, string>> = {
+  "ssh-ed25519": "Ed25519",
+  "ssh-rsa": "RSA",
+  "ecdsa-sha2-nistp256": "ECDSA P-256",
+  "ecdsa-sha2-nistp384": "ECDSA P-384",
+  "ecdsa-sha2-nistp521": "ECDSA P-521",
+};
 
 const KeyRow = ({ sshKey }: { readonly sshKey: SshKeyDto }): ReactElement => {
   const makeDefault = useDefaultSshKey();
@@ -16,21 +24,27 @@ const KeyRow = ({ sshKey }: { readonly sshKey: SshKeyDto }): ReactElement => {
   const servers = sshKey.usedBy.length;
   return (
     <li className="ssh-key">
-      <Icon name="key-round" size={16} />
+      <Icon name="key-round" size={16} className="ssh-key-icon" />
       <span className="grow ssh-key-text">
-        <span>
-          <b>{sshKey.name}</b> <span className="muted">{sshKey.keyType}</span>
+        <span className="ssh-key-title">
+          <b>{sshKey.name}</b>
+          <span className="muted">{KEY_TYPE_LABELS[sshKey.keyType] ?? sshKey.keyType}</span>
         </span>
-        <code className="cell-ellipsis" title={sshKey.fingerprint}>
-          {sshKey.fingerprint}
-        </code>
-        <span className="muted" title={sshKey.usedBy.join("\n") || undefined}>
-          {servers === 0
-            ? "Not used yet"
-            : `Used by ${String(servers)} ${servers === 1 ? "server" : "servers"}`}
+        <span className="ssh-key-meta">
+          <span className="ssh-key-fingerprint" title={sshKey.fingerprint}>
+            {sshKey.fingerprint}
+          </span>
+          {servers > 0 ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="ssh-key-usage" title={sshKey.usedBy.join("\n")}>
+                Used by {servers} {servers === 1 ? "server" : "servers"}
+              </span>
+            </>
+          ) : null}
         </span>
+        {remove.error ? <span className="field-error">{errorText(remove.error)}</span> : null}
       </span>
-      <InlineNote note={remove.error ? { tone: "err", text: errorText(remove.error) } : null} />
       {sshKey.isDefault ? (
         <Pill tone="ok">Default</Pill>
       ) : (
