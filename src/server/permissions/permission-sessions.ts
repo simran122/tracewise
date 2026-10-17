@@ -20,11 +20,13 @@ export interface SessionPermissionContext {
 interface Entry {
   readonly token: Buffer;
   readonly context: SessionPermissionContext;
+  /** Whose sessions these are: tokens are revoked together, per lease (see `SessionPolicyContext.lease`). */
+  readonly lease: string;
 }
 
 /**
  * Issues one random token per Claude Code session. The approval bridge presents it, so the app knows which run,
- * phase, and repo a permission prompt came from. Tokens die with their run.
+ * phase, and repo a permission prompt came from. Tokens die with their lease.
  */
 export class PermissionSessionRegistry {
   private readonly entries = new Map<string, Entry>();
@@ -32,13 +34,14 @@ export class PermissionSessionRegistry {
   /** `/mode`: every session of the run judges its next prompt in the new mode. */
   setMode(runId: string, mode: RunMode): void {
     for (const [key, entry] of this.entries) {
-      if (entry.context.runId === runId) this.entries.set(key, { ...entry, context: { ...entry.context, mode } });
+      if (entry.context.runId === runId)
+        this.entries.set(key, { ...entry, context: { ...entry.context, mode } });
     }
   }
 
-  register(context: SessionPermissionContext): string {
+  register(context: SessionPermissionContext, lease: string = context.runId): string {
     const token = randomBytes(32).toString("hex");
-    this.entries.set(token.slice(0, 16), { token: Buffer.from(token), context });
+    this.entries.set(token.slice(0, 16), { token: Buffer.from(token), context, lease });
     return token;
   }
 
@@ -51,9 +54,10 @@ export class PermissionSessionRegistry {
       : null;
   }
 
-  revokeRun(runId: string): void {
+  /** Revokes one lease's tokens: a run's own sessions (lease = run id), or the chat Lead kept open beside it. */
+  revokeLease(lease: string): void {
     for (const [key, entry] of this.entries) {
-      if (entry.context.runId === runId) this.entries.delete(key);
+      if (entry.lease === lease) this.entries.delete(key);
     }
   }
 }

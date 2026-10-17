@@ -17,6 +17,8 @@ import type {
   FixStarted,
   RunFailed,
   LikelyCauseFound,
+  LeadTurnEnded,
+  LeadTurnStarted,
   RunTitled,
   RunStatusChanged,
   SessionCompleted,
@@ -131,6 +133,14 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
       rootCause: event.conclusion.rootCause,
       confidence: event.conclusion.confidence,
     };
+  }
+
+  visitLeadTurnStarted(event: LeadTurnStarted): RunEventDto {
+    return { ...this.base(event), type: "leadTurnStarted" };
+  }
+
+  visitLeadTurnEnded(event: LeadTurnEnded): RunEventDto {
+    return { ...this.base(event), type: "leadTurnEnded", reason: event.reason };
   }
 
   visitLikelyCauseFound(event: LikelyCauseFound): RunEventDto {

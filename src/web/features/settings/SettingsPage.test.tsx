@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -12,6 +12,8 @@ const SETTINGS: AppSettings = {
   defaultModel: "opus",
   defaultMode: "manual",
   effort: null,
+  chatEffort: "low",
+  chatModel: "sonnet",
   sandboxByDefault: false,
   skillSources: ["anthropics/skills"],
   timeZone: "Asia/Kolkata",
@@ -49,8 +51,9 @@ describe("SettingsPage", () => {
       }),
     );
     const { container } = renderWithQuery(<SettingsPage />);
-    const sonnet = await screen.findByRole("radio", { name: "Sonnet" });
-    expect(screen.getByRole("radio", { name: "Opus" })).toHaveAttribute("aria-checked", "true");
+    const defaultModel = within(await screen.findByRole("radiogroup", { name: "Default model" }));
+    const sonnet = defaultModel.getByRole("radio", { name: "Sonnet" });
+    expect(defaultModel.getByRole("radio", { name: "Opus" })).toHaveAttribute("aria-checked", "true");
     expect(await screen.findByText("Signed in as simran")).toBeInTheDocument();
     expect(shown("Time zone")).toBe("Asia/Kolkata");
     await expectAccessible(container);
@@ -68,6 +71,18 @@ describe("SettingsPage", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Model effort" }));
     await userEvent.click(await screen.findByRole("option", { name: "Extra high" }));
     await expect.poll(() => saved.at(-1)).toMatchObject({ effort: "xhigh" });
+
+    // Chat model: Sonnet by default (faster first word).
+    const chatModel = within(screen.getByRole("radiogroup", { name: "Chat model" }));
+    expect(chatModel.getByRole("radio", { name: "Sonnet" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(chatModel.getByRole("radio", { name: "Opus" }));
+    await expect.poll(() => saved.at(-1)).toMatchObject({ chatModel: "opus" });
+
+    // Chat effort: your chat with a run's Lead, Low by default.
+    expect(shown("Chat effort")).toBe("Low");
+    await userEvent.click(screen.getByRole("combobox", { name: "Chat effort" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Medium" }));
+    await expect.poll(() => saved.at(-1)).toMatchObject({ chatEffort: "medium" });
     await expect.poll(() => shown("Model effort")).toBe("Extra high");
   });
 
@@ -87,7 +102,8 @@ describe("SettingsPage", () => {
       ),
     );
     renderWithQuery(<SettingsPage />);
-    await userEvent.click(await screen.findByRole("radio", { name: "Sonnet" }));
+    const defaultModel = within(await screen.findByRole("radiogroup", { name: "Default model" }));
+    await userEvent.click(defaultModel.getByRole("radio", { name: "Sonnet" }));
     const error = await screen.findByText("Disk is full");
     expect(error.closest(".setting-what")).not.toBeNull();
     expect(error.closest(".setting-control")).toBeNull();

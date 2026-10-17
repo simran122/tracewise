@@ -12,7 +12,6 @@ import { appSettingsSchema } from "../../shared/schemas/settings.js";
 import {
   approvalDtoSchema,
   chatMessageRequestSchema,
-  chatMessageResponseSchema,
   sandboxChoiceRequestSchema,
   changeModeRequestSchema,
   runListQuerySchema,
@@ -320,19 +319,20 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       options.claude.check(),
     );
 
+    // Taken at once (202); the Lead's answer streams over the run's event stream.
     api.post(
       "/api/runs/:id/messages",
-      {
-        schema: {
-          params: idParams,
-          body: chatMessageRequestSchema,
-          response: { 200: chatMessageResponseSchema },
-        },
+      { schema: { params: idParams, body: chatMessageRequestSchema } },
+      async (request, reply) => {
+        await facade.sendMessage(request.params.id, request.body.text, "dashboard");
+        await reply.code(202).send();
       },
-      async (request) => ({
-        answer: await facade.sendMessage(request.params.id, request.body.text, "dashboard"),
-      }),
     );
+
+    api.post("/api/runs/:id/messages/stop", { schema: { params: idParams } }, async (request, reply) => {
+      facade.stopMessage(request.params.id);
+      await reply.code(204).send();
+    });
 
     api.get("/api/runs/:id/rca.md", { schema: { params: idParams } }, async (request, reply) =>
       reply.type("text/markdown; charset=utf-8").send(facade.rcaMarkdown(request.params.id)),

@@ -80,6 +80,7 @@ const runRow = z.object({
   trigger_kind: z.enum(["cli", "dashboard", "jira", "pipeline", "slack"]),
   trigger_ref: z.string().nullable(),
   triage_session_id: z.string().nullable(),
+  chat_session_id: z.string().nullable(),
   problem: z.string(),
   status: runStatusSchema,
   triage_json: nullableJson(triagePlanSchema),
@@ -132,16 +133,25 @@ export class RunStore {
     this.db.run("UPDATE runs SET title = :title WHERE id = :id", { id: runId, title });
   }
 
+  /** Records the run's chat session only: a chat answer must not write back a run read before it (maybe stale). */
+  saveChatSession(runId: string, sessionId: string): void {
+    this.db.run("UPDATE runs SET chat_session_id = :session WHERE id = :id", {
+      id: runId,
+      session: sessionId,
+    });
+  }
+
   save(run: Run): void {
     const { request } = run;
     const now = this.clock.now().toISOString();
     this.db.transaction(() => {
       this.db.run(
         `INSERT INTO runs (id, project_id, environment, mode, model, effort, sandbox, trigger_kind, trigger_ref, problem, status,
-                           triage_session_id, triage_json, rca_json, brief_json, failure, created_at, updated_at)
+                           triage_session_id, chat_session_id, triage_json, rca_json, brief_json, failure, created_at, updated_at)
          VALUES (:id, :project, :env, :mode, :model, :effort, :sandbox, :triggerKind, :triggerRef, :problem, :status,
-                 :triageSession, :triage, :rca, :brief, :failure, :created, :updated)
+                 :triageSession, :chatSession, :triage, :rca, :brief, :failure, :created, :updated)
          ON CONFLICT (id) DO UPDATE SET status = excluded.status, mode = excluded.mode, sandbox = excluded.sandbox, triage_session_id = excluded.triage_session_id,
+           chat_session_id = excluded.chat_session_id,
            triage_json = excluded.triage_json, rca_json = excluded.rca_json, brief_json = excluded.brief_json,
            failure = excluded.failure,
            updated_at = excluded.updated_at`,
@@ -158,6 +168,7 @@ export class RunStore {
           problem: request.problem,
           status: run.status,
           triageSession: run.triageSessionId,
+          chatSession: run.chatSessionId,
           triage: run.triagePlan ? JSON.stringify(run.triagePlan) : null,
           rca: run.rca ? JSON.stringify(run.rca) : null,
           brief: run.brief ? JSON.stringify(run.brief.toDto()) : null,
@@ -276,6 +287,7 @@ export class RunStore {
       status: row.status,
       triage: row.triage_json,
       triageSessionId: row.triage_session_id,
+      chatSessionId: row.chat_session_id,
       brief: row.brief_json,
       rca: row.rca_json,
       failure: row.failure,
@@ -358,6 +370,19 @@ export class RunEventLog {
         },
       )
       .map((row) => ({ seq: row.seq, event: row.payload_json }));
+  }
+
+  /** Runs whose last Lead answer started and never ended: the app stopped while the Lead was answering. */
+  openLeadTurns(): string[] {
+    return this.db
+      .all(
+        `SELECT run_id FROM run_events e
+          WHERE type = 'leadTurnStarted'
+            AND seq = (SELECT MAX(seq) FROM run_events
+                        WHERE run_id = e.run_id AND type IN ('leadTurnStarted', 'leadTurnEnded'))`,
+        z.object({ run_id: z.string() }),
+      )
+      .map((row) => row.run_id);
   }
 
   subscribe(listener: StoredEventListener): () => void {

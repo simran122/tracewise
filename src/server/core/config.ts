@@ -25,6 +25,8 @@ const appConfigSchema = z.strictObject({
   port: z.coerce.number().int().min(1024).max(65535),
   /** How long one approval waits for a decision before it expires (denied). */
   approvalTimeoutMs: positiveInt,
+  /** A finished run's Lead stays open this long after your last message (fast chat), then closes. */
+  leadIdleMs: positiveInt,
   trustedDocDomains: z.array(z.string().min(3)).min(1),
   sessionLimits: z.strictObject({
     triage: sessionLimitsSchema,
@@ -77,6 +79,7 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
     leadQuestionsPerAgent: env["DEBUG_AGENT_LEAD_QUESTIONS"] ?? 3,
     port: env["DEBUG_AGENT_PORT"] ?? 4317,
     approvalTimeoutMs: env["DEBUG_AGENT_APPROVAL_TIMEOUT_MS"] ?? 15 * MINUTE,
+    leadIdleMs: env["DEBUG_AGENT_LEAD_IDLE_MS"] ?? 15 * MINUTE,
     trustedDocDomains:
       env["DEBUG_AGENT_DOC_DOMAINS"]
         ?.split(",")

@@ -25,6 +25,8 @@ export interface FinishedRunSnapshot {
   readonly status: RunStatus;
   readonly triage: TriagePlan | null;
   readonly triageSessionId: string | null;
+  /** Your chat with the Lead after the run: its own compact session (not the investigation's). */
+  readonly chatSessionId: string | null;
   readonly brief: RunBriefDto | null;
   readonly rca: RcaReport | null;
   readonly failure: string | null;
@@ -46,6 +48,7 @@ export class Run {
   private readonly investigationsByRepo = new Map<string, RepoInvestigation>();
   private triagePlanValue: TriagePlan | null = null;
   private triageSessionIdValue: string | null = null;
+  private chatSessionIdValue: string | null = null;
   private rcaValue: RcaReport | null = null;
   private briefValue: RunBrief | null = null;
   private failureValue: string | null = null;
@@ -76,6 +79,7 @@ export class Run {
     run.state = FINISHED_STATES[snapshot.status]();
     run.triagePlanValue = snapshot.triage;
     run.triageSessionIdValue = snapshot.triageSessionId;
+    run.chatSessionIdValue = snapshot.chatSessionId;
     run.briefValue = snapshot.brief ? RunBrief.restore(snapshot.brief) : null;
     run.rcaValue = snapshot.rca;
     run.failureValue = snapshot.failure;
@@ -98,6 +102,15 @@ export class Run {
 
   get triageSessionId(): string | null {
     return this.triageSessionIdValue;
+  }
+
+  get chatSessionId(): string | null {
+    return this.chatSessionIdValue;
+  }
+
+  /** Your chat with the Lead after the run continues in this session. */
+  recordChatSession(sessionId: string): void {
+    this.chatSessionIdValue = sessionId;
   }
 
   /** The Lead's curated shared context (PLAN §8a-bis). */

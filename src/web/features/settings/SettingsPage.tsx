@@ -124,6 +124,41 @@ export const SettingsPage = (): ReactElement => {
                   )}
                 </Setting>
                 <Setting
+                  title="Chat model"
+                  note={noteFor("chatModel")}
+                  help="Sonnet answers your chat sooner; Opus thinks deeper."
+                >
+                  {(labelId) => (
+                    <SegmentedControl
+                      label={{ labelledBy: labelId }}
+                      options={[
+                        { value: "sonnet", label: "Sonnet" },
+                        { value: "opus", label: "Opus" },
+                      ]}
+                      value={settings.chatModel}
+                      onChange={(value) => {
+                        update("chatModel", value);
+                      }}
+                    />
+                  )}
+                </Setting>
+                <Setting
+                  title="Chat effort"
+                  note={noteFor("chatEffort")}
+                  help="How hard the Lead thinks when you chat with it."
+                >
+                  {() => (
+                    <Select
+                      label="Chat effort"
+                      options={EFFORT_OPTIONS}
+                      value={settings.chatEffort ?? DEFAULT_EFFORT}
+                      onChange={(value) => {
+                        update("chatEffort", isEffort(value) ? value : null);
+                      }}
+                    />
+                  )}
+                </Setting>
+                <Setting
                   title="Sandbox answer for new projects"
                   note={noteFor("sandboxByDefault")}
                   help="Pre-selected answer to each run's sandbox question."

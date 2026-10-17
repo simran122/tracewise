@@ -78,3 +78,41 @@ describe("Composer: / command menu", () => {
     expect(input).toHaveFocus();
   });
 });
+
+describe("Composer: stopping the Lead's answer", () => {
+  const actions = (): CommandActions => ({
+    stop: vi.fn(),
+    approve: vi.fn(),
+    deny: vi.fn(),
+    openRca: vi.fn(),
+    status: vi.fn(),
+    sandbox: vi.fn(),
+    mode: vi.fn(),
+    fix: vi.fn(),
+  });
+
+  it("offers Stop while the Lead answers, and Send again once you type the next message", async () => {
+    const onStop = vi.fn();
+    const onSend = vi.fn();
+    render(
+      <Composer
+        onSend={onSend}
+        onStop={onStop}
+        actions={actions()}
+        busy={false}
+        placeholder="Ask"
+        onUnknownCommand={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Stop the answer" }));
+    expect(onStop).toHaveBeenCalledOnce();
+
+    await userEvent.type(screen.getByRole("textbox", { name: "Message the Lead" }), "and the API?{Enter}");
+    expect(onSend).toHaveBeenCalledWith("and the API?");
+  });
+
+  it("has no Stop when the Lead isn't answering", () => {
+    render(<Composer onSend={vi.fn()} actions={actions()} busy={false} placeholder="Ask" onUnknownCommand={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Stop the answer" })).toBeNull();
+  });
+});

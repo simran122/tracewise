@@ -9,6 +9,7 @@ import {
   useDecideApproval,
   useSendMessage,
   useSettings,
+  useStopMessage,
   useStopRun,
 } from "../../shared/api/queries.js";
 import { useRunDrafts, useRunEvents } from "../../shared/api/run-stream.js";
@@ -20,7 +21,7 @@ import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { EmptyState } from "../../shared/ui/Panel.js";
 import { SegmentedControl, type SegmentOption } from "../../shared/ui/SegmentedControl.js";
 import { VirtualList } from "../../shared/ui/VirtualList.js";
-import { ChatRow, TypingRow } from "./ChatRow.js";
+import { ChatRow } from "./ChatRow.js";
 import type { CommandActions } from "./commands.js";
 import { ChatWidthHandle, useChatWidth } from "./ChatWidth.js";
 import { Composer } from "./Composer.js";
@@ -38,7 +39,6 @@ import {
 
 const SANDBOX_ANSWERS: Readonly<Record<string, boolean>> = { on: true, yes: true, off: false, no: false };
 
-const TYPING: ChatItem = { kind: "notice", id: "typing", tone: "neutral", text: "", lane: EVERY_LANE };
 const ALL_LANES = "all";
 
 const LaneLabel = ({ agent, name }: { readonly agent: string; readonly name: string }): ReactElement => (
@@ -54,6 +54,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const timeZone = useSettings().data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const send = useSendMessage(run.id);
   const stop = useStopRun();
+  const stopAnswer = useStopMessage(run.id);
   const decide = useDecideApproval();
   const chooseSandbox = useChooseSandbox(run.id);
   const changeMode = useChangeMode(run.id);
@@ -76,7 +77,9 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
     say(errorText(error), "err");
   };
   // Who is working now goes last, so a quiet stretch (thinking, writing findings) never looks stuck.
-  const working = isLive(run.status) ? currentActivity(events) : [];
+  // A phase's work shows while the run is live; the Lead answering you shows even after the run finished.
+  const working = currentActivity(events).filter((entry) => entry.turn || isLive(run.status));
+  const answering = working.some((entry) => entry.turn);
   const activity: ChatItem[] = working.map(({ lane: activityLane, ...rest }) => ({
     kind: "activity",
     id: `activity-${activityLane}`,
@@ -87,7 +90,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const visible = [...items, ...draftItems(drafts, working), ...activity];
   const inLane =
     lane === ALL_LANES ? visible : visible.filter((item) => item.lane === lane || item.lane === EVERY_LANE);
-  const rows = send.isPending ? [...inLane, TYPING] : inLane;
+  const rows = inLane;
   const lanes: SegmentOption<string>[] = [
     { value: ALL_LANES, label: "All" },
     { value: LEAD_LANE, label: <LaneLabel agent="lead" name="Lead" /> },
@@ -186,15 +189,20 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
             className="messages"
             estimateSize={90}
             followOutput
-            renderItem={(item) =>
-              item === TYPING ? <TypingRow /> : <ChatRow item={item} ctx={{ runId: run.id, timeZone }} />
-            }
+            renderItem={(item) => <ChatRow item={item} ctx={{ runId: run.id, timeZone }} />}
           />
           <ChatWidthHandle area={chatArea} />
         </div>
       )}
       <Composer
         busy={send.isPending}
+        onStop={
+          answering
+            ? () => {
+                stopAnswer.mutate(undefined, { onError: fail });
+              }
+            : undefined
+        }
         placeholder={
           RUN_STATUS[run.status].active
             ? "Ask the Lead while it works… (/ for commands)"

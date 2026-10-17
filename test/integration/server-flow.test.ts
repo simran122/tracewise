@@ -2,19 +2,21 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import type { ApprovalDto, RunDetail, RunSummary } from "../../src/shared/schemas/api.js";
 import { TRIAGE_AGENT_NAME } from "../../src/shared/constants.js";
 import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
-import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.js";
+import { FakeClaudeLauncher, type PromptDecision, tokenFrom } from "../support/fake-claude.js";
 import {
   sampleShopBehaviour as behaviour,
   decisions,
   sampleShopProject as project,
 } from "../support/sample-shop-run.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
-import { sampleRca } from "../support/samples.js";
+import { sampleRca, sampleRcaNarrative } from "../support/samples.js";
 import type { MemoryPage } from "../../src/shared/schemas/memory.js";
+import type { StoredRunEvent } from "../../src/shared/schemas/events.js";
 
 /** Signed-in headers for the current test's server (set by `start`). */
 let AUTH: { readonly cookie: string } = { cookie: "" };
@@ -22,6 +24,7 @@ let container: ServerContainer | null = null;
 
 const start = async (
   webRoot?: string,
+  env: Readonly<Record<string, string>> = {},
 ): Promise<{ server: ServerContainer; launcher: FakeClaudeLauncher }> => {
   decisions.length = 0;
   const launcher = new FakeClaudeLauncher(behaviour);
@@ -31,6 +34,7 @@ const start = async (
       DEBUG_AGENT_LOG_LEVEL: "error",
       DEBUG_AGENT_APPROVAL_TIMEOUT_MS: "5000",
       PATH: process.env["PATH"],
+      ...env,
     },
     logSink: { write: () => undefined },
     launcher,
@@ -378,20 +382,140 @@ const finishRun = async (server: ServerContainer): Promise<RunSummary> => {
 };
 
 describe("chat with the Lead", () => {
-  it("reopens a finished run's Lead session and records both sides of the conversation", async () => {
-    const { server, launcher } = await start();
+  const types = (server: ServerContainer, runId: string): StoredRunEvent[] =>
+    server.facade.eventsSince(runId, 0);
+  /** Sends a message (taken at once, 202) and waits until the Lead's answer to it has ended. */
+  const sendAndWait = async (server: ServerContainer, runId: string, text: string): Promise<void> => {
+    const ended = (): number => types(server, runId).filter((s) => s.event.type === "leadTurnEnded").length;
+    const before = ended();
+    const sent = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${runId}/messages`,
+      headers: AUTH,
+      payload: { text },
+    });
+    expect(sent.statusCode).toBe(202);
+    await expect.poll(ended).toBe(before + 1);
+  };
+
+  it("shows your message, then the Lead's turn, and ends the turn when it has answered", async () => {
+    const { server } = await start();
     const run = await finishRun(server);
-    const response = await server.http.inject({
+    await sendAndWait(server, run.id, "Why is the total null?");
+    const events = types(server, run.id).map((stored) => stored.event);
+    const yours = events.findIndex((e) => e.type === "agentMessage" && e.from.role === "user");
+    const started = events.findIndex((e) => e.type === "leadTurnStarted");
+    const ended = events.findIndex((e) => e.type === "leadTurnEnded");
+    expect(yours).toBeGreaterThan(-1);
+    expect(started).toBeGreaterThan(yours);
+    expect(ended).toBeGreaterThan(started);
+    expect(events[ended]).toMatchObject({ type: "leadTurnEnded", reason: "answered" });
+  });
+
+  it("stops an answer you no longer want", async () => {
+    const { server } = await start();
+    const run = await finishRun(server);
+    await server.http.inject({
       method: "POST",
       url: `/api/runs/${run.id}/messages`,
       headers: AUTH,
-      payload: { text: "Why is the total null?" },
+      payload: { text: "Take your time and re-check everything." },
     });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ answer: "The cart total is null because the price API returns null." });
+    await expect.poll(() => types(server, run.id).some((s) => s.event.type === "leadTurnStarted")).toBe(true);
+    const stop = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/messages/stop`,
+      headers: AUTH,
+    });
+    expect(stop.statusCode).toBe(204);
+    await expect.poll(() => types(server, run.id).some((s) => s.event.type === "leadTurnEnded")).toBe(true);
+    const events = types(server, run.id).map((stored) => stored.event);
+    expect(events.at(-1)).toMatchObject({ type: "leadTurnEnded", reason: "stopped" });
+    const leadLines = events.flatMap((e) =>
+      e.type === "agentMessage" && e.from.role === "lead" ? [e.text] : [],
+    );
+    expect(leadLines).toContain("You stopped the answer.");
+  });
 
-    const leadTurn = launcher.launched.at(-1)?.args ?? [];
-    expect(leadTurn).toEqual(expect.arrayContaining(["--agent", TRIAGE_AGENT_NAME, "--resume"]));
+  it("takes your message at once (202) and streams the answer over the run's events", async () => {
+    const { server } = await start();
+    const run = await finishRun(server);
+    const before = Date.now();
+    const sent = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/messages`,
+      headers: AUTH,
+      payload: { text: "Take your time and re-check everything." },
+    });
+    expect(sent.statusCode).toBe(202);
+    expect(Date.now() - before).toBeLessThan(1000);
+    // The Lead is still thinking: its answer comes later, as events.
+    expect(types(server, run.id).some((s) => s.event.type === "leadTurnEnded")).toBe(false);
+    await server.http.inject({ method: "POST", url: `/api/runs/${run.id}/messages/stop`, headers: AUTH });
+  });
+
+  it("answers two quick messages in order, one turn at a time", async () => {
+    const { server } = await start();
+    const run = await finishRun(server);
+    for (const text of ["first question", "second question"]) {
+      const sent = await server.http.inject({
+        method: "POST",
+        url: `/api/runs/${run.id}/messages`,
+        headers: AUTH,
+        payload: { text },
+      });
+      expect(sent.statusCode).toBe(202);
+    }
+    await expect
+      .poll(() => types(server, run.id).filter((s) => s.event.type === "leadTurnEnded").length)
+      .toBe(2);
+    const flow = types(server, run.id)
+      .map((s) => s.event)
+      .filter((e) => e.type === "leadTurnStarted" || e.type === "leadTurnEnded")
+      .map((e) => e.type);
+    expect(flow).toEqual(["leadTurnStarted", "leadTurnEnded", "leadTurnStarted", "leadTurnEnded"]);
+  });
+
+  it("stopping when the Lead isn't answering changes nothing", async () => {
+    const { server } = await start();
+    const run = await finishRun(server);
+    const before = types(server, run.id).length;
+    const stop = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/messages/stop`,
+      headers: AUTH,
+    });
+    expect(stop.statusCode).toBe(204);
+    expect(types(server, run.id)).toHaveLength(before);
+  });
+
+  it("answers your chat at the chat effort (Low by default), not at the run's effort", async () => {
+    const { server, launcher } = await start();
+    const defaults = await server.http.inject({ method: "GET", url: "/api/settings", headers: AUTH });
+    expect(defaults.json()).toMatchObject({ chatEffort: "low" });
+    await server.http.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: AUTH,
+      payload: { ...defaults.json<Record<string, unknown>>(), effort: "high" },
+    });
+    const run = await finishRun(server);
+    const effortOf = (args: readonly string[] = []): string | undefined => args[args.indexOf("--effort") + 1];
+    // The run's own sessions think at the run's effort…
+    expect(effortOf(launcher.launched[0]?.args)).toBe("high");
+
+    await sendAndWait(server, run.id, "hi");
+    // …your chat with the Lead at the chat effort: the Lead already has the run's context.
+    expect(effortOf(launcher.interactive.at(-1)?.args)).toBe("low");
+  });
+
+  it("talks to a finished run's Lead and records both sides of the conversation", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await sendAndWait(server, run.id, "Why is the total null?");
+
+    const leadTurn = launcher.interactive.at(-1)?.args ?? [];
+    expect(leadTurn).toEqual(expect.arrayContaining(["--agent", TRIAGE_AGENT_NAME]));
     // You can ask the Lead to open a site: your chat turns get Chrome.
     expect(leadTurn).toContain("--chrome");
 
@@ -668,5 +792,261 @@ describe("run titles (P4d)", () => {
     expect(task?.args[task.args.indexOf("--tools") + 1]).toBe("");
     expect(task?.stdin).toContain("crashes when a product has no price");
     expect(launcher.quickTasks).toHaveLength(1);
+  });
+});
+
+describe("a Lead answer cut off by an app restart", () => {
+  it("is closed as interrupted when the app starts again, so the chat doesn't show it thinking forever", () => {
+    const home = mkdtempSync(join(tmpdir(), "dbg-restart-"));
+    const make = (): ServerContainer =>
+      createServerContainer({
+        env: { DEBUG_AGENT_HOME: home, DEBUG_AGENT_LOG_LEVEL: "error", PATH: process.env["PATH"] },
+        logSink: { write: () => undefined },
+        launcher: new FakeClaudeLauncher(behaviour),
+        databasePath: join(home, "runs.db"),
+        passwordHasher: fastPasswordHasher(),
+        secrets: new MemorySecretStore(),
+      });
+    const first = make();
+    // What the event log holds when the app stops mid-answer: a turn that started and never ended.
+    first.database.run(
+      "INSERT INTO run_events (run_id, seq, type, payload_json, created_at) VALUES ('run-x', 1, 'leadTurnStarted', :payload, :at)",
+      {
+        payload: JSON.stringify({
+          runId: "run-x",
+          at: "2026-10-17T12:00:00.000Z",
+          phase: "triage",
+          type: "leadTurnStarted",
+        }),
+        at: "2026-10-17T12:00:00.000Z",
+      },
+    );
+    first.database.close();
+
+    const second = make();
+    const stored = second.database
+      .all(
+        "SELECT payload_json FROM run_events WHERE run_id = 'run-x' ORDER BY seq",
+        z.object({ payload_json: z.string() }),
+      )
+      .map((row) =>
+        z
+          .looseObject({ type: z.string(), reason: z.string().optional() })
+          .parse(JSON.parse(row.payload_json)),
+      );
+    expect(stored.map((event) => [event.type, event.reason])).toEqual([
+      ["leadTurnStarted", undefined],
+      ["leadTurnEnded", "interrupted"],
+    ]);
+    second.database.close();
+  });
+});
+
+describe("the Lead stays open between your messages (fast chat)", () => {
+  const ended = (server: ServerContainer, runId: string): number =>
+    server.facade.eventsSince(runId, 0).filter((s) => s.event.type === "leadTurnEnded").length;
+  const send = async (server: ServerContainer, runId: string, text: string): Promise<void> => {
+    const before = ended(server, runId);
+    const sent = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${runId}/messages`,
+      headers: AUTH,
+      payload: { text },
+    });
+    expect(sent.statusCode).toBe(202);
+    await expect.poll(() => ended(server, runId)).toBe(before + 1);
+  };
+  const lastTurnEnd = (server: ServerContainer, runId: string): unknown =>
+    server.facade
+      .eventsSince(runId, 0)
+      .map((s) => s.event)
+      .findLast((e) => e.type === "leadTurnEnded");
+
+  it("answers several messages from one claude process", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    const oneShot = launcher.launched.length;
+    await send(server, run.id, "first question");
+    await send(server, run.id, "second question");
+    expect(launcher.interactive).toHaveLength(1);
+    expect(launcher.interactive[0]?.args).toEqual(expect.arrayContaining(["--input-format", "stream-json"]));
+    expect(launcher.interactiveMessages).toHaveLength(2);
+    expect(launcher.launched).toHaveLength(oneShot);
+  });
+
+  it("opens chat as a compact Lead on Sonnet: a new session holding the RCA, not the whole investigation", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await send(server, run.id, "first question");
+    const args = launcher.interactive[0]?.args ?? [];
+    expect(args).not.toContain("--resume");
+    expect(args[args.indexOf("--model") + 1]).toBe("sonnet");
+    const opening = launcher.interactiveMessages[0] ?? "";
+    expect(opening).toContain(sampleRcaNarrative().title);
+    expect(opening).toContain(sampleRcaNarrative().rootCause.location);
+    expect(opening).toContain("first question");
+
+    // The open Lead already has all that: the next message carries only a state line and your text.
+    await send(server, run.id, "second question");
+    const second = launcher.interactiveMessages[1] ?? "";
+    expect(second).toContain("second question");
+    expect(second).not.toContain("Shared run brief");
+    expect(second.length).toBeLessThan(1000);
+  });
+
+  it("closes the Lead after a quiet spell, revoking its permission token, and resumes it on the next message", async () => {
+    const { server, launcher } = await start(undefined, { DEBUG_AGENT_LEAD_IDLE_MS: "200" });
+    const run = await finishRun(server);
+    await send(server, run.id, "first question");
+    const token = tokenFrom(launcher.interactive[0] ?? { args: [] });
+    expect(token).not.toBeNull();
+    await expect.poll(() => launcher.interactiveEnded.count).toBe(1);
+    const prompt = await server.http.inject({
+      method: "POST",
+      url: "/internal/permission",
+      headers: { "x-dbg-session": token ?? "" },
+      payload: { toolName: "Read", input: { file_path: "/etc/hosts" }, toolUseId: null },
+    });
+    expect(prompt.json()).toMatchObject({ behavior: "deny" });
+
+    await send(server, run.id, "back again");
+    expect(launcher.interactive).toHaveLength(2);
+    // It resumes your chat with the Lead, not the investigation.
+    const ids = server.database.get(
+      "SELECT chat_session_id, triage_session_id FROM runs WHERE id = :id",
+      z.object({ chat_session_id: z.string().nullable(), triage_session_id: z.string().nullable() }),
+      { id: run.id },
+    );
+    const resumed = launcher.interactive[1]?.args ?? [];
+    expect(ids?.chat_session_id).toBeTruthy();
+    expect(resumed[resumed.indexOf("--resume") + 1]).toBe(ids?.chat_session_id);
+    expect(ids?.chat_session_id).not.toBe(ids?.triage_session_id);
+  });
+
+  it("closes the open Lead before Fix it starts", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await send(server, run.id, "is the fix safe?");
+    const fix = await server.http.inject({ method: "POST", url: `/api/runs/${run.id}/fix`, headers: AUTH });
+    expect(fix.statusCode).toBeLessThan(300);
+    expect(launcher.interactiveEnded.count).toBe(1);
+    await server.runs.settled(run.id);
+  });
+
+  it("stops a long answer without closing the Lead, and answers the next message in the same process", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/messages`,
+      headers: AUTH,
+      payload: { text: "Take your time and re-check everything." },
+    });
+    await expect.poll(() => launcher.interactiveMessages.length).toBe(1);
+    // Pressing Stop twice stops the answer once.
+    const stopTwice = await Promise.all(
+      [1, 2].map(() =>
+        server.http.inject({ method: "POST", url: `/api/runs/${run.id}/messages/stop`, headers: AUTH }),
+      ),
+    );
+    expect(stopTwice.map((reply) => reply.statusCode)).toEqual([204, 204]);
+    await expect.poll(() => lastTurnEnd(server, run.id)).toMatchObject({ reason: "stopped" });
+    await send(server, run.id, "short one");
+    expect(launcher.interactive).toHaveLength(1);
+    expect(launcher.interactiveEnded.count).toBe(0);
+    expect(ended(server, run.id)).toBe(2);
+  });
+
+  const post = async (server: ServerContainer, runId: string, text: string): Promise<void> => {
+    const sent = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${runId}/messages`,
+      headers: AUTH,
+      payload: { text },
+    });
+    expect(sent.statusCode).toBe(202);
+  };
+  const turnEnds = (server: ServerContainer, runId: string): string[] =>
+    server.facade
+      .eventsSince(runId, 0)
+      .flatMap((s) => (s.event.type === "leadTurnEnded" ? [s.event.reason] : []));
+  const stop = async (server: ServerContainer, runId: string): Promise<void> => {
+    await server.http.inject({ method: "POST", url: `/api/runs/${runId}/messages/stop`, headers: AUTH });
+    await expect.poll(() => turnEnds(server, runId)).toContain("stopped");
+  };
+
+  it("answers your second message only after the first answer has ended", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    const started = (): number =>
+      server.facade.eventsSince(run.id, 0).filter((s) => s.event.type === "leadTurnStarted").length;
+    await post(server, run.id, "Take your time and re-check everything.");
+    await expect.poll(() => launcher.interactiveMessages.length).toBe(1);
+    await post(server, run.id, "second question");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(started()).toBe(1);
+    expect(launcher.interactiveMessages).toHaveLength(1);
+
+    await stop(server, run.id);
+    await expect.poll(() => turnEnds(server, run.id)).toEqual(["stopped", "answered"]);
+    expect(launcher.interactiveMessages.at(-1)).toContain("second question");
+  });
+
+  it("keeps a /mode you typed while the Lead was answering", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await post(server, run.id, "Take your time and re-check everything.");
+    await expect.poll(() => launcher.interactiveMessages.length).toBe(1);
+    const mode = await server.http.inject({
+      method: "POST",
+      url: `/api/runs/${run.id}/mode`,
+      headers: AUTH,
+      payload: { mode: run.mode === "auto" ? "manual" : "auto" },
+    });
+    expect(mode.statusCode).toBe(200);
+    await stop(server, run.id);
+    await send(server, run.id, "short one");
+    expect((await runDetail(server, run.id)).mode).toBe(run.mode === "auto" ? "manual" : "auto");
+  });
+
+  it("reopens the open Lead without Chrome once you turn the browser off in Settings", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await send(server, run.id, "first question");
+    expect(launcher.interactive[0]?.args).toContain("--chrome");
+    const settings = await server.http.inject({ method: "GET", url: "/api/settings", headers: AUTH });
+    const saved = await server.http.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: AUTH,
+      payload: { ...settings.json<Record<string, unknown>>(), browser: "off" },
+    });
+    expect(saved.statusCode).toBe(200);
+
+    await send(server, run.id, "second question");
+    expect(launcher.interactive).toHaveLength(2);
+    expect(launcher.interactive[1]?.args).not.toContain("--chrome");
+    expect(launcher.interactiveEnded.count).toBe(1);
+  });
+
+  it("stops the Lead's answer when you press Fix it while it answers", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await post(server, run.id, "Take your time and re-check everything.");
+    await expect.poll(() => launcher.interactiveMessages.length).toBe(1);
+    const fix = await server.http.inject({ method: "POST", url: `/api/runs/${run.id}/fix`, headers: AUTH });
+    expect(fix.statusCode).toBeLessThan(300);
+    await expect.poll(() => turnEnds(server, run.id)).toEqual(["stopped"]);
+    await server.runs.settled(run.id);
+  });
+
+  it("drops a Lead process that died mid-answer, says so, and starts a fresh one for the next message", async () => {
+    const { server, launcher } = await start();
+    const run = await finishRun(server);
+    await send(server, run.id, "Crash now");
+    expect(lastTurnEnd(server, run.id)).toMatchObject({ reason: "failed" });
+    await send(server, run.id, "are you there?");
+    expect(launcher.interactive).toHaveLength(2);
+    expect(lastTurnEnd(server, run.id)).toMatchObject({ reason: "answered" });
   });
 });

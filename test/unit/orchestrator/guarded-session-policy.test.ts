@@ -72,8 +72,32 @@ describe("GuardedSessionPolicy", () => {
     });
     expect(registry.resolve("forged-token")).toBeNull();
 
-    registry.revokeRun("run-1");
+    registry.revokeLease("run-1");
     workspaces.release("run-1");
+    expect(registry.resolve(token)).toBeNull();
+    expect(existsSync(configPath)).toBe(false);
+  });
+
+  it("keeps a chat Lead's token and files when the run's own sessions are released, and frees them with its lease", () => {
+    const spec = policy.apply(new ClaudeCommandBuilder("/repos/shop-web", "p", "sonnet"), {
+      run,
+      source: { phase: "triage" },
+      lease: "run-1:chat",
+    }).value;
+    const configPath = valueAfter(ClaudeCommandBuilder.from(spec).build("claude", {}).args, "--mcp-config");
+    const config = JSON.parse(readFileSync(configPath, "utf8")) as {
+      mcpServers: Record<string, { env: Record<string, string> }>;
+    };
+    const token = config.mcpServers["dbg-bridge"]?.env["DBG_SESSION_TOKEN"] ?? "";
+
+    // A fix (or the run) ending frees only its own sessions: the chat Lead keeps working.
+    registry.revokeLease("run-1");
+    workspaces.release("run-1");
+    expect(registry.resolve(token)).toMatchObject({ runId: "run-1" });
+    expect(existsSync(configPath)).toBe(true);
+
+    registry.revokeLease("run-1:chat");
+    workspaces.release("run-1:chat");
     expect(registry.resolve(token)).toBeNull();
     expect(existsSync(configPath)).toBe(false);
   });

@@ -5,6 +5,8 @@ import { type ChatCommand, type CommandActions, parseInput, slashOptions } from 
 
 export interface ComposerProps {
   readonly onSend: (text: string) => void;
+  /** While the Lead is answering you: stops the answer (offered when the box is empty, so you can still queue more). */
+  readonly onStop?: (() => void) | undefined;
   readonly actions: CommandActions;
   readonly busy: boolean;
   readonly placeholder: string;
@@ -21,6 +23,7 @@ const MENU_KEYS: ReadonlySet<string> = new Set<MenuKey>(["ArrowDown", "ArrowUp",
  */
 export const Composer = ({
   onSend,
+  onStop,
   actions,
   busy,
   placeholder,
@@ -160,15 +163,26 @@ export const Composer = ({
             setDismissedAt(null);
           }}
         />
-        <Button
-          type="submit"
-          variant="primary"
-          icon="arrow-up"
-          className="send"
-          aria-label="Send"
-          busy={busy}
-          disabled={!text.trim()}
-        />
+        {onStop && !text.trim() ? (
+          <Button
+            type="button"
+            variant="primary"
+            icon="circle-pause"
+            className="send"
+            aria-label="Stop the answer"
+            onClick={onStop}
+          />
+        ) : (
+          <Button
+            type="submit"
+            variant="primary"
+            icon="arrow-up"
+            className="send"
+            aria-label="Send"
+            busy={busy}
+            disabled={!text.trim()}
+          />
+        )}
       </div>
     </form>
   );

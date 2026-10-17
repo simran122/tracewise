@@ -52,9 +52,15 @@ import { ClaudeSessionRunner, type SessionRunner } from "./claude/session-runner
 import { type AppConfig, loadAppConfig } from "./core/config.js";
 import { EventBus } from "./core/event-bus.js";
 import { JsonLogger, type LogSink, type Logger } from "./core/logger.js";
-import { NodeProcessLauncher, type ProcessLauncher } from "./core/process.js";
+import {
+  type InteractiveProcessLauncher,
+  NodeProcessLauncher,
+  type ProcessLauncher,
+} from "./core/process.js";
+import { ClaudeLiveSession } from "./claude/live-session.js";
+import { chatLease, LeadSessions } from "./application/lead-sessions.js";
 import { type Clock, type IdGenerator, SystemClock, UuidGenerator } from "./core/system.js";
-import type { RunEvent } from "./domain/run/run-events.js";
+import { LeadTurnEnded, type RunEvent } from "./domain/run/run-events.js";
 import { buildHttpApp } from "./http/app.js";
 import { ProjectFileLoader } from "./infrastructure/project-file-loader.js";
 import {
@@ -87,7 +93,7 @@ export interface ContainerOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly logSink: LogSink;
   /** Test seams. */
-  readonly launcher?: ProcessLauncher;
+  readonly launcher?: ProcessLauncher & InteractiveProcessLauncher;
   readonly clock?: Clock;
   readonly ids?: IdGenerator;
   readonly databasePath?: string;
@@ -111,6 +117,8 @@ interface Core {
   readonly sessions: SessionRunner;
   readonly claude: ClaudeAuthMonitor;
   readonly drafts: LiveDrafts;
+  /** For live sessions (the Lead kept open between your messages). */
+  readonly launcher: InteractiveProcessLauncher;
 }
 
 const buildCore = (options: ContainerOptions): Core => {
@@ -140,6 +148,7 @@ const buildCore = (options: ContainerOptions): Core => {
     sessions,
     claude,
     drafts,
+    launcher,
   };
 };
 
@@ -227,6 +236,8 @@ export interface ServerContainer {
   readonly skills: SkillCatalog;
   /** Claude Code's sign-in (PLAN §10b). */
   readonly claude: ClaudeAuthMonitor;
+  /** Finished runs' Leads kept open between your messages; closed on shutdown. */
+  readonly leadSessions: LeadSessions;
 }
 
 /** The approval bridge runs as `node --import tsx <bridge>`; both paths are absolute so any cwd works. */
@@ -258,6 +269,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     defaultModel: config.defaultModel === "sonnet" ? "sonnet" : "opus",
     defaultMode: "manual",
     effort: null,
+    chatEffort: "low",
+    chatModel: "sonnet",
     skillSources: [...DEFAULT_SKILL_SOURCES],
     sandboxByDefault: false,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -295,6 +308,27 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const parts = buildAgentParts(core);
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
+  const leadSessions = new LeadSessions({
+    open: (spec, context) =>
+      new ClaudeLiveSession(
+        spec,
+        {
+          claudeBin: config.claudeBin,
+          baseEnv: options.env,
+          launcher: core.launcher,
+          clock,
+          logger,
+          drafts: core.drafts,
+        },
+        context,
+      ),
+    release: (runId) => {
+      registry.revokeLease(chatLease(runId));
+      workspaces.release(chatLease(runId));
+    },
+    auth: claude,
+    idleMs: config.leadIdleMs,
+  });
   const browser = new ClaudeInChromePolicy(() => settings.get().browser === "chrome");
   const runs = new RunManager(
     buildOrchestrator(core, policy, parts, sandboxChoices, memory, browser, skills),
@@ -314,7 +348,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     approvals,
     [
       (runId) => {
-        registry.revokeRun(runId);
+        registry.revokeLease(runId);
       },
       (runId) => {
         workspaces.release(runId);
@@ -334,7 +368,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     runs,
     inbox,
     parts.structured,
-    core.sessions,
+    leadSessions,
     parts.catalog,
     parts.prompts,
     policy,
@@ -345,6 +379,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     {
       questionsPerAgent: config.leadQuestionsPerAgent,
       sessionLimits: config.sessionLimits.rcaSynthesis,
+      chatEffort: () => settings.get().chatEffort,
+      chatModel: () => settings.get().chatModel,
     },
   );
   events.subscribe(eventLog);
@@ -354,6 +390,9 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
 
   const interrupted = runStore.failInterrupted("The app stopped while this run was in progress.");
   if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
+  // A Lead answer cut off by the app stopping would otherwise show "Thinking…" forever.
+  for (const runId of eventLog.openLeadTurns())
+    events.publish(new LeadTurnEnded(runId, clock.now(), { phase: "triage" }, "interrupted"));
 
   const audit = new AuditLog(database, clock);
   const commands = new CommandBus(audit, logger);
@@ -409,10 +448,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       logger,
     ),
     markdown: new MarkdownRcaRenderer(),
-    releaseRun: (runId) => {
-      registry.revokeRun(runId);
-      workspaces.release(runId);
-    },
+    leadSessions,
+    logger,
   });
   const dashboard = `http://localhost:${config.port}`;
   const devServer = "http://localhost:5173";
@@ -442,5 +479,5 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     logger,
     webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
   });
-  return { config, logger, http, facade, runs, database, skills, claude };
+  return { config, logger, http, facade, runs, database, skills, claude, leadSessions };
 };

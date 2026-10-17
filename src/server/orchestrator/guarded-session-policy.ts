@@ -47,31 +47,32 @@ const LEAD_TOOLS = [ASK_LEAD_TOOL, CHECK_MESSAGES_TOOL] as const;
 const DATA_SERVER = "dbg-data";
 
 /**
- * Per-run private folder (0700) for session MCP configs. Paths stay short: macOS limits socket paths,
- * and these files may later sit beside the secret broker's socket (spike #3).
+ * Private folder (0700) per lease (a run's own sessions, or a chat Lead beside it) for session MCP configs and
+ * skill plugins. Paths stay short: macOS limits socket paths, and these files may later sit beside the secret
+ * broker's socket (spike #3).
  */
 export class RunWorkspaces {
   private readonly dirs = new Map<string, string>();
 
-  dirFor(runId: string): string {
-    const existing = this.dirs.get(runId);
+  dirFor(lease: string): string {
+    const existing = this.dirs.get(lease);
     if (existing) return existing;
     const dir = mkdtempSync(join(tmpdir(), "dbg-"));
-    this.dirs.set(runId, dir);
+    this.dirs.set(lease, dir);
     return dir;
   }
 
-  writeJson(runId: string, name: string, content: unknown): string {
-    const path = join(this.dirFor(runId), name);
+  writeJson(lease: string, name: string, content: unknown): string {
+    const path = join(this.dirFor(lease), name);
     writeFileSync(path, JSON.stringify(content), { mode: 0o600 });
     return path;
   }
 
-  release(runId: string): void {
-    const dir = this.dirs.get(runId);
+  release(lease: string): void {
+    const dir = this.dirs.get(lease);
     if (!dir) return;
     rmSync(dir, { recursive: true, force: true });
-    this.dirs.delete(runId);
+    this.dirs.delete(lease);
   }
 }
 
@@ -91,18 +92,22 @@ export class GuardedSessionPolicy implements SessionPolicy {
   apply(builder: ClaudeCommandBuilder, context: SessionPolicyContext): ClaudeCommandBuilder {
     const { run, source } = context;
     const { request } = run;
-    const token = this.registry.register({
-      runId: run.id,
-      projectId: request.project.id,
-      source,
-      mode: request.mode,
-      environment: environmentProfile(request.project, request.environment),
-      repoPaths: request.project.repos.map((repo) => repo.localPath),
-      cwd: builder.value.cwd,
-      trustedDocDomains: this.options.trustedDocDomains,
-    });
+    const lease = context.lease ?? run.id;
+    const token = this.registry.register(
+      {
+        runId: run.id,
+        projectId: request.project.id,
+        source,
+        mode: request.mode,
+        environment: environmentProfile(request.project, request.environment),
+        repoPaths: request.project.repos.map((repo) => repo.localPath),
+        cwd: builder.value.cwd,
+        trustedDocDomains: this.options.trustedDocDomains,
+      },
+      lease,
+    );
     this.sessionCounter += 1;
-    const mcpConfig = this.workspaces.writeJson(run.id, `mcp-${this.sessionCounter}.json`, {
+    const mcpConfig = this.workspaces.writeJson(lease, `mcp-${this.sessionCounter}.json`, {
       mcpServers: {
         [BRIDGE_SERVER]: {
           command: this.options.bridge.command,
@@ -120,7 +125,12 @@ export class GuardedSessionPolicy implements SessionPolicy {
     const skills = agent ? this.options.skills.forAgent(agent) : [];
     const skillPlugins =
       skills.length > 0
-        ? [writeSkillPlugin(join(this.workspaces.dirFor(run.id), `plugins-${String(this.sessionCounter)}`), skills)]
+        ? [
+            writeSkillPlugin(
+              join(this.workspaces.dirFor(lease), `plugins-${String(this.sessionCounter)}`),
+              skills,
+            ),
+          ]
         : [];
     const dataTools = this.options.dataTools().map(dataToolName);
     const readOnlyDataTools = this.options.readOnlyDataTools().map(dataToolName);
@@ -143,5 +153,21 @@ export class GuardedSessionPolicy implements SessionPolicy {
       .environment({ MCP_TOOL_TIMEOUT: String(this.options.approvalTimeoutMs + 60_000) })
       .sandbox(request.sandbox)
       .effort(request.effort);
+  }
+
+  fingerprint(builder: ClaudeCommandBuilder, context: SessionPolicyContext): string {
+    const { request } = context.run;
+    const agent = builder.value.agent;
+    return JSON.stringify([
+      builder.value,
+      agent ? this.options.skills.forAgent(agent) : [],
+      this.options.dataTools(),
+      this.options.readOnlyDataTools(),
+      this.options.trustedDocDomains,
+      environmentProfile(request.project, request.environment),
+      request.project.repos.map((repo) => repo.localPath),
+      request.sandbox,
+      request.effort,
+    ]);
   }
 }

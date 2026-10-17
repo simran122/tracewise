@@ -9,7 +9,6 @@ import { z } from "zod";
 import {
   type ApprovalDto,
   approvalDtoSchema,
-  chatMessageResponseSchema,
   type DecisionRequest,
   type RunDetail,
   type RunListQuery,
@@ -128,13 +127,16 @@ export const useDecideApproval = (): UseMutationResult<ApprovalDto, Error, Decid
   });
 };
 
-export const useSendMessage = (runId: string): UseMutationResult<{ answer: string }, Error, string> =>
+/** Taken at once; the Lead's answer arrives over the run's event stream. */
+export const useSendMessage = (runId: string): UseMutationResult<void, Error, string> =>
   useMutation({
     mutationFn: (text: string) =>
-      request(`/api/runs/${encodeURIComponent(runId)}/messages`, chatMessageResponseSchema, {
-        method: "POST",
-        body: { text },
-      }),
+      requestVoid(`/api/runs/${encodeURIComponent(runId)}/messages`, { method: "POST", body: { text } }),
+  });
+
+export const useStopMessage = (runId: string): UseMutationResult<void, Error, void> =>
+  useMutation({
+    mutationFn: () => requestVoid(`/api/runs/${encodeURIComponent(runId)}/messages/stop`, { method: "POST" }),
   });
 
 export const useChooseSandbox = (runId: string): UseMutationResult<void, Error, boolean> => {

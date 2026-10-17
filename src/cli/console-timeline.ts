@@ -17,6 +17,7 @@ import type {
   FixStarted,
   RunFailed,
   LikelyCauseFound,
+  LeadTurnEnded,
   RunTitled,
   RunStatusChanged,
   SessionCompleted,
@@ -87,6 +88,14 @@ export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer
 
   visitInvestigationFailed(event: InvestigationFailed): string {
     return `✗ investigation failed: ${oneLine(event.reason)}`;
+  }
+
+  visitLeadTurnStarted(): null {
+    return null;
+  }
+
+  visitLeadTurnEnded(event: LeadTurnEnded): string | null {
+    return event.reason === "answered" ? null : `· the Lead's answer ${event.reason}`;
   }
 
   visitLikelyCauseFound(event: LikelyCauseFound): string {

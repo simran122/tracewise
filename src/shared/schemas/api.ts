@@ -103,7 +103,6 @@ export const permissionPromptSchema = z.strictObject({
 });
 
 export const chatMessageRequestSchema = z.strictObject({ text: z.string().trim().min(1).max(8000) });
-export const chatMessageResponseSchema = z.strictObject({ answer: z.string() });
 
 export const sandboxChoiceRequestSchema = z.strictObject({ enabled: z.boolean() });
 

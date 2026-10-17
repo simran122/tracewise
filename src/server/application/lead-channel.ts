@@ -1,16 +1,24 @@
 import { type LeadAnswer, leadAnswerSchema } from "../../shared/schemas/lead.js";
-import { TRIAGE_AGENT_NAME } from "../../shared/constants.js";
+import { type EffortLevel, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
 import { ClaudeCommandBuilder, type SessionSpec } from "../claude/session-spec.js";
-import type { SessionRunner } from "../claude/session-runner.js";
+import { chatLease, type LeadSessions } from "./lead-sessions.js";
 import type { SessionLimits } from "../core/config.js";
-import { errorMessage } from "../core/errors.js";
+import { ClaudeSessionError, RunStoppedError, errorMessage } from "../core/errors.js";
 import type { EventPublisher } from "../core/event-bus.js";
 import type { Logger } from "../core/logger.js";
 import type { Clock } from "../core/system.js";
-import { AgentMessageSent, type Participant, type RunEvent } from "../domain/run/run-events.js";
+import {
+  AgentMessageSent,
+  LeadTurnEnded,
+  LeadTurnStarted,
+  type Participant,
+  type RunEvent,
+} from "../domain/run/run-events.js";
+import type { LeadTurnEnd } from "../../shared/schemas/events.js";
 import type { Run } from "../domain/run/run.js";
+import type { RunBrief } from "../domain/run/run-brief.js";
 import type { SessionPolicy } from "../orchestrator/session-policy.js";
 import type { BrowserPolicy } from "../browser/browser-policy.js";
 import type { StructuredSessionExecutor } from "../orchestrator/structured-session.js";
@@ -24,6 +32,10 @@ export interface ActiveRunLookup {
 export interface LeadChannelOptions {
   readonly questionsPerAgent: number;
   readonly sessionLimits: SessionLimits;
+  /** Effort for your chat turns (Settings → Chat effort), read at each turn. */
+  readonly chatEffort: () => EffortLevel | null;
+  /** Model for your chat turns (Settings → Chat model). */
+  readonly chatModel: () => "sonnet" | "opus";
 }
 
 const LEAD_SOURCE = { phase: "triage" } as const;
@@ -62,6 +74,9 @@ export class LeadInbox {
 const AGENT_FALLBACK =
   "The Lead could not answer right now. Continue your investigation and record this as an open question.";
 const USER_FALLBACK = "The Lead could not answer right now. Try again in a moment.";
+const STOPPED = "You stopped the answer.";
+/** A live chat session's messages are written to it one by one; nothing is sent at start. */
+const CHAT_PLACEHOLDER = "(each message is sent to the open session)";
 
 /**
  * Way A messaging (hub-and-spoke): an agent asks its run's Lead; the Lead answers from its own resumed session
@@ -70,14 +85,16 @@ const USER_FALLBACK = "The Lead could not answer right now. Try again in a momen
  */
 export class LeadChannel {
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** The answer to you being written, per run: Stop aborts it. */
+  private readonly turns = new Map<string, AbortController>();
   private readonly asked = new Map<string, number>();
 
   constructor(
     private readonly runs: ActiveRunLookup,
     private readonly inbox: LeadInbox,
     private readonly structured: StructuredSessionExecutor,
-    /** Plain sessions: your chat with the Lead when no agents are running streams as text (no structured reply). */
-    private readonly sessions: SessionRunner,
+    /** Your chat when no agents run: the Lead stays open between messages and answers in streamed text. */
+    private readonly leads: Pick<LeadSessions, "turn">,
     private readonly catalog: AgentCatalog,
     private readonly prompts: PhasePromptFactory,
     private readonly policy: SessionPolicy,
@@ -109,16 +126,13 @@ export class LeadChannel {
     const otherRepos = live.run.investigations.map((inv) => inv.repoId).filter((id) => id !== repoId);
     const brief = live.run.brief;
     if (!brief) return "The Lead is not available yet.";
+    this.announce(live.run, from, question);
+    const prompt = this.prompts.leadQuestion(from, question, brief, otherRepos);
     return this.enqueue(live.run.id, () =>
-      this.consult(
-        live.run,
-        live.signal,
-        from,
-        this.prompts.leadQuestion(from, question, brief, otherRepos),
-        otherRepos,
-        question,
-        AGENT_FALLBACK,
-      ),
+      this.answer(live.run, live.signal, from, prompt, otherRepos).catch((error: unknown) => {
+        this.logger.warn("The Lead could not answer", { runId: live.run.id, error: errorMessage(error) });
+        return AGENT_FALLBACK;
+      }),
     );
   }
 
@@ -132,16 +146,75 @@ export class LeadChannel {
       return "This run has no Lead session to talk to (it ended before triage finished).";
     const you: Participant = { role: "user", agent: "you", repoId: null };
     const otherRepos = live ? run.investigations.map((inv) => inv.repoId) : [];
-    const browser = this.browser.access(run.request, LEAD_SOURCE);
-    return this.enqueue(run.id, () =>
-      this.consult(
-        run,
-        signal,
-        you,
-        this.prompts.userMessage(text, brief, run, otherRepos, browser),
-        otherRepos,
+    // Your message shows at once; the Lead's turn starts when its earlier answers are done.
+    this.announce(run, you, text);
+    const answer =
+      otherRepos.length === 0
+        ? (turnSignal: AbortSignal) => this.chat(run, turnSignal, text, brief)
+        : (turnSignal: AbortSignal) =>
+            this.answer(
+              run,
+              turnSignal,
+              you,
+              this.prompts.userMessage(
+                text,
+                brief,
+                run,
+                otherRepos,
+                this.browser.access(run.request, LEAD_SOURCE),
+              ),
+              otherRepos,
+            );
+    return this.enqueue(run.id, () => this.userTurn(run, signal, you, answer));
+  }
+
+  /** Stops the Lead's answer to you on this run. False when it isn't answering (nothing to stop). */
+  stop(runId: string): boolean {
+    const turn = this.turns.get(runId);
+    if (!turn) return false;
+    turn.abort(new RunStoppedError(STOPPED));
+    return true;
+  }
+
+  /**
+   * One answer to you, between `LeadTurnStarted` and `LeadTurnEnded`: the chat shows "Thinking…" in between and
+   * offers Stop. A stopped or failed answer leaves one line from the Lead saying so.
+   */
+  private async userTurn(
+    run: Run,
+    signal: AbortSignal,
+    you: Participant,
+    answer: (signal: AbortSignal) => Promise<string>,
+  ): Promise<string> {
+    const stop = new AbortController();
+    this.turns.set(run.id, stop);
+    this.events.publish(new LeadTurnStarted(run.id, this.clock.now(), LEAD_SOURCE));
+    let reason: LeadTurnEnd = "answered";
+    try {
+      return await answer(AbortSignal.any([signal, stop.signal]));
+    } catch (error: unknown) {
+      reason = signal.aborted || stop.signal.aborted ? "stopped" : "failed";
+      if (reason === "failed")
+        this.logger.warn("The Lead could not answer", { runId: run.id, error: errorMessage(error) });
+      const line = reason === "stopped" ? STOPPED : USER_FALLBACK;
+      this.events.publish(new AgentMessageSent(run.id, this.clock.now(), LEAD_SOURCE, lead(), you, line));
+      return line;
+    } finally {
+      this.turns.delete(run.id);
+      this.events.publish(new LeadTurnEnded(run.id, this.clock.now(), LEAD_SOURCE, reason));
+    }
+  }
+
+  /** The question or message, in the chat as it's sent. */
+  private announce(run: Run, from: Participant, text: string): void {
+    this.events.publish(
+      new AgentMessageSent(
+        run.id,
+        this.clock.now(),
+        from.repoId ? { phase: "repoInvestigation", repoId: from.repoId } : { phase: "run" },
+        from,
+        lead(),
         text,
-        USER_FALLBACK,
       ),
     );
   }
@@ -167,38 +240,31 @@ export class LeadChannel {
     for (const key of this.asked.keys()) if (key.startsWith(`${runId}|`)) this.asked.delete(key);
   }
 
-  private async consult(
+  /** The Lead's answer from its own resumed session. Throws when it can't answer; callers decide what's said. */
+  private async answer(
     run: Run,
     signal: AbortSignal,
     from: Participant,
     prompt: string,
     otherRepos: readonly string[],
-    question: string,
-    fallback: string,
   ): Promise<string> {
-    this.events.publish(
-      new AgentMessageSent(
-        run.id,
-        this.clock.now(),
-        from.repoId ? { phase: "repoInvestigation", repoId: from.repoId } : { phase: "run" },
-        from,
-        lead(),
-        question,
-      ),
-    );
     const sessionId = run.triageSessionId;
     const brief = run.brief;
     if (!sessionId || !brief) return "The Lead is not available yet.";
     const { request } = run;
 
+    // Keeps the run's model: this resumes the investigation, whose prompt cache another model can't read.
+    const yours = from.role === "user";
     const builder = new ClaudeCommandBuilder(request.project.primaryRepo.localPath, prompt, request.model)
       .asAgent(TRIAGE_AGENT_NAME, this.catalog.definitions(request.model))
       .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
-      .useBrowser(from.role === "user" ? (this.browser.access(request, LEAD_SOURCE)?.tools ?? null) : null)
+      .useBrowser(yours ? (this.browser.access(request, LEAD_SOURCE)?.tools ?? null) : null)
       .resume(sessionId);
-
-    const spec = this.policy.apply(builder, { run, source: LEAD_SOURCE }).value;
-    if (from.role === "user" && otherRepos.length === 0) return this.reply(run, signal, spec, from, fallback);
+    const policySpec = this.policy.apply(builder, { run, source: LEAD_SOURCE }).value;
+    // Your messages think at the chat effort; agents' questions keep the run's.
+    const spec = yours
+      ? ClaudeCommandBuilder.from(policySpec).effort(this.options.chatEffort()).value
+      : policySpec;
 
     const validator = leadAnswerSchema.superRefine((answer, ctx) => {
       answer.forward.forEach((note, index) => {
@@ -212,23 +278,17 @@ export class LeadChannel {
       });
     });
 
-    let answer: LeadAnswer;
-    try {
-      const result = await this.structured.execute(spec, leadAnswerSchema, validator, {
-        runId: run.id,
-        source: LEAD_SOURCE,
-        limits: this.options.sessionLimits,
-        signal,
-        onEvent: (event) => {
-          this.events.publish(event);
-        },
-      });
-      run.updateLeadSession(result.sessionId);
-      answer = result.value;
-    } catch (error: unknown) {
-      this.logger.warn("The Lead could not answer", { runId: run.id, error: errorMessage(error) });
-      return fallback;
-    }
+    const result = await this.structured.execute(spec, leadAnswerSchema, validator, {
+      runId: run.id,
+      source: LEAD_SOURCE,
+      limits: this.options.sessionLimits,
+      signal,
+      onEvent: (event) => {
+        this.events.publish(event);
+      },
+    });
+    run.updateLeadSession(result.sessionId);
+    const answer: LeadAnswer = result.value;
 
     for (const note of answer.forward) {
       if (!this.inbox.push(run.id, note.repoId, note.message)) continue;
@@ -257,30 +317,51 @@ export class LeadChannel {
    * Your chat when no agents are running: nothing to forward, so the Lead answers in plain text and it streams into
    * the chat as it's written (its messages are the session's own text events), like Claude Code.
    */
-  private async reply(
-    run: Run,
-    signal: AbortSignal,
-    spec: SessionSpec,
-    you: Participant,
-    fallback: string,
-  ): Promise<string> {
-    try {
-      const outcome = await this.sessions.run(spec, {
+  /**
+   * Your chat when no agents run: a compact Lead of its own — a new session that gets the RCA and the brief with your
+   * first message (not the investigation's 100k+ tokens), resumed for later chats — kept open between messages by
+   * LeadSessions, on the chat model and effort. Later messages carry only the run's state line and your text.
+   */
+  private async chat(run: Run, signal: AbortSignal, text: string, brief: RunBrief): Promise<string> {
+    const { request } = run;
+    const resume = run.chatSessionId;
+    const model = this.options.chatModel();
+    const effort = this.options.chatEffort();
+    const browser = this.browser.access(request, LEAD_SOURCE);
+    const builder = new ClaudeCommandBuilder(request.project.primaryRepo.localPath, CHAT_PLACEHOLDER, model)
+      .asAgent(TRIAGE_AGENT_NAME, this.catalog.definitions(model))
+      .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
+      .useBrowser(browser?.tools ?? null);
+    // Its own lease: closing the chat Lead never frees a fix's sessions, and a fix ending never frees the Lead's.
+    const context = { run, source: LEAD_SOURCE, lease: chatLease(run.id) };
+    // What it runs with: when this changes (Settings, skills, the project), the open Lead is replaced.
+    const setup = JSON.stringify([effort, this.policy.fingerprint(builder, context)]);
+    // Built only when a session is started: a Lead kept open reuses its permission token and MCP config.
+    const spec = (): SessionSpec =>
+      ClaudeCommandBuilder.from(
+        this.policy.apply(resume ? builder.resume(resume) : builder, context).value,
+      ).effort(effort).value;
+    const result = await this.leads.turn(
+      run.id,
+      setup,
+      spec,
+      {
         runId: run.id,
         source: LEAD_SOURCE,
-        limits: this.options.sessionLimits,
-        signal,
         onEvent: (event) => {
           this.events.publish(event);
         },
-      });
-      run.updateLeadSession(outcome.result.sessionId);
-      const text = outcome.result.text.trim();
-      if (!outcome.result.isError && text) return text;
-    } catch (error: unknown) {
-      this.logger.warn("The Lead could not answer", { runId: run.id, error: errorMessage(error) });
-    }
-    this.events.publish(new AgentMessageSent(run.id, this.clock.now(), LEAD_SOURCE, lead(), you, fallback));
-    return fallback;
+      },
+      (opened) =>
+        opened && !resume
+          ? this.prompts.chatOpening(text, brief, run, browser)
+          : this.prompts.chatTurn(text, run),
+      signal,
+      this.options.sessionLimits,
+    );
+    run.recordChatSession(result.sessionId);
+    const answer = result.text.trim();
+    if (result.isError || !answer) throw new ClaudeSessionError("The Lead returned no answer", "");
+    return answer;
   }
 }

@@ -293,8 +293,9 @@ describe("currentActivity", () => {
         agent: "dbg-api-debugger",
         doing: "Writing findings",
         since: "2026-10-16T10:01:00.000Z",
+        turn: false,
       },
-      { lane: "lead", agent: "dbg-triage", doing: "Writing the RCA", since: AT },
+      { lane: "lead", agent: "dbg-triage", doing: "Writing the RCA", since: AT, turn: false },
     ]);
   });
 
@@ -456,5 +457,46 @@ describe("answers before the RCA", () => {
       ev({ type: "investigationCompleted", phase: "repoInvestigation", repoId: "shop-web", summary: "old" }),
     ]);
     expect(items.map((item) => item.kind)).toEqual(["handoff"]);
+  });
+});
+
+describe("the Lead answering you", () => {
+  const terminal = ev({ type: "status", phase: "run", status: "succeeded" });
+
+  it("shows the Lead thinking from the start of its answer to its end, also after the run finished", () => {
+    const started = ev({ type: "leadTurnStarted", phase: "triage" });
+    const inside = ev({ type: "sessionStarted", phase: "triage", sessionId: "s9", model: "opus", cwd: "/w" });
+    const answering = currentActivity([terminal, started, inside]);
+    expect(answering).toEqual([
+      expect.objectContaining({ lane: "lead", agent: "dbg-triage", doing: "Thinking", turn: true }),
+    ]);
+    expect(
+      currentActivity([
+        terminal,
+        started,
+        inside,
+        ev({ type: "leadTurnEnded", phase: "triage", reason: "answered" }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("keeps counting from the start of the answer when the Lead's session starts, instead of going back to 0s", () => {
+    const started: StoredRunEvent = {
+      seq: 900,
+      event: { runId: "run-1", at: AT, type: "leadTurnStarted", phase: "triage" },
+    };
+    const inside: StoredRunEvent = {
+      seq: 901,
+      event: {
+        runId: "run-1",
+        at: "2026-10-16T10:00:02.000Z",
+        type: "sessionStarted",
+        phase: "triage",
+        sessionId: "s9",
+        model: "sonnet",
+        cwd: "/w",
+      },
+    };
+    expect(currentActivity([terminal, started, inside])[0]?.since).toBe(AT);
   });
 });

@@ -47,16 +47,15 @@ export const decisions: PromptDecision[] = [];
 /** Triage asks to run a reproduction (needs approval), then everything completes with valid structured output. */
 export async function* sampleShopBehaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
   yield init(session);
-  if (session.agent === TRIAGE_AGENT_NAME && session.resume === null) {
-    yield toolUse("toolu_repro", "Bash", { command: "node repro.js" });
-    const decision = await session.ask("Bash", { command: "node repro.js" });
-    decisions.push(decision);
-    yield toolResult(
-      "toolu_repro",
-      decision.behavior === "allow" ? "NaN" : (decision.message ?? "denied"),
-      decision.behavior === "deny",
-    );
-    yield result(session, sampleTriagePlan());
+  // Your chat comes first: a compact chat Lead is a new session, like triage, but its prompt is your message.
+  if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("Crash now")) {
+    // The claude process dies mid-answer.
+    session.crash();
+    return;
+  }
+  if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("Take your time")) {
+    // A long answer you stop: the Lead keeps thinking until its process is killed.
+    await session.untilKilled();
     return;
   }
   if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("# Message from the user")) {
@@ -72,6 +71,18 @@ export async function* sampleShopBehaviour(session: FakeSession): AsyncGenerator
       message: { content: [{ type: "text", text: answer }] },
     };
     yield { ...result(session, undefined), result: answer };
+    return;
+  }
+  if (session.agent === TRIAGE_AGENT_NAME && session.resume === null) {
+    yield toolUse("toolu_repro", "Bash", { command: "node repro.js" });
+    const decision = await session.ask("Bash", { command: "node repro.js" });
+    decisions.push(decision);
+    yield toolResult(
+      "toolu_repro",
+      decision.behavior === "allow" ? "NaN" : (decision.message ?? "denied"),
+      decision.behavior === "deny",
+    );
+    yield result(session, sampleTriagePlan());
     return;
   }
   if (session.agent === TRIAGE_AGENT_NAME) {

@@ -12,7 +12,8 @@ import type {
 import type { StoredRunEvent } from "../../shared/schemas/events.js";
 import type { ProjectDto } from "../../shared/schemas/project.js";
 import type { AppSettings } from "../../shared/schemas/settings.js";
-import { NotFoundError, ValidationError, ConflictError } from "../core/errors.js";
+import { NotFoundError, ValidationError, ConflictError, errorMessage } from "../core/errors.js";
+import type { Logger } from "../core/logger.js";
 import type { DecisionChannel } from "../domain/approval/approval.js";
 import type { RunMode } from "../../shared/constants.js";
 import { RunRequestBuilder } from "../domain/run/run-request.js";
@@ -46,6 +47,7 @@ import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
 import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
+import type { LeadSessions } from "./lead-sessions.js";
 import type { RunTitleWriter } from "./run-titles.js";
 
 export interface FacadeDeps {
@@ -66,8 +68,9 @@ export interface FacadeDeps {
   readonly claude: Pick<ClaudeAuthMonitor, "require">;
   /** A short title for each new run, written in the background. */
   readonly titles: Pick<RunTitleWriter, "write">;
-  /** Releases per-run resources (tokens, workspaces) after a finished run's Lead was reopened. */
-  readonly releaseRun: (runId: string) => void;
+  /** Finished runs' Leads kept open between your messages; closed before Fix it starts. */
+  readonly leadSessions: Pick<LeadSessions, "close">;
+  readonly logger: Logger;
 }
 
 const DECISION_CHANNEL: Readonly<Record<Actor, DecisionChannel>> = {
@@ -214,6 +217,10 @@ export class DebugAgentFacade {
   async fixRun(runId: string, actor: Actor): Promise<RunSummary> {
     if (this.deps.runs.activeRun(runId)) throw new ValidationError(`Run ${runId} is still running.`);
     await this.deps.claude.require();
+    // The fix resumes the specialists; the Lead you were chatting with stops answering and closes first (your next
+    // message reopens it).
+    this.deps.lead.stop(runId);
+    this.deps.leadSessions.close(runId);
     const run = this.restore(runId);
     fixTargets(run);
     await this.deps.commands.execute(
@@ -239,30 +246,38 @@ export class DebugAgentFacade {
     return this.summary(runId);
   }
 
-  /** You → the run's Lead. Live runs answer from their running Lead; finished runs reopen the Lead's session. */
-  async sendMessage(runId: string, text: string, actor: Actor): Promise<string> {
+  /**
+   * You → the run's Lead. Returns as soon as the message is taken: the answer streams over the run's events
+   * (`leadTurnStarted`, its text, `leadTurnEnded`). Live runs answer from their running Lead; finished runs reopen it.
+   */
+  async sendMessage(runId: string, text: string, actor: Actor): Promise<void> {
     await this.deps.claude.require();
     const live = this.deps.runs.activeRun(runId);
-    if (live) {
-      return this.deps.commands.execute(
-        new SendChatMessageCommand(runId, text, () =>
-          this.deps.lead.fromUser(live.run, live.signal, text, true),
-        ),
-        actor,
-      );
-    }
-    const run = this.restore(runId);
-    try {
-      return await this.deps.commands.execute(
-        new SendChatMessageCommand(runId, text, () =>
-          this.deps.lead.fromUser(run, new AbortController().signal, text, false),
-        ),
-        actor,
-      );
-    } finally {
-      this.deps.runStore.save(run);
-      this.deps.releaseRun(runId);
-    }
+    const run = live?.run ?? this.restore(runId);
+    if (!run.triageSessionId || !run.brief)
+      throw new ValidationError("This run has no Lead to talk to: it ended before triage finished.");
+    const turn = this.deps.commands.execute(
+      new SendChatMessageCommand(runId, text, () =>
+        this.deps.lead.fromUser(run, live?.signal ?? new AbortController().signal, text, live !== null),
+      ),
+      actor,
+    );
+    // The turn's own events tell the chat how it went; LeadChannel logs failures. Only the chat's session is saved:
+    // the run read for this message may be stale by the time it's answered (a /mode, a fix).
+    void turn
+      .catch(() => undefined)
+      .then(() => {
+        if (run.chatSessionId) this.deps.runStore.saveChatSession(runId, run.chatSessionId);
+      })
+      .catch((error: unknown) => {
+        this.deps.logger.warn("Couldn't save the chat session", { runId, error: errorMessage(error) });
+      });
+  }
+
+  /** Stop the Lead's answer to you. Nothing happens when it isn't answering. */
+  stopMessage(runId: string): void {
+    this.getRun(runId);
+    this.deps.lead.stop(runId);
   }
 
   /** An agent asks its own run's Lead (way A). The session token decides which run and repo it belongs to. */
@@ -286,8 +301,33 @@ export class DebugAgentFacade {
   }
 
   private summary(runId: string): RunSummary {
-    const { id, projectId, environment, mode, model, effort, problem, status, trigger, title, createdAt, updatedAt } =
-      this.getRun(runId);
-    return { id, projectId, environment, mode, model, effort, problem, status, trigger, title, createdAt, updatedAt };
+    const {
+      id,
+      projectId,
+      environment,
+      mode,
+      model,
+      effort,
+      problem,
+      status,
+      trigger,
+      title,
+      createdAt,
+      updatedAt,
+    } = this.getRun(runId);
+    return {
+      id,
+      projectId,
+      environment,
+      mode,
+      model,
+      effort,
+      problem,
+      status,
+      trigger,
+      title,
+      createdAt,
+      updatedAt,
+    };
   }
 }

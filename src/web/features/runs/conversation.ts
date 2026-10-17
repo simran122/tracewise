@@ -477,6 +477,8 @@ export interface Activity {
   readonly doing: string;
   /** When they started doing it: the row counts up from here. */
   readonly since: string;
+  /** The Lead answering one of your messages (shown even after the run finished; it can be stopped). */
+  readonly turn: boolean;
 }
 
 type Phase = RunEventDto["phase"];
@@ -540,13 +542,24 @@ export const currentActivity = (events: readonly StoredRunEvent[]): Activity[] =
       working.clear();
       continue;
     }
-    if (ENDS_LANE[event.type]?.(event)) {
+    if (event.type === "leadTurnStarted") {
+      working.set(LEAD_LANE, {
+        lane: LEAD_LANE,
+        agent: TRIAGE_AGENT_NAME,
+        doing: "Thinking",
+        since: event.at,
+        turn: true,
+      });
+      continue;
+    }
+    if (event.type === "leadTurnEnded" || ENDS_LANE[event.type]?.(event)) {
       working.delete(lane);
       continue;
     }
     const current = working.get(lane);
     if (event.type !== "sessionStarted" && !current) continue;
-    const thinking = THINKING[event.phase];
+    // While the Lead answers you, its session's own start doesn't relabel the answer "Triaging".
+    const thinking = current?.turn ? "Thinking" : THINKING[event.phase];
     const doing: Partial<Record<RunEventDto["type"], () => string>> = {
       sessionStarted: () => thinking,
       agentText: () => thinking,
@@ -561,7 +574,9 @@ export const currentActivity = (events: readonly StoredRunEvent[]): Activity[] =
     const next = doing[event.type]?.();
     if (next === undefined) continue;
     const agent = lane === LEAD_LANE ? TRIAGE_AGENT_NAME : (specialists.get(lane) ?? "dbg-debugger");
-    working.set(lane, { lane, agent, doing: next, since: event.at });
+    // The timer counts from when the lane started doing this, not from its latest event.
+    const since = current?.doing === next ? current.since : event.at;
+    working.set(lane, { lane, agent, doing: next, since, turn: current?.turn ?? false });
   }
   return [...working.values()];
 };

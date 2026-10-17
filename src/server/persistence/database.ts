@@ -208,6 +208,11 @@ const MIGRATIONS: readonly Migration[] = [
     version: 15,
     sql: `ALTER TABLE runs ADD COLUMN title TEXT;`,
   },
+  {
+    // Your chat with a finished run's Lead: its own compact session, apart from the investigation's (P4d).
+    version: 16,
+    sql: `ALTER TABLE runs ADD COLUMN chat_session_id TEXT;`,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

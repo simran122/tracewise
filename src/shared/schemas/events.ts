@@ -39,6 +39,10 @@ const participantSchema = z.strictObject({
 
 export const approvalDecisionSchema = z.enum(["approved", "denied", "expired"]);
 
+/** How one of the Lead's answers to you ended: "interrupted" when the app stopped while it was answering. */
+export const LEAD_TURN_ENDS = ["answered", "stopped", "failed", "interrupted"] as const;
+export type LeadTurnEnd = (typeof LEAD_TURN_ENDS)[number];
+
 /** Who decided an approval. "auto": approved without asking because the run is in Auto mode. */
 export const DECISION_CHANNELS = ["dashboard", "slack", "timeout", "system", "auto"] as const;
 export const decisionChannelSchema = z.enum(DECISION_CHANNELS);
@@ -103,6 +107,9 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     rootCause: codeLocationSchema.nullable().optional(),
     confidence: z.enum(CONFIDENCE_LEVELS).optional(),
   }),
+  /** The Lead starts answering your message (it may have waited for an earlier answer): "Thinking…" shows. */
+  z.strictObject({ ...base, type: z.literal("leadTurnStarted") }),
+  z.strictObject({ ...base, type: z.literal("leadTurnEnded"), reason: z.enum(LEAD_TURN_ENDS) }),
   /** Triage's best guess at the root cause, shown at once while specialists verify it. */
   z.strictObject({ ...base, type: z.literal("likelyCause"), cause: likelyCauseSchema }),
   z.strictObject({ ...base, type: z.literal("investigationFailed"), reason: z.string() }),

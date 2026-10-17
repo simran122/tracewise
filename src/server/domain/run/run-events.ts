@@ -4,6 +4,7 @@ import type { ConfidenceLevel } from "../../../shared/constants.js";
 import type { CodeLocation, LikelyCause, RcaReport } from "../../../shared/schemas/rca.js";
 import type { RunStatus } from "./run-state.js";
 import type { DecisionChannel } from "../approval/approval.js";
+import type { LeadTurnEnd } from "../../../shared/schemas/events.js";
 
 /** Which lane of the run produced an event: the run itself, a phase, or a repo investigation. */
 export interface EventSource {
@@ -25,6 +26,8 @@ export interface RunEventVisitor<TResult> {
   visitInvestigationFailed(event: InvestigationFailed): TResult;
   visitRcaReady(event: RcaReady): TResult;
   visitLikelyCauseFound(event: LikelyCauseFound): TResult;
+  visitLeadTurnStarted(event: LeadTurnStarted): TResult;
+  visitLeadTurnEnded(event: LeadTurnEnded): TResult;
   visitFixStarted(event: FixStarted): TResult;
   visitFixFinished(event: FixFinished): TResult;
   visitRunFailed(event: RunFailed): TResult;
@@ -242,6 +245,29 @@ export class InvestigationFailed extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitInvestigationFailed(this);
+  }
+}
+
+/** The Lead starts answering one of your messages. */
+export class LeadTurnStarted extends RunEvent {
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitLeadTurnStarted(this);
+  }
+}
+
+/** The Lead's answer to your message is over: answered, stopped by you, failed, or cut off by an app restart. */
+export class LeadTurnEnded extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly reason: LeadTurnEnd,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitLeadTurnEnded(this);
   }
 }
 

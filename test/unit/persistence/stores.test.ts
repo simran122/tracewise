@@ -11,7 +11,12 @@ import {
   ProjectStore,
 } from "../../../src/server/persistence/stores.js";
 import { RepoInvestigation } from "../../../src/server/domain/run/repo-investigation.js";
-import { AgentText, RunStatusChanged } from "../../../src/server/domain/run/run-events.js";
+import {
+  AgentText,
+  LeadTurnEnded,
+  LeadTurnStarted,
+  RunStatusChanged,
+} from "../../../src/server/domain/run/run-events.js";
 import { Run } from "../../../src/server/domain/run/run.js";
 import { Approval } from "../../../src/server/domain/approval/approval.js";
 import { FixedClock } from "../../support/fakes.js";
@@ -135,11 +140,14 @@ describe("RunStore", () => {
     investigation.complete(sampleFindings("shop-web", "dbg-frontend-debugger"));
     run.beginSynthesis();
     run.succeed(sampleRca());
+    run.recordChatSession("chat-session");
     store.save(run);
 
     const restored = store.restore("run-3", sampleProject());
     expect(restored?.status).toBe("succeeded");
     expect(restored?.triageSessionId).toBe("triage-session");
+    // Your chat with the Lead is its own, compact session, kept apart from the investigation.
+    expect(restored?.chatSessionId).toBe("chat-session");
     expect(restored?.brief?.toDto()).toEqual(run.brief?.toDto());
     expect(restored?.rca?.title).toBe(sampleRca().title);
     expect(restored?.investigations[0]?.findings).toEqual(investigation.findings);
@@ -173,6 +181,8 @@ describe("SettingsStore", () => {
       defaultModel: "opus",
       defaultMode: "manual",
       effort: null,
+      chatEffort: "low",
+      chatModel: "sonnet",
       sandboxByDefault: false,
       skillSources: ["anthropics/skills"],
       timeZone: "UTC",
@@ -222,6 +232,19 @@ describe("RunEventLog", () => {
     const restarted = new RunEventLog(db, clock);
     restarted.notify(new AgentText("run-1", clock.now(), { phase: "triage" }, "b"));
     expect(restarted.since("run-1", 0).map((s) => s.seq)).toEqual([1, 2]);
+  });
+
+  it("finds the Lead answers left open (the app stopped mid-answer), so they can be closed at start-up", () => {
+    const { db, clock } = setup();
+    const log = new RunEventLog(db, clock);
+    const lead = { phase: "run" } as const;
+    log.notify(new LeadTurnStarted("open", clock.now(), lead));
+    log.notify(new LeadTurnStarted("closed", clock.now(), lead));
+    log.notify(new LeadTurnEnded("closed", clock.now(), lead, "answered"));
+    log.notify(new LeadTurnStarted("reopened", clock.now(), lead));
+    log.notify(new LeadTurnEnded("reopened", clock.now(), lead, "answered"));
+    log.notify(new LeadTurnStarted("reopened", clock.now(), lead));
+    expect(log.openLeadTurns().sort()).toEqual(["open", "reopened"]);
   });
 });
 

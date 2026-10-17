@@ -351,15 +351,3 @@ export const ChatRow = ({
   );
 };
 
-export const TypingRow = (): ReactElement => (
-  <div className="chat-row">
-    <div className="chat-group">
-      <Sender agent="lead" />
-      <div className="bubble typing" role="status" aria-label="The Lead is answering">
-        <i />
-        <i />
-        <i />
-      </div>
-    </div>
-  </div>
-);

@@ -6,6 +6,11 @@ import type { Run } from "../domain/run/run.js";
 export interface SessionPolicyContext {
   readonly run: Run;
   readonly source: EventSource;
+  /**
+   * Who owns the session's token and files, freed together: the run's own sessions by default (when the run ends),
+   * or a chat Lead kept open beside the run (when it closes), so neither can free the other's.
+   */
+  readonly lease?: string;
 }
 
 /**
@@ -14,6 +19,11 @@ export interface SessionPolicyContext {
  */
 export interface SessionPolicy {
   apply(builder: ClaudeCommandBuilder, context: SessionPolicyContext): ClaudeCommandBuilder;
+  /**
+   * What `apply` would give a session started now (its spec, tools, skills, repos), as a string to compare: a
+   * session kept open is replaced when it changes. Issues no token and writes nothing.
+   */
+  fingerprint(builder: ClaudeCommandBuilder, context: SessionPolicyContext): string;
 }
 
 /** Read-only investigation tools that never need approval (CLI policy). */
@@ -90,5 +100,10 @@ export class ReadOnlyInvestigationPolicy implements SessionPolicy {
       .mcpConfigs([], true)
       .sandbox(context.run.request.sandbox)
       .effort(context.run.request.effort);
+  }
+
+  fingerprint(builder: ClaudeCommandBuilder, context: SessionPolicyContext): string {
+    const { request } = context.run;
+    return JSON.stringify([builder.value, request.sandbox, request.effort]);
   }
 }

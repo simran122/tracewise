@@ -1,7 +1,7 @@
 import type { AgentDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type { EffortLevel } from "../../shared/constants.js";
 import { ValidationError } from "../core/errors.js";
-import type { ProcessSpec } from "../core/process.js";
+import type { InteractiveProcessSpec, ProcessSpec } from "../core/process.js";
 
 /** Permission modes we allow. `bypassPermissions` and `auto` are deliberately unrepresentable. */
 export type SessionPermissionMode = "manual" | "acceptEdits" | "plan" | "dontAsk";
@@ -207,7 +207,24 @@ export class ClaudeCommandBuilder {
 
   /** Produces the process to launch. The prompt travels via stdin, never argv. */
   build(claudeBin: string, baseEnv: Readonly<Record<string, string | undefined>>): ProcessSpec {
-    this.validate();
+    this.validate(true);
+    return { ...this.command(claudeBin, baseEnv), stdin: this.spec.prompt };
+  }
+
+  /**
+   * A process that stays open for several messages (`--input-format stream-json`): each message is written to its
+   * stdin later, one user line per turn, so no prompt is sent at start (spike, P4d).
+   */
+  buildInteractive(claudeBin: string, baseEnv: Readonly<Record<string, string | undefined>>): InteractiveProcessSpec {
+    this.validate(false);
+    const command = this.command(claudeBin, baseEnv);
+    return { ...command, args: [...command.args, "--input-format", "stream-json"] };
+  }
+
+  private command(
+    claudeBin: string,
+    baseEnv: Readonly<Record<string, string | undefined>>,
+  ): InteractiveProcessSpec {
     const spec = this.withStructuredOutputTool(this.spec);
     // Partial messages: text streams to the chat as it's written, like Claude Code, instead of a whole message later.
     const args: string[] = [
@@ -255,7 +272,7 @@ export class ClaudeCommandBuilder {
     if (spec.restricted) push("--restricted");
     if (spec.noTools) push("--tools", "", "--disable-slash-commands");
 
-    return { command: claudeBin, args, cwd: spec.cwd, env: this.buildEnv(baseEnv), stdin: spec.prompt };
+    return { command: claudeBin, args, cwd: spec.cwd, env: this.buildEnv(baseEnv) };
   }
 
   /**
@@ -288,10 +305,10 @@ export class ClaudeCommandBuilder {
     });
   }
 
-  private validate(): void {
+  private validate(needsPrompt: boolean): void {
     const spec = this.spec;
     if (!spec.cwd) throw new ValidationError("Session needs a working directory");
-    if (!spec.prompt.trim()) throw new ValidationError("Session needs a prompt");
+    if (needsPrompt && !spec.prompt.trim()) throw new ValidationError("Session needs a prompt");
     if (spec.permissionPromptTool && spec.permissionPrompts !== "host") {
       throw new ValidationError("A permission prompt tool requires permission prompts to go to the host");
     }

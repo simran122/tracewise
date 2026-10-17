@@ -1,5 +1,12 @@
 import { readFileSync } from "node:fs";
-import type { ProcessLauncher, ProcessSpec, RunningProcess } from "../../src/server/core/process.js";
+import type {
+  InteractiveProcess,
+  InteractiveProcessLauncher,
+  InteractiveProcessSpec,
+  ProcessLauncher,
+  ProcessSpec,
+  RunningProcess,
+} from "../../src/server/core/process.js";
 
 export interface PromptDecision {
   readonly behavior: "allow" | "deny";
@@ -40,6 +47,10 @@ export interface FakeSession {
     args: Record<string, unknown>,
   ): Promise<{ readonly text: string; readonly isError: boolean }>;
   readonly prompt: string;
+  /** Resolves when the process is killed: a behaviour that awaits it "thinks" until it's stopped. */
+  untilKilled(): Promise<void>;
+  /** The `claude` process dies mid-answer (no result). */
+  crash(): void;
 }
 
 export type FakeBehaviour = (session: FakeSession) => AsyncGenerator<Record<string, unknown>>;
@@ -49,7 +60,8 @@ const valueAfter = (args: readonly string[], flag: string): string | null => {
   return index === -1 ? null : (args[index + 1] ?? null);
 };
 
-const tokenFrom = (spec: ProcessSpec): string | null => {
+/** The session token the app gave this process (its MCP bridge config). */
+export const tokenFrom = (spec: Pick<ProcessSpec, "args">): string | null => {
   const path = valueAfter(spec.args, "--mcp-config");
   if (!path) return null;
   const config = JSON.parse(readFileSync(path, "utf8")) as {
@@ -67,9 +79,14 @@ export const SIGNED_IN = {
   subscriptionType: "max",
 };
 
-export class FakeClaudeLauncher implements ProcessLauncher {
+export class FakeClaudeLauncher implements ProcessLauncher, InteractiveProcessLauncher {
   /** Sessions only; `claude auth status` checks are answered from {@link authStatus} and not recorded. */
   readonly launched: ProcessSpec[] = [];
+  /** Live sessions (`--input-format stream-json`), and every message written to them, in order. */
+  readonly interactive: InteractiveProcessSpec[] = [];
+  readonly interactiveMessages: string[] = [];
+  /** How many live sessions were closed (their input ended). */
+  readonly interactiveEnded = { count: 0 };
   /** `claude auth status` output; tests sign the fake CLI out by replacing it. */
   authStatus: Record<string, unknown> = SIGNED_IN;
   /** Small in-app tasks (`--tools ""`, P4d), answered with {@link quickAnswer} and kept apart from sessions. */
@@ -94,32 +111,17 @@ export class FakeClaudeLauncher implements ProcessLauncher {
     this.launched.push(spec);
     this.counter += 1;
     const resume = valueAfter(spec.args, "--resume");
-    const session: FakeSession = {
+    const killed = Promise.withResolvers<undefined>();
+    const session = this.session(
       spec,
-      agent: valueAfter(spec.args, "--agent"),
+      resume ?? `session-${String(this.counter)}`,
       resume,
-      sessionId: resume ?? `session-${this.counter}`,
-      prompt: spec.stdin,
-      askLead: (question) => {
-        const token = tokenFrom(spec);
-        return this.leadBridge && token ? this.leadBridge.ask(token, question) : Promise.resolve("no bridge");
+      () => killed.promise,
+      () => {
+        state.killed = true;
+        killed.resolve(undefined);
       },
-      callData: (name, args) => {
-        const token = tokenFrom(spec);
-        return this.dataBridge && token
-          ? this.dataBridge(token, name, args)
-          : Promise.resolve({ text: "no data bridge", isError: true });
-      },
-      checkMessages: () => {
-        const token = tokenFrom(spec);
-        return this.leadBridge && token ? this.leadBridge.messages(token) : Promise.resolve([]);
-      },
-      ask: (toolName, input) => {
-        const token = tokenFrom(spec);
-        if (!this.askPermission || !token) return Promise.resolve({ behavior: "deny", message: "no bridge" });
-        return this.askPermission(token, toolName, input);
-      },
-    };
+    );
     const state = { killed: false };
     let resolveExit: (code: number | null) => void = () => undefined;
     const exited = new Promise<number | null>((resolve) => {
@@ -142,6 +144,135 @@ export class FakeClaudeLauncher implements ProcessLauncher {
       stderrTail: () => "",
       kill: () => {
         state.killed = true;
+        killed.resolve(undefined);
+      },
+    };
+  }
+
+  /**
+   * A live session (`--input-format stream-json`): every user line written to it runs the behaviour as one turn of the
+   * same session; an interrupt ends the current turn with `error_during_execution`, as the real CLI does (spike, P4d).
+   */
+  launchInteractive(spec: InteractiveProcessSpec): InteractiveProcess {
+    this.interactive.push(spec);
+    this.counter += 1;
+    const resume = valueAfter(spec.args, "--resume");
+    const sessionId = resume ?? `session-${String(this.counter)}`;
+    const behaviour = this.behaviour;
+    const makeSession = (text: string, untilKilled: () => Promise<undefined>): FakeSession =>
+      this.session({ ...spec, stdin: text }, sessionId, resume, untilKilled, () => {
+        state.killed = true;
+        wake?.();
+      });
+    const messages = this.interactiveMessages;
+    const inputs: Record<string, unknown>[] = [];
+    const state = { ended: false, killed: false };
+    let wake: (() => void) | null = null;
+    let interruptTurn: (() => void) | null = null;
+    const exit = Promise.withResolvers<number | null>();
+    const nextInput = async (): Promise<Record<string, unknown> | null> => {
+      for (;;) {
+        const input = inputs.shift();
+        if (input) return input;
+        if (state.ended || state.killed) return null;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+    };
+    const ended = this.interactiveEnded;
+    const lines = (async function* turns() {
+      try {
+        for (;;) {
+          const input = await nextInput();
+          if (!input) return;
+          const content = (input["message"] as { content?: unknown } | undefined)?.content;
+          const text = typeof content === "string" ? content : "";
+          messages.push(text);
+          const interrupted = Promise.withResolvers<undefined>();
+          const turn = { interrupted: false, result: false };
+          interruptTurn = () => {
+            turn.interrupted = true;
+            interrupted.resolve(undefined);
+          };
+          for await (const message of behaviour(makeSession(text, () => interrupted.promise))) {
+            if (state.killed) return;
+            if (message["type"] === "result") turn.result = true;
+            yield JSON.stringify(message);
+            if (turn.interrupted) break;
+          }
+          if (turn.interrupted && !turn.result) {
+            yield JSON.stringify({
+              type: "result",
+              subtype: "error_during_execution",
+              session_id: sessionId,
+              is_error: true,
+              num_turns: 1,
+              duration_ms: 1,
+            });
+          }
+          interruptTurn = null;
+        }
+      } finally {
+        exit.resolve(state.killed ? null : 0);
+      }
+    })();
+    return {
+      lines,
+      exited: exit.promise,
+      write: (line) => {
+        const input = JSON.parse(line) as Record<string, unknown>;
+        if (input["type"] === "control_request") interruptTurn?.();
+        else inputs.push(input);
+        wake?.();
+      },
+      end: () => {
+        state.ended = true;
+        ended.count += 1;
+        wake?.();
+      },
+      kill: () => {
+        state.killed = true;
+        interruptTurn?.();
+        wake?.();
+      },
+      stderrTail: () => "",
+    };
+  }
+
+  private session(
+    spec: ProcessSpec,
+    sessionId: string,
+    resume: string | null,
+    untilKilled: () => Promise<undefined>,
+    crash: () => void,
+  ): FakeSession {
+    return {
+      untilKilled,
+      crash,
+      spec,
+      agent: valueAfter(spec.args, "--agent"),
+      resume,
+      sessionId,
+      prompt: spec.stdin,
+      askLead: (question) => {
+        const token = tokenFrom(spec);
+        return this.leadBridge && token ? this.leadBridge.ask(token, question) : Promise.resolve("no bridge");
+      },
+      callData: (name, args) => {
+        const token = tokenFrom(spec);
+        return this.dataBridge && token
+          ? this.dataBridge(token, name, args)
+          : Promise.resolve({ text: "no data bridge", isError: true });
+      },
+      checkMessages: () => {
+        const token = tokenFrom(spec);
+        return this.leadBridge && token ? this.leadBridge.messages(token) : Promise.resolve([]);
+      },
+      ask: (toolName, input) => {
+        const token = tokenFrom(spec);
+        if (!this.askPermission || !token) return Promise.resolve({ behavior: "deny", message: "no bridge" });
+        return this.askPermission(token, toolName, input);
       },
     };
   }
