@@ -17,6 +17,7 @@ import {
   messageEnvelopeSchema,
   rateLimitEventSchema,
   resultMessageSchema,
+  streamEventSchema,
   systemInitMessageSchema,
   textBlockSchema,
   type ToolResultContent,
@@ -55,6 +56,8 @@ export interface AdaptedMessage {
   readonly result?: SessionResult;
   /** The CLI's text when the account can't be used (signed out, usage limit…): the session can't succeed. */
   readonly accountError?: string;
+  /** The text of the message being written, so far ("" once it's finished): shown live, never stored. */
+  readonly draft?: string;
 }
 
 /** API errors about your Claude account, not this session (Agent SDK `SDKAssistantMessageError`). */
@@ -96,6 +99,8 @@ const toWindow = (window: { utilization: number; resetsAt: number } | undefined)
  */
 export class StreamJsonAdapter {
   private readonly handlers: ReadonlyMap<string, MessageHandler>;
+  /** Text of the block being streamed; partial messages only. */
+  private draft = "";
 
   constructor(
     private readonly context: AdapterContext,
@@ -107,6 +112,7 @@ export class StreamJsonAdapter {
       ["user", (raw, at) => this.adaptUser(raw, at)],
       ["rate_limit_event", (raw, at) => this.adaptRateLimit(raw, at)],
       ["result", (raw, at) => this.adaptResult(raw, at)],
+      ["stream_event", (raw) => this.adaptStreamEvent(raw)],
     ]);
   }
 
@@ -144,10 +150,13 @@ export class StreamJsonAdapter {
         events.push(new AgentText(this.context.runId, at, this.context.source, text.data.text));
       }
     }
-    const { error } = parsed.data;
-    if (error === undefined || !ACCOUNT_ERRORS.has(error)) return { events };
     const said = events.find((event): event is AgentText => event instanceof AgentText)?.text;
-    return { events, accountError: said ?? error };
+    // The finished text is now a stored message: its live draft goes away.
+    const cleared = said === undefined ? {} : { draft: "" };
+    if (said !== undefined) this.draft = "";
+    const { error } = parsed.data;
+    if (error === undefined || !ACCOUNT_ERRORS.has(error)) return { events, ...cleared };
+    return { events, ...cleared, accountError: said ?? error };
   }
 
   private adaptUser(raw: unknown, at: Date): AdaptedMessage {
@@ -190,6 +199,17 @@ export class StreamJsonAdapter {
         ),
       ],
     };
+  }
+
+  /** A text block starts (draft resets) or grows by a delta (draft so far). Other stream events change nothing. */
+  private adaptStreamEvent(raw: unknown): AdaptedMessage {
+    const parsed = streamEventSchema.safeParse(raw);
+    if (!parsed.success) return NOTHING;
+    const { type, content_block: block, delta } = parsed.data.event;
+    if (type === "content_block_start" && block?.type === "text") this.draft = "";
+    if (type !== "content_block_delta" || delta?.type !== "text_delta" || !delta.text) return NOTHING;
+    this.draft += delta.text;
+    return { events: [], draft: this.draft };
   }
 
   private adaptResult(raw: unknown, at: Date): AdaptedMessage {

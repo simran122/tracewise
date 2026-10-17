@@ -75,6 +75,16 @@ export const resultMessageSchema = z.looseObject({
   terminal_reason: z.string().optional(),
 });
 
+/** `--include-partial-messages`: Anthropic stream events, of which we read text blocks and their deltas. */
+export const streamEventSchema = z.looseObject({
+  type: z.literal("stream_event"),
+  event: z.looseObject({
+    type: z.string(),
+    content_block: z.looseObject({ type: z.string() }).optional(),
+    delta: z.looseObject({ type: z.string(), text: z.string().optional() }).optional(),
+  }),
+});
+
 export const messageEnvelopeSchema = z.looseObject({ type: z.string() });
 
 export type ToolResultContent = z.infer<typeof toolResultContentSchema>;

@@ -209,7 +209,16 @@ export class ClaudeCommandBuilder {
   build(claudeBin: string, baseEnv: Readonly<Record<string, string | undefined>>): ProcessSpec {
     this.validate();
     const spec = this.withStructuredOutputTool(this.spec);
-    const args: string[] = ["-p", "--output-format", "stream-json", "--verbose", "--model", spec.model];
+    // Partial messages: text streams to the chat as it's written, like Claude Code, instead of a whole message later.
+    const args: string[] = [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--model",
+      spec.model,
+    ];
     if (spec.effort) args.push("--effort", spec.effort);
     const push = (flag: string, ...values: readonly string[]): void => {
       args.push(flag, ...values);

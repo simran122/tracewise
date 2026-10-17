@@ -41,6 +41,7 @@ import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
 import { ClaudeAuthMonitor } from "./claude/claude-auth.js";
 import { QuickClaudeTasks } from "./claude/quick-tasks.js";
 import { RunTitleWriter } from "./application/run-titles.js";
+import { LiveDrafts } from "./application/live-drafts.js";
 import {
   ClaudeAuthWatchSessionRunner,
   LoggingSessionRunner,
@@ -109,6 +110,7 @@ interface Core {
   readonly events: EventBus<RunEvent>;
   readonly sessions: SessionRunner;
   readonly claude: ClaudeAuthMonitor;
+  readonly drafts: LiveDrafts;
 }
 
 const buildCore = (options: ContainerOptions): Core => {
@@ -117,10 +119,13 @@ const buildCore = (options: ContainerOptions): Core => {
   const clock = options.clock ?? new SystemClock();
   const launcher = options.launcher ?? new NodeProcessLauncher();
   const claude = new ClaudeAuthMonitor(config, launcher, clock, logger, options.env);
+  const drafts = new LiveDrafts();
   const sessions: SessionRunner = new ClaudeAuthWatchSessionRunner(
     new LoggingSessionRunner(
       new TimeoutSessionRunner(
-        new ToolCallLimitSessionRunner(new ClaudeSessionRunner(config, launcher, clock, logger, options.env)),
+        new ToolCallLimitSessionRunner(
+          new ClaudeSessionRunner(config, launcher, clock, logger, options.env, drafts),
+        ),
       ),
       logger,
     ),
@@ -134,6 +139,7 @@ const buildCore = (options: ContainerOptions): Core => {
     events: new EventBus<RunEvent>(logger),
     sessions,
     claude,
+    drafts,
   };
 };
 
@@ -239,7 +245,7 @@ const KEYCHAIN_SERVICE = "debug-agent";
 /** Composition root for the server. The only place collaborators are instantiated; singletons live here. */
 export const createServerContainer = (options: ContainerOptions): ServerContainer => {
   const core = buildCore(options);
-  const { config, logger, clock, ids, events, claude } = core;
+  const { config, logger, clock, ids, events, claude, drafts } = core;
   const database = new Database(options.databasePath ?? join(config.homeDir, "runs.db"));
 
   const projects = new ProjectStore(database, clock);
@@ -328,6 +334,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     runs,
     inbox,
     parts.structured,
+    core.sessions,
     parts.catalog,
     parts.prompts,
     policy,
@@ -427,6 +434,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     sshKeys,
     skills,
     claude,
+    drafts,
     data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands },
     auth,
     canonicalOrigin: dashboard,

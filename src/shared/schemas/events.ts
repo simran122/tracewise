@@ -156,4 +156,17 @@ export const storedRunEventSchema = z.strictObject({
 export type RunStatusDto = z.infer<typeof runStatusSchema>;
 export type RunEventDto = z.infer<typeof runEventDtoSchema>;
 export type StoredRunEvent = z.infer<typeof storedRunEventSchema>;
+/**
+ * An agent's message while it's still being written (CLI partial messages): the text so far, pushed live and never
+ * stored. The finished message arrives as an `agentText` event; an empty text clears the draft.
+ */
+export const textDraftSchema = z.strictObject({
+  runId: z.string(),
+  phase: z.enum([...RUN_PHASES, "run"]),
+  repoId: z.string().optional(),
+  text: z.string(),
+});
+
+export type TextDraft = z.infer<typeof textDraftSchema>;
+
 export type ApprovalDecisionDto = z.infer<typeof approvalDecisionSchema>;

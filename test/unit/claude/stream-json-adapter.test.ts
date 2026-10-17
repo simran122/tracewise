@@ -116,3 +116,45 @@ describe("StreamJsonAdapter", () => {
     expect((event as ToolCallCompleted).summary.length).toBeLessThan(500);
   });
 });
+
+describe("StreamJsonAdapter partial messages", () => {
+  // Shapes recorded from claude 2.1.302 with --include-partial-messages (P4d).
+  const streamEvent = (event: Record<string, unknown>): unknown => ({
+    type: "stream_event",
+    session_id: "s",
+    event,
+  });
+  const delta = (text: string): unknown =>
+    streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+
+  it("builds the text being written, then clears it when the finished message arrives", () => {
+    const subject = adapter();
+    expect(subject.adapt(streamEvent({ type: "message_start", message: {} })).draft).toBeUndefined();
+    subject.adapt(
+      streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+    );
+    expect(subject.adapt(delta("price ")).draft).toBe("price ");
+    expect(subject.adapt(delta("is null")).draft).toBe("price is null");
+    // Tool input streams as JSON, not text: no draft.
+    expect(
+      subject.adapt(
+        streamEvent({
+          type: "content_block_delta",
+          index: 1,
+          delta: { type: "input_json_delta", partial_json: "{" },
+        }),
+      ).draft,
+    ).toBeUndefined();
+    const finished = subject.adapt({
+      type: "assistant",
+      session_id: "s",
+      message: { content: [{ type: "text", text: "price is null" }] },
+    });
+    expect(finished.draft).toBe("");
+    expect(finished.events[0]).toBeInstanceOf(AgentText);
+    subject.adapt(
+      streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+    );
+    expect(subject.adapt(delta("next")).draft).toBe("next");
+  });
+});

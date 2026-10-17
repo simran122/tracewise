@@ -33,6 +33,7 @@ import { registerSshKeyRoutes } from "./ssh-key-routes.js";
 import { registerSkillRoutes } from "./skill-routes.js";
 import type { SkillCatalog } from "../skills/skill-catalog.js";
 import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
+import type { LiveDrafts } from "../application/live-drafts.js";
 import { claudeStatusSchema } from "../../shared/schemas/claude.js";
 import type { SshKeyService } from "../ssh/ssh-keys.js";
 import type { CommandBus } from "../application/command-bus.js";
@@ -56,6 +57,8 @@ export interface HttpOptions {
   readonly skills: SkillCatalog;
   /** Claude Code's sign-in, shown in the dashboard (PLAN §10b). */
   readonly claude: ClaudeAuthMonitor;
+  /** Agent text still being written: sent on each run's stream as `draft`, never stored. */
+  readonly drafts: LiveDrafts;
   readonly data: {
     readonly sources: DataSourceService;
     readonly tools: DataToolService;
@@ -276,9 +279,17 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
           stream.send("run-event", data, seq);
         };
         for (const stored of backlog) send(stored.seq, stored.event);
-        unsubscribe = facade.subscribeEvents((stored) => {
+        const stopEvents = facade.subscribeEvents((stored) => {
           if (stored.event.runId === runId) send(stored.seq, stored.event);
         });
+        // No id: a draft is never replayed, the finished message is.
+        const stopDrafts = options.drafts.subscribe((draft) => {
+          if (draft.runId === runId) stream.send("draft", draft);
+        });
+        unsubscribe = () => {
+          stopEvents();
+          stopDrafts();
+        };
       },
     );
 

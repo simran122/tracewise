@@ -60,11 +60,18 @@ export async function* sampleShopBehaviour(session: FakeSession): AsyncGenerator
     return;
   }
   if (session.agent === TRIAGE_AGENT_NAME && session.prompt.includes("# Message from the user")) {
-    yield result(session, {
-      answer: "The cart total is null because the price API returns null.",
-      forward: [],
-      openQuestion: null,
-    });
+    const answer = "The cart total is null because the price API returns null.";
+    // While agents run, the Lead answers in its schema (it may forward notes); afterwards in plain, streamed text.
+    if (session.spec.args.includes("--json-schema")) {
+      yield result(session, { answer, forward: [], openQuestion: null });
+      return;
+    }
+    yield {
+      type: "assistant",
+      session_id: session.sessionId,
+      message: { content: [{ type: "text", text: answer }] },
+    };
+    yield { ...result(session, undefined), result: answer };
     return;
   }
   if (session.agent === TRIAGE_AGENT_NAME) {

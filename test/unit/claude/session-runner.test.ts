@@ -32,9 +32,16 @@ const context = (overrides: Partial<SessionContext> = {}): SessionContext & { ev
 };
 
 const runner = (launcher: ProcessLauncher): ClaudeSessionRunner =>
-  new ClaudeSessionRunner({ claudeBin: "claude" }, launcher, new FixedClock(), silentLogger(), {
-    PATH: "/bin",
-  });
+  new ClaudeSessionRunner(
+    { claudeBin: "claude" },
+    launcher,
+    new FixedClock(),
+    silentLogger(),
+    {
+      PATH: "/bin",
+    },
+    { publish: () => undefined },
+  );
 
 /** A process whose output never ends until killed. */
 class HangingLauncher implements ProcessLauncher {
@@ -115,6 +122,72 @@ describe("ClaudeSessionRunner", () => {
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ClaudeUnavailableError);
     expect((error as Error).message).toBe("Claude Code: Not logged in · Please run /login");
+  });
+
+  it("streams text being written as drafts and clears a draft the session never finished", async () => {
+    const drafts: string[] = [];
+    const launcher = new ReplayLauncher(
+      [
+        JSON.stringify({
+          type: "stream_event",
+          session_id: "s",
+          event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Looking at" } },
+        }),
+      ],
+      1,
+    );
+    const subject = new ClaudeSessionRunner(
+      { claudeBin: "claude" },
+      launcher,
+      new FixedClock(),
+      silentLogger(),
+      { PATH: "/bin" },
+      { publish: (draft) => drafts.push(draft.text) },
+    );
+    await expect(subject.run(spec, context())).rejects.toBeInstanceOf(ClaudeSessionError);
+    expect(drafts).toEqual(["Looking at", ""]);
+    expect(launcher.launched[0]?.args).toContain("--include-partial-messages");
+  });
+
+  it("answers as soon as the result is printed, lets the CLI exit on its own, and resumes only after it has", async () => {
+    // The CLI prints its result ~1.4 s before it exits (P4d): that wait must not reach the chat.
+    const exit = Promise.withResolvers<number | null>();
+    const launched: string[] = [];
+    let killed = 0;
+    const launcher: ProcessLauncher = {
+      launch: (processSpec) => {
+        launched.push(processSpec.args.includes("--resume") ? "resume" : "first");
+        return {
+          lines: (async function* lines() {
+            for (const line of RECORDED_SESSION) {
+              await Promise.resolve();
+              yield line;
+            }
+          })(),
+          exited: launched.length === 1 ? exit.promise : Promise.resolve(0),
+          stderrTail: () => "",
+          kill: () => {
+            killed += 1;
+          },
+        };
+      },
+    };
+    const subject = runner(launcher);
+    const outcome = await subject.run(spec, context());
+    expect(killed).toBe(0);
+
+    let resumed = false;
+    const resume = subject
+      .run(new ClaudeCommandBuilder("/repo", "next", "opus").resume(outcome.result.sessionId).value, context())
+      .then(() => {
+        resumed = true;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(launched).toEqual(["first"]);
+    expect(resumed).toBe(false);
+    exit.resolve(0);
+    await resume;
+    expect(launched).toEqual(["first", "resume"]);
   });
 
   it("kills the process and reports a stop when the run is aborted", async () => {

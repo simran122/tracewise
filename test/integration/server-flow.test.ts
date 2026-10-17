@@ -398,7 +398,13 @@ describe("chat with the Lead", () => {
     const messages = server.facade
       .eventsSince(run.id, 0)
       .flatMap((stored) => (stored.event.type === "agentMessage" ? [stored.event] : []));
-    expect(messages.at(-2)).toMatchObject({ from: { role: "user" }, text: "Why is the total null?" });
+    expect(messages.at(-1)).toMatchObject({ from: { role: "user" }, text: "Why is the total null?" });
+    // No agents are running: the answer streams as the Lead's own text, not as a structured reply.
+    expect(leadTurn).not.toContain("--json-schema");
+    const replies = server.facade
+      .eventsSince(run.id, 0)
+      .flatMap((stored) => (stored.event.type === "agentText" ? [stored.event.text] : []));
+    expect(replies.at(-1)).toBe("The cart total is null because the price API returns null.");
     expect((await runDetail(server, run.id)).status).toBe("succeeded");
   });
 

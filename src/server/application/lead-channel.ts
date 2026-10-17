@@ -2,7 +2,8 @@ import { type LeadAnswer, leadAnswerSchema } from "../../shared/schemas/lead.js"
 import { TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
-import { ClaudeCommandBuilder } from "../claude/session-spec.js";
+import { ClaudeCommandBuilder, type SessionSpec } from "../claude/session-spec.js";
+import type { SessionRunner } from "../claude/session-runner.js";
 import type { SessionLimits } from "../core/config.js";
 import { errorMessage } from "../core/errors.js";
 import type { EventPublisher } from "../core/event-bus.js";
@@ -75,6 +76,8 @@ export class LeadChannel {
     private readonly runs: ActiveRunLookup,
     private readonly inbox: LeadInbox,
     private readonly structured: StructuredSessionExecutor,
+    /** Plain sessions: your chat with the Lead when no agents are running streams as text (no structured reply). */
+    private readonly sessions: SessionRunner,
     private readonly catalog: AgentCatalog,
     private readonly prompts: PhasePromptFactory,
     private readonly policy: SessionPolicy,
@@ -194,6 +197,9 @@ export class LeadChannel {
       .useBrowser(from.role === "user" ? (this.browser.access(request, LEAD_SOURCE)?.tools ?? null) : null)
       .resume(sessionId);
 
+    const spec = this.policy.apply(builder, { run, source: LEAD_SOURCE }).value;
+    if (from.role === "user" && otherRepos.length === 0) return this.reply(run, signal, spec, from, fallback);
+
     const validator = leadAnswerSchema.superRefine((answer, ctx) => {
       answer.forward.forEach((note, index) => {
         if (!otherRepos.includes(note.repoId)) {
@@ -208,20 +214,15 @@ export class LeadChannel {
 
     let answer: LeadAnswer;
     try {
-      const result = await this.structured.execute(
-        this.policy.apply(builder, { run, source: LEAD_SOURCE }).value,
-        leadAnswerSchema,
-        validator,
-        {
-          runId: run.id,
-          source: LEAD_SOURCE,
-          limits: this.options.sessionLimits,
-          signal,
-          onEvent: (event) => {
-            this.events.publish(event);
-          },
+      const result = await this.structured.execute(spec, leadAnswerSchema, validator, {
+        runId: run.id,
+        source: LEAD_SOURCE,
+        limits: this.options.sessionLimits,
+        signal,
+        onEvent: (event) => {
+          this.events.publish(event);
         },
-      );
+      });
       run.updateLeadSession(result.sessionId);
       answer = result.value;
     } catch (error: unknown) {
@@ -250,5 +251,36 @@ export class LeadChannel {
     return answer.forward.length > 0
       ? `${answer.answer}\n\n(The Lead also asked ${answer.forward.map((f) => f.repoId).join(", ")} to check related points.)`
       : answer.answer;
+  }
+
+  /**
+   * Your chat when no agents are running: nothing to forward, so the Lead answers in plain text and it streams into
+   * the chat as it's written (its messages are the session's own text events), like Claude Code.
+   */
+  private async reply(
+    run: Run,
+    signal: AbortSignal,
+    spec: SessionSpec,
+    you: Participant,
+    fallback: string,
+  ): Promise<string> {
+    try {
+      const outcome = await this.sessions.run(spec, {
+        runId: run.id,
+        source: LEAD_SOURCE,
+        limits: this.options.sessionLimits,
+        signal,
+        onEvent: (event) => {
+          this.events.publish(event);
+        },
+      });
+      run.updateLeadSession(outcome.result.sessionId);
+      const text = outcome.result.text.trim();
+      if (!outcome.result.isError && text) return text;
+    } catch (error: unknown) {
+      this.logger.warn("The Lead could not answer", { runId: run.id, error: errorMessage(error) });
+    }
+    this.events.publish(new AgentMessageSent(run.id, this.clock.now(), LEAD_SOURCE, lead(), you, fallback));
+    return fallback;
   }
 }
