@@ -1,4 +1,9 @@
-import type { InstallSkillRequest, InstalledSkill, UpdateSkillRequest } from "../../shared/schemas/skills.js";
+import type {
+  InstallSkillRequest,
+  InstalledSkill,
+  UpdateSkillRequest,
+  UploadSkillRequest,
+} from "../../shared/schemas/skills.js";
 import type { Command } from "../application/command-bus.js";
 import type { SkillCatalog } from "./skill-catalog.js";
 
@@ -17,6 +22,30 @@ export class InstallSkillCommand implements Command<InstalledSkill> {
 
   execute(): Promise<InstalledSkill> {
     return this.catalog.install(this.request);
+  }
+}
+
+/** Your own SKILL.md from a file; audited with its name and content hash, never the content. */
+export class UploadSkillCommand implements Command<InstalledSkill> {
+  readonly name = "skill.upload";
+  private installed: InstalledSkill | null = null;
+
+  constructor(
+    private readonly catalog: SkillCatalog,
+    private readonly request: UploadSkillRequest,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return {
+      bytes: Buffer.byteLength(this.request.content, "utf8"),
+      agents: this.request.agents,
+      ...(this.installed ? { skill: this.installed.name, contentHash: this.installed.commitSha } : {}),
+    };
+  }
+
+  async execute(): Promise<InstalledSkill> {
+    this.installed = await this.catalog.upload(this.request);
+    return this.installed;
   }
 }
 

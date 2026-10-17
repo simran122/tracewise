@@ -14,6 +14,10 @@ export const skillSourceSchema = z
 
 export const DEFAULT_SKILL_SOURCES = ["anthropics/skills", "obra/superpowers"] as const;
 
+/** Where a SKILL.md you add from a file is recorded (it has no repo; it's never checked for updates). */
+export const UPLOADED_SKILL_SOURCE = "upload";
+export const MAX_UPLOADED_SKILL_BYTES = 256 * 1024;
+
 /** A skill's name as its SKILL.md declares it (also its folder name in the app's plugin). */
 export const skillNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "a lowercase skill name");
 
@@ -78,9 +82,24 @@ export const installedSkillSchema = z.strictObject({
   update: z.strictObject({ commitSha: z.string(), checkedAt: z.string() }).nullable(),
 });
 
+/** Your own SKILL.md, added from a file: its front matter names and describes it. */
+export const uploadSkillRequestSchema = z.strictObject({
+  content: z
+    .string()
+    .min(1, "Choose a SKILL.md file")
+    .max(MAX_UPLOADED_SKILL_BYTES, "SKILL.md must be 256 KB or smaller"),
+  agents: skillAgentsSchema,
+});
+
 export const updateSkillRequestSchema = z.strictObject({
   enabled: z.boolean().optional(),
   agents: skillAgentsSchema.optional(),
+});
+
+/** "Check for updates": every installed skill (with `update` set where one waits) and sources it couldn't ask. */
+export const skillUpdateCheckSchema = z.strictObject({
+  skills: z.array(installedSkillSchema),
+  problems: z.array(z.string()),
 });
 
 export const skillUpdateReviewSchema = z.strictObject({
@@ -109,6 +128,8 @@ export type SkillReview = z.infer<typeof skillReviewSchema>;
 export type InstallSkillRequest = z.infer<typeof installSkillRequestSchema>;
 export type InstalledSkill = z.infer<typeof installedSkillSchema>;
 export type SkillAgents = z.infer<typeof skillAgentsSchema>;
+export type UploadSkillRequest = z.infer<typeof uploadSkillRequestSchema>;
 export type UpdateSkillRequest = z.infer<typeof updateSkillRequestSchema>;
+export type SkillUpdateCheck = z.infer<typeof skillUpdateCheckSchema>;
 export type SkillUpdateReview = z.infer<typeof skillUpdateReviewSchema>;
 export type SkillSuggestion = z.infer<typeof skillSuggestionSchema>;

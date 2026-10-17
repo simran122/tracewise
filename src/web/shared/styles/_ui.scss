@@ -604,6 +604,11 @@ a.list-item:hover {
   }
 }
 
+// MultiSelect isn't virtualised: its options take their height from here.
+.multi-option {
+  height: 34px;
+}
+
 .select-hint {
   color: var(--muted);
   font-size: 12px;

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +18,12 @@ const manifest = (body: string, name = "systematic-debugging"): SourceFile => ({
 
 /** One source, one skill; `head` moves when the test publishes a new commit. */
 const fakeSource = () => {
-  const state = { head: V1, folders: { [V1]: "folder-v1", [V2]: "folder-v1" } as Record<string, string> };
+  const state = {
+    head: V1,
+    folders: { [V1]: "folder-v1", [V2]: "folder-v1" } as Record<string, string>,
+    offline: false,
+    freshAsks: 0,
+  };
   const files: Record<string, SourceFile[]> = {
     [V1]: [
       manifest("v1"),
@@ -26,8 +32,10 @@ const fakeSource = () => {
     [V2]: [manifest("v2")],
   };
   const adapter: SkillSourceAdapter = {
-    listing: (source) =>
-      source === "obra/superpowers"
+    listing: (source, options) => {
+      if (options?.fresh) state.freshAsks += 1;
+      if (state.offline) return Promise.reject(new Error("GitHub couldn't be reached"));
+      return source === "obra/superpowers"
         ? Promise.resolve({
             source,
             commitSha: state.head,
@@ -41,7 +49,8 @@ const fakeSource = () => {
               },
             ],
           })
-        : Promise.reject(new Error("GitHub's hourly limit was reached.")),
+        : Promise.reject(new Error("GitHub's hourly limit was reached."));
+    },
     files: (_source, sha) => Promise.resolve(files[sha] ?? []),
     folderId: (_source, sha) => Promise.resolve(state.folders[sha] ?? null),
     diff: (_s, from, to) => Promise.resolve(`diff ${from.slice(0, 1)}..${to.slice(0, 1)}\n-v1\n+v2\n`),
@@ -114,10 +123,10 @@ describe("SkillCatalog", () => {
 
     // A new commit elsewhere in the repo: same folder content, nothing to approve.
     state.head = V2;
-    expect((await catalog.checkUpdates())[0]?.update).toBeNull();
+    expect((await catalog.checkUpdates()).skills[0]?.update).toBeNull();
 
     state.folders[V2] = "folder-v2";
-    expect((await catalog.checkUpdates())[0]?.update?.commitSha).toBe(V2);
+    expect((await catalog.checkUpdates()).skills[0]?.update?.commitSha).toBe(V2);
     expect((await catalog.updateReview("systematic-debugging")).diff).toContain("+v2");
     // Runs keep the pinned version until you approve.
     expect(catalog.forAgent("dbg-triage")[0]?.dir).toContain(V1);
@@ -129,6 +138,59 @@ describe("SkillCatalog", () => {
     expect(updated).toMatchObject({ commitSha: V2, update: null, hasScripts: false, agents: "all" });
     expect(existsSync(join(dir, `systematic-debugging@${V1}`))).toBe(false);
     expect(readFileSync(join(dir, `systematic-debugging@${V2}`, "SKILL.md"), "utf8")).toContain("v2");
+  });
+
+  it("installs your own SKILL.md, pinned by its content hash, and a new upload replaces it", async () => {
+    const { catalog, dir } = setup();
+    const first = "---\nname: my-runbook\ndescription: Our deploy checks.\n---\n# Runbook v1\n";
+    const installed = await catalog.upload({ content: first, agents: ["dbg-infra-debugger"] });
+    // Git's blob id for the same bytes, so the version can be checked with `git hash-object`.
+    const blobId = execFileSync("git", ["hash-object", "--stdin"], { input: first }).toString().trim();
+    expect(installed).toMatchObject({
+      name: "my-runbook",
+      source: "upload",
+      commitSha: blobId,
+      description: "Our deploy checks.",
+      agents: ["dbg-infra-debugger"],
+      hasScripts: false,
+    });
+    expect(readFileSync(join(dir, `my-runbook@${blobId}`, "SKILL.md"), "utf8")).toBe(first);
+    expect(catalog.forAgent("dbg-infra-debugger").map((s) => s.name)).toEqual(["my-runbook"]);
+
+    const second = await catalog.upload({ content: first.replace("v1", "v2"), agents: "all" });
+    expect(second.agents).toBe("all");
+    expect(existsSync(join(dir, `my-runbook@${blobId}`))).toBe(false);
+    expect(readFileSync(join(dir, `my-runbook@${second.commitSha}`, "SKILL.md"), "utf8")).toContain("v2");
+    // Uploads have no source to check: the update check leaves them alone.
+    expect((await catalog.checkUpdates()).skills.find((s) => s.name === "my-runbook")?.update).toBeNull();
+  });
+
+  it("refuses an upload without front matter, with a bad name, or taking a GitHub skill's name", async () => {
+    const { catalog } = setup();
+    await expect(catalog.upload({ content: "# just markdown", agents: "all" })).rejects.toMatchObject({
+      field: "content",
+      message: "SKILL.md needs front matter with a name and a description.",
+    });
+    await expect(
+      catalog.upload({ content: "---\nname: My Skill\ndescription: d\n---\n", agents: "all" }),
+    ).rejects.toMatchObject({ field: "content" });
+    await catalog.install({ id: ID, commitSha: V1, agents: "all" });
+    await expect(
+      catalog.upload({ content: "---\nname: systematic-debugging\ndescription: mine\n---\n", agents: "all" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("asks the source afresh on every check, once per source, and names a source it couldn't reach", async () => {
+    const { catalog, state } = setup();
+    await catalog.install({ id: ID, commitSha: V1, agents: "all" });
+    state.freshAsks = 0;
+    expect(await catalog.checkUpdates()).toMatchObject({ problems: [] });
+    expect(state.freshAsks).toBe(1);
+
+    state.offline = true;
+    const offline = await catalog.checkUpdates();
+    expect(offline.problems).toEqual(["obra/superpowers: GitHub couldn't be reached"]);
+    expect(offline.skills[0]?.update).toBeNull();
   });
 
   it("removes a skill and its files, and keeps agents' suggestions until dismissed", async () => {

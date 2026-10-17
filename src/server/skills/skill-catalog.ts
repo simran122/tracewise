@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -9,8 +10,11 @@ import {
   type SkillFile,
   type SkillReview,
   type SkillSuggestion,
+  type SkillUpdateCheck,
   type SkillUpdateReview,
   type UpdateSkillRequest,
+  type UploadSkillRequest,
+  UPLOADED_SKILL_SOURCE,
   skillAgentsSchema,
   skillNameSchema,
 } from "../../shared/schemas/skills.js";
@@ -21,6 +25,7 @@ import {
   type SkillSourceAdapter,
   type SourceCache,
   type SourceFile,
+  type SourceListing,
   type SourceSkill,
   type TreeEntry,
   readFrontMatter,
@@ -291,6 +296,27 @@ export class SkillCatalog implements SkillsForAgents {
     return this.installAt(source, path, request.commitSha, request.agents, true);
   }
 
+  /**
+   * Your own SKILL.md, added from a file. Pinned by its content hash (git's blob id), so the RCA can name the exact
+   * version; adding the same name again replaces your earlier upload. Never checked for updates.
+   */
+  async upload(request: UploadSkillRequest): Promise<InstalledSkill> {
+    const content = Buffer.from(request.content, "utf8");
+    const blobId = createHash("sha1")
+      .update(`blob ${String(content.length)}\0`)
+      .update(content)
+      .digest("hex");
+    return this.store({
+      source: UPLOADED_SKILL_SOURCE,
+      path: "",
+      commitSha: blobId,
+      folderId: null,
+      files: [{ path: "SKILL.md", content, executable: false }],
+      agents: request.agents,
+      enabled: true,
+    });
+  }
+
   list(): InstalledSkill[] {
     return this.rows().map(toDto);
   }
@@ -312,23 +338,34 @@ export class SkillCatalog implements SkillsForAgents {
   }
 
   /** Marks skills whose folder changed on the source's default branch (runs keep the pinned version). */
-  async checkUpdates(): Promise<InstalledSkill[]> {
-    for (const row of this.rows()) {
-      try {
-        const listing = await this.adapter.listing(row.source);
-        const changed =
-          listing.commitSha !== row.commit_sha &&
-          (await this.adapter.folderId(row.source, listing.commitSha, row.path)) !== row.folder_id;
-        this.db.run("UPDATE skills SET update_sha = :sha, update_checked_at = :at WHERE name = :name", {
-          name: row.name,
-          sha: changed ? listing.commitSha : null,
-          at: this.clock.now().toISOString(),
-        });
-      } catch {
-        // A source that can't be reached now is checked again next time.
-      }
+  async checkUpdates(): Promise<SkillUpdateCheck> {
+    const problems: string[] = [];
+    // One fresh look per source, shared by its skills.
+    const latest = new Map<string, Promise<SourceListing | null>>();
+    const listingOf = (source: string): Promise<SourceListing | null> => {
+      const known = latest.get(source);
+      if (known) return known;
+      const asked = this.adapter.listing(source, { fresh: true }).catch((error: unknown) => {
+        problems.push(`${source}: ${errorMessage(error)}`);
+        return null;
+      });
+      latest.set(source, asked);
+      return asked;
+    };
+    for (const row of this.rows().filter((r) => r.source !== UPLOADED_SKILL_SOURCE)) {
+      // A source that can't be reached now is checked again next time; its skills keep what they had.
+      const listing = await listingOf(row.source);
+      if (!listing) continue;
+      const changed =
+        listing.commitSha !== row.commit_sha &&
+        (await this.adapter.folderId(row.source, listing.commitSha, row.path)) !== row.folder_id;
+      this.db.run("UPDATE skills SET update_sha = :sha, update_checked_at = :at WHERE name = :name", {
+        name: row.name,
+        sha: changed ? listing.commitSha : null,
+        at: this.clock.now().toISOString(),
+      });
     }
-    return this.list();
+    return { skills: this.list(), problems };
   }
 
   async updateReview(name: string): Promise<SkillUpdateReview> {
@@ -347,10 +384,8 @@ export class SkillCatalog implements SkillsForAgents {
     const row = this.row(name);
     if (row.update_sha !== toSha)
       throw new ValidationError("That isn't the update you reviewed. Check again.");
-    const updated = await this.installAt(row.source, row.path, toSha, row.agents_json, row.enabled);
-    if (row.commit_sha !== toSha)
-      await rm(this.dirOf(name, row.commit_sha), { recursive: true, force: true });
-    return updated;
+    // Installing the new commit also removes the old version's folder.
+    return this.installAt(row.source, row.path, toSha, row.agents_json, row.enabled);
   }
 
   forAgent(agent: string): InstalledSkillFolder[] {
@@ -400,12 +435,34 @@ export class SkillCatalog implements SkillsForAgents {
     enabled: boolean,
   ): Promise<InstalledSkill> {
     const files = await this.adapter.files(source, commitSha, path);
+    const folderId = await this.adapter.folderId(source, commitSha, path);
+    return this.store({ source, path, commitSha, folderId, files, agents, enabled });
+  }
+
+  /** Writes a skill's files to its pinned folder and records it. Shared by installs from sources and uploads. */
+  private async store(skill: {
+    readonly source: string;
+    readonly path: string;
+    readonly commitSha: string;
+    readonly folderId: string | null;
+    readonly files: readonly SourceFile[];
+    readonly agents: SkillAgents;
+    readonly enabled: boolean;
+  }): Promise<InstalledSkill> {
+    const { source, path, commitSha, files } = skill;
     const manifest = files.find((file) => file.path === "SKILL.md");
     const meta = manifest ? readFrontMatter(manifest.content.toString("utf8")) : null;
-    if (!meta) throw new ValidationError("This skill has no SKILL.md with a name and description.");
+    if (!meta) {
+      throw new ValidationError("SKILL.md needs front matter with a name and a description.", {
+        field: "content",
+      });
+    }
     const name = skillNameSchema.safeParse(meta.name);
-    if (!name.success)
-      throw new ValidationError(`"${meta.name}" isn't a usable skill name (lowercase letters, digits, -).`);
+    if (!name.success) {
+      throw new ValidationError(`"${meta.name}" isn't a usable skill name (lowercase letters, digits, -).`, {
+        field: "content",
+      });
+    }
     const existing = this.rows().find((row) => row.name === name.data);
     if (existing && (existing.source !== source || existing.path !== path)) {
       throw new ConflictError(`A skill named ${name.data} is already installed from ${existing.source}.`);
@@ -418,26 +475,29 @@ export class SkillCatalog implements SkillsForAgents {
       // Never executable: an agent runs a bundled script only through Bash and the permission chain.
       await writeFile(target, file.content, { mode: 0o644 });
     }
-    const folderId = await this.adapter.folderId(source, commitSha, path);
     this.db.run(
       `INSERT INTO skills (name, source, path, description, commit_sha, folder_id, enabled, agents_json, has_scripts, installed_at)
        VALUES (:name, :source, :path, :description, :sha, :folder, :enabled, :agents, :scripts, :at)
        ON CONFLICT (name) DO UPDATE SET description = excluded.description, commit_sha = excluded.commit_sha,
          folder_id = excluded.folder_id, has_scripts = excluded.has_scripts, installed_at = excluded.installed_at,
-         update_sha = NULL, update_checked_at = NULL`,
+         enabled = excluded.enabled, agents_json = excluded.agents_json, update_sha = NULL, update_checked_at = NULL`,
       {
         name: name.data,
         source,
         path,
         description: meta.description,
         sha: commitSha,
-        folder: folderId,
-        enabled: enabled ? 1 : 0,
-        agents: JSON.stringify(agents),
+        folder: skill.folderId,
+        enabled: skill.enabled ? 1 : 0,
+        agents: JSON.stringify(skill.agents),
         scripts: files.some((file) => reviewFile(file).script) ? 1 : 0,
         at: this.clock.now().toISOString(),
       },
     );
+    // A new version of the same skill replaces the old folder.
+    if (existing && existing.commit_sha !== commitSha) {
+      await rm(this.dirOf(name.data, existing.commit_sha), { recursive: true, force: true });
+    }
     return toDto(this.row(name.data));
   }
 

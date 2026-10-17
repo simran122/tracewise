@@ -498,4 +498,43 @@ test("skills: find in a full-height table, review in a fixed-height modal, insta
   await page.getByRole("tab", { name: "Installed" }).click();
   const installed = page.getByRole("table", { name: "Installed skills" });
   await expect(installed.getByText("root-cause-tracing")).toBeVisible();
+  // A check always gives an answer, even when nothing changed.
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Up to date" })).toBeVisible();
+
+  // Your own SKILL.md from a file: preview, agents, install; listed as an uploaded file.
+  await page.getByRole("button", { name: "Add SKILL.md" }).click();
+  const add = page.getByRole("dialog", { name: "Add a skill from SKILL.md" });
+  await expect(add.getByText("Drop your SKILL.md here")).toBeVisible();
+  await add.getByRole("combobox", { name: "Agents" }).click();
+  await page.getByRole("option", { name: "Infra Debugger" }).click();
+  await page.keyboard.press("Escape");
+  await expect(add.getByRole("combobox", { name: "Agents" })).toHaveText("Infra Debugger");
+  await add.getByLabel("SKILL.md file").setInputFiles({
+    name: "SKILL.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(
+      "---\nname: deploy-runbook\ndescription: Our deploy checks.\n---\n# Deploy runbook\n",
+    ),
+  });
+  await expect(add.getByText("# Deploy runbook")).toBeVisible();
+  // Remove takes the file away and brings the drop area back; then the file is chosen again.
+  await add.getByRole("button", { name: "Remove file" }).click();
+  await expect(add.getByText("Drop your SKILL.md here")).toBeVisible();
+  await expect(add.getByRole("button", { name: "Install" })).toBeDisabled();
+  await add.getByLabel("SKILL.md file").setInputFiles({
+    name: "SKILL.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(
+      "---\nname: deploy-runbook\ndescription: Our deploy checks.\n---\n# Deploy runbook\n",
+    ),
+  });
+  await expect(add.getByText("# Deploy runbook")).toBeVisible();
+  await add.getByRole("button", { name: "Install" }).click();
+  await expect(add).toBeHidden();
+  await expect(installed.getByText("deploy-runbook")).toBeVisible();
+  await expect(
+    installed.getByRole("row", { name: /deploy-runbook/ }).getByRole("button", { name: "Infra Debugger" }),
+  ).toBeVisible();
+  await expect(installed.getByText(/^Uploaded file@/)).toBeVisible();
 });

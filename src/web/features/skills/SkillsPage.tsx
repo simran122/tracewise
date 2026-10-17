@@ -1,6 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useMemo, useState } from "react";
-import type { InstalledSkill, SkillCandidate } from "../../../shared/schemas/skills.js";
+import {
+  type InstalledSkill,
+  type SkillCandidate,
+  UPLOADED_SKILL_SOURCE,
+} from "../../../shared/schemas/skills.js";
 import { errorText } from "../../shared/api/http.js";
 import {
   useChangeSkill,
@@ -12,6 +16,7 @@ import {
   useSkills,
 } from "../../shared/api/skills.js";
 import { Button } from "../../shared/ui/Button.js";
+import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import {
   type Column,
   DataTable,
@@ -28,6 +33,7 @@ import { Switch } from "../../shared/ui/Switch.js";
 import { Tabs } from "../../shared/ui/Tabs.js";
 import { agentsLabel } from "./AgentPicker.js";
 import { AssignSkillDialog, ReviewSkillDialog, UpdateSkillDialog } from "./SkillDialogs.js";
+import { AddSkillFileDialog } from "./AddSkillFileDialog.js";
 
 type Tab = "installed" | "find";
 const PAGE_SIZES = [10, 25, 50] as const;
@@ -133,11 +139,18 @@ const RemoveButton = ({ skill }: { readonly skill: InstalledSkill }): ReactEleme
   );
 };
 
+/** A GitHub repo, or "Uploaded file" for a SKILL.md you added yourself. */
+const sourceLabel = (source: string): string => (source === UPLOADED_SKILL_SOURCE ? "Uploaded file" : source);
+
 const Installed = ({ onFind }: { readonly onFind: () => void }): ReactElement => {
   const skills = useSkills();
   const check = useCheckSkillUpdates();
+  // The check's result, next to its button for a few seconds; sources it couldn't ask stay listed below.
+  const [checkNote, setCheckNote] = useNote();
+  const [unreachable, setUnreachable] = useState<readonly string[]>([]);
   const [assigning, setAssigning] = useState<InstalledSkill | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const paged = usePaged(skills.data ?? [], INSTALLED_SORT, "name");
   const columns: Column<InstalledSkill, InstalledSort>[] = [
     {
@@ -152,8 +165,8 @@ const Installed = ({ onFind }: { readonly onFind: () => void }): ReactElement =>
       sort: "source",
       width: "24%",
       render: (s) => (
-        <span className="mono ellipsis" title={`${s.source}@${s.commitSha}`}>
-          {s.source}@{s.commitSha.slice(0, 7)}
+        <span className="mono ellipsis" title={`${sourceLabel(s.source)} · ${s.commitSha}`}>
+          {sourceLabel(s.source)}@{s.commitSha.slice(0, 7)}
         </span>
       ),
     },
@@ -198,40 +211,87 @@ const Installed = ({ onFind }: { readonly onFind: () => void }): ReactElement =>
     { key: "use", header: "Use", width: "70px", render: (s) => <UseSwitch skill={s} /> },
     { key: "remove", header: "Remove", width: "100px", render: (s) => <RemoveButton skill={s} /> },
   ];
+  const addFile = (
+    <Button
+      size="sm"
+      variant="quiet"
+      icon="file-text"
+      onClick={() => {
+        setAdding(true);
+      }}
+    >
+      Add SKILL.md
+    </Button>
+  );
+  const dialog = (
+    <AddSkillFileDialog
+      open={adding}
+      onClose={() => {
+        setAdding(false);
+      }}
+    />
+  );
   if (skills.isPending) return <TableSkeleton caption="Installed skills" columns={columns} />;
   if ((skills.data ?? []).length === 0) {
     return (
-      <EmptyState
-        fill
-        title="No skills yet"
-        art={<Icon name="puzzle" size={34} />}
-        action={
-          <Button variant="primary" icon="search" onClick={onFind}>
-            Find skills
-          </Button>
-        }
-      >
-        Skills you review and install show here.
-      </EmptyState>
+      <>
+        <EmptyState
+          fill
+          title="No skills yet"
+          art={<Icon name="puzzle" size={34} />}
+          action={
+            <span className="row">
+              <Button variant="primary" icon="search" onClick={onFind}>
+                Find skills
+              </Button>
+              {addFile}
+            </span>
+          }
+        >
+          Find one in your sources, or add your own SKILL.md.
+        </EmptyState>
+        {dialog}
+      </>
     );
   }
   return (
     <section className="skills-table" aria-label="Installed skills">
       <div className="row skills-toolbar">
         <span className="grow" />
-        {check.error ? <span className="field-error">{errorText(check.error)}</span> : null}
+        {addFile}
+        <InlineNote note={checkNote} />
         <Button
           size="sm"
           variant="quiet"
           icon="refresh-cw"
           busy={check.isPending}
           onClick={() => {
-            check.mutate();
+            setCheckNote(null);
+            check.mutate(undefined, {
+              onSuccess: ({ skills, problems }) => {
+                setUnreachable(problems);
+                const waiting = skills.filter((s) => s.update).length;
+                if (problems.length > 0 && waiting === 0) return;
+                setCheckNote({
+                  tone: "ok",
+                  text:
+                    waiting === 0
+                      ? "Up to date"
+                      : `${String(waiting)} ${waiting === 1 ? "update" : "updates"} available`,
+                });
+              },
+            });
           }}
         >
           Check for updates
         </Button>
       </div>
+      {check.error ? <p className="field-error">{errorText(check.error)}</p> : null}
+      {unreachable.map((problem) => (
+        <p key={problem} className="field-error">
+          Couldn&apos;t check {problem}
+        </p>
+      ))}
       <DataTable
         caption="Installed skills"
         columns={columns}
@@ -254,6 +314,7 @@ const Installed = ({ onFind }: { readonly onFind: () => void }): ReactElement =>
           setUpdating(null);
         }}
       />
+      {dialog}
     </section>
   );
 };

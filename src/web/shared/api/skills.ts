@@ -12,12 +12,15 @@ import {
   type SkillReview,
   type SkillSearchResult,
   type SkillSuggestion,
+  type SkillUpdateCheck,
   type SkillUpdateReview,
   type UpdateSkillRequest,
+  type UploadSkillRequest,
   installedSkillSchema,
   skillReviewSchema,
   skillSearchResultSchema,
   skillSuggestionSchema,
+  skillUpdateCheckSchema,
   skillUpdateReviewSchema,
 } from "../../../shared/schemas/skills.js";
 import { request, requestVoid } from "./http.js";
@@ -77,6 +80,11 @@ export const useInstallSkill = (): UseMutationResult<InstalledSkill, Error, Inst
     request("/api/skills", installedSkillSchema, { method: "POST", body }),
   );
 
+export const useUploadSkill = (): UseMutationResult<InstalledSkill, Error, UploadSkillRequest> =>
+  useSkillMutation((body: UploadSkillRequest) =>
+    request("/api/skills/upload", installedSkillSchema, { method: "POST", body }),
+  );
+
 export const useChangeSkill = (): UseMutationResult<
   InstalledSkill,
   Error,
@@ -90,10 +98,8 @@ export const useChangeSkill = (): UseMutationResult<
 export const useRemoveSkill = (): UseMutationResult<void, Error, string> =>
   useSkillMutation((skill: string) => requestVoid(`/api/skills/${name(skill)}`, { method: "DELETE" }));
 
-export const useCheckSkillUpdates = (): UseMutationResult<InstalledSkill[], Error, void> =>
-  useSkillMutation(() =>
-    request("/api/skills/check-updates", z.array(installedSkillSchema), { method: "POST" }),
-  );
+export const useCheckSkillUpdates = (): UseMutationResult<SkillUpdateCheck, Error, void> =>
+  useSkillMutation(() => request("/api/skills/check-updates", skillUpdateCheckSchema, { method: "POST" }));
 
 export const useApproveSkillUpdate = (): UseMutationResult<
   InstalledSkill,

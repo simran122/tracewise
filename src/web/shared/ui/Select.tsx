@@ -37,6 +37,46 @@ const OPTION_HEIGHT = 34;
 const TYPEAHEAD_RESET_MS = 600;
 
 /**
+ * The list popup every dropdown shares: placed under its trigger (flipping and shifting to stay on screen, at least
+ * as wide as the trigger, at most 300px tall) and closed by a pointer down anywhere outside it.
+ */
+export const usePopup = (open: boolean, setOpen: (open: boolean) => void): ReturnType<typeof useFloating> => {
+  const popup = useFloating({
+    open,
+    placement: "bottom-start",
+    strategy: "fixed",
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(6),
+      flip({ padding: 8 }),
+      shift({ padding: 8 }),
+      size({
+        padding: 8,
+        apply({ rects, availableHeight, elements }) {
+          elements.floating.style.minWidth = `${rects.reference.width}px`;
+          elements.floating.style.maxHeight = `${Math.min(300, availableHeight)}px`;
+        },
+      }),
+    ],
+  });
+  const { refs } = popup;
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent): void => {
+      const target = event.target as Node;
+      if (refs.reference.current instanceof Node && refs.reference.current.contains(target)) return;
+      if (refs.floating.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+    };
+  }, [open, refs, setOpen]);
+  return popup;
+};
+
+/**
  * Select-only combobox (WAI-ARIA APG): focus stays on the trigger, the active option is announced through
  * aria-activedescendant. ↑ ↓ Home End move, Enter/Space choose, Esc closes, typing jumps (type-ahead).
  * Positioned with Floating UI; long lists are virtualised.
@@ -62,24 +102,7 @@ export const Select = <T extends string>({
   const typed = useRef({ text: "", at: 0 });
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const { refs, floatingStyles } = useFloating({
-    open,
-    placement: "bottom-start",
-    strategy: "fixed",
-    whileElementsMounted: autoUpdate,
-    middleware: [
-      offset(6),
-      flip({ padding: 8 }),
-      shift({ padding: 8 }),
-      size({
-        padding: 8,
-        apply({ rects, availableHeight, elements }) {
-          elements.floating.style.minWidth = `${rects.reference.width}px`;
-          elements.floating.style.maxHeight = `${Math.min(300, availableHeight)}px`;
-        },
-      }),
-    ],
-  });
+  const { refs, floatingStyles } = usePopup(open, setOpen);
 
   // Known and intended: the compiler skips this component (see "use no memo" above).
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -93,20 +116,6 @@ export const Select = <T extends string>({
   useEffect(() => {
     if (open) virtualizer.scrollToIndex(active, { align: "auto" });
   }, [open, active, virtualizer]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: PointerEvent): void => {
-      const target = event.target as Node;
-      if (refs.reference.current instanceof Node && refs.reference.current.contains(target)) return;
-      if (refs.floating.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-    };
-  }, [open, refs]);
 
   const openAt = (index: number): void => {
     setActive(index);

@@ -39,6 +39,7 @@ import circleX from "lucide-static/icons/circle-x.svg?url";
 import loaderCircle from "lucide-static/icons/loader-circle.svg?url";
 import fileDiff from "lucide-static/icons/file-diff.svg?url";
 import fileText from "lucide-static/icons/file-text.svg?url";
+import cloudUpload from "lucide-static/icons/cloud-upload.svg?url";
 import terminal from "lucide-static/icons/terminal.svg?url";
 import copy from "lucide-static/icons/copy.svg?url";
 import clock from "lucide-static/icons/clock.svg?url";
@@ -103,6 +104,7 @@ export const ICONS = {
   "loader-circle": loaderCircle,
   "file-diff": fileDiff,
   "file-text": fileText,
+  "cloud-upload": cloudUpload,
   terminal: terminal,
   copy: copy,
   clock: clock,

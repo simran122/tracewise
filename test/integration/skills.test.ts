@@ -7,6 +7,7 @@ import {
   installedSkillSchema,
   skillReviewSchema,
   skillSearchResultSchema,
+  skillUpdateCheckSchema,
   skillUpdateReviewSchema,
 } from "../../src/shared/schemas/skills.js";
 import { MemorySecretStore } from "../../src/server/core/keychain.js";
@@ -113,8 +114,8 @@ describe("Skills API", () => {
     expect(assigned.body?.agents).toEqual(["dbg-frontend-debugger"]);
 
     head.sha = V2;
-    const checked = await call(z.array(installedSkillSchema), "POST", "/api/skills/check-updates");
-    expect(checked.body?.[0]?.update?.commitSha).toBe(V2);
+    const checked = await call(skillUpdateCheckSchema, "POST", "/api/skills/check-updates");
+    expect(checked.body?.skills[0]?.update?.commitSha).toBe(V2);
     const diff = await call(skillUpdateReviewSchema, "GET", "/api/skills/systematic-debugging/update");
     expect(diff.body).toMatchObject({ fromSha: V1, toSha: V2, diff: "-v1\n+v2\n" });
     const updated = await call(installedSkillSchema, "POST", "/api/skills/systematic-debugging/update", {
@@ -139,6 +140,39 @@ describe("Skills API", () => {
       "skill.update",
       "skill.remove",
     ]);
+  });
+
+  it("adds your own SKILL.md from a file, audited without its content, and explains a bad file", async () => {
+    const { server, call } = await start();
+    const content = "---\nname: my-runbook\ndescription: Our deploy checks.\n---\n# Runbook\n";
+    const added = await call(installedSkillSchema, "POST", "/api/skills/upload", { content, agents: "all" });
+    expect(added.status).toBe(201);
+    expect(added.body).toMatchObject({ name: "my-runbook", source: "upload" });
+
+    const bad = await call(
+      z.object({ fields: z.record(z.string(), z.string()) }).loose(),
+      "POST",
+      "/api/skills/upload",
+      {
+        content: "no front matter",
+        agents: "all",
+      },
+    );
+    expect(bad.status).toBe(400);
+    expect(bad.body?.fields).toEqual({
+      content: "SKILL.md needs front matter with a name and a description.",
+    });
+
+    const [audit] = server.database.all(
+      "SELECT payload_json FROM audit_log WHERE command = 'skill.upload' AND outcome = 'ok'",
+      z.object({ payload_json: z.string() }),
+      {},
+    );
+    expect(JSON.parse(audit?.payload_json ?? "{}")).toMatchObject({
+      skill: "my-runbook",
+      bytes: content.length,
+    });
+    expect(audit?.payload_json).not.toContain("Runbook");
   });
 
   it("refuses to install from a source that isn't trusted in Settings", async () => {

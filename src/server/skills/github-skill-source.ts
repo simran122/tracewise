@@ -38,7 +38,8 @@ export interface SourceFile {
 /** Adapter per kind of skill source (PLAN §10c); GitHub is the one there is. */
 export interface SkillSourceAdapter {
   /** The skills on the source's default branch now. */
-  listing(source: string): Promise<SourceListing>;
+  /** `fresh`: ask the source now (an update check), never answer from what's kept. */
+  listing(source: string, options?: { readonly fresh?: boolean }): Promise<SourceListing>;
   /** Every file of one skill folder at a commit. Refuses folders too big to review. */
   files(source: string, commitSha: string, dir: string): Promise<SourceFile[]>;
   /** Git's id for the folder's content at a commit (null: the folder is gone). Equal ids, same content. */
@@ -146,9 +147,9 @@ export class GitHubSkillSource implements SkillSourceAdapter {
     private readonly cache: SourceCache = NO_SOURCE_CACHE,
   ) {}
 
-  async listing(source: string): Promise<SourceListing> {
+  async listing(source: string, options: { readonly fresh?: boolean } = {}): Promise<SourceListing> {
     const cached = this.listings.get(source);
-    if (cached && this.now() - cached.at < LISTING_TTL_MS) return cached.listing;
+    if (!options.fresh && cached && this.now() - cached.at < LISTING_TTL_MS) return cached.listing;
     let repoJson: unknown;
     let sha: string;
     try {
@@ -162,7 +163,8 @@ export class GitHubSkillSource implements SkillSourceAdapter {
     } catch (error: unknown) {
       // GitHub's hourly limit or no network: the last listing kept is still worth showing (installs re-read
       // the exact commit anyway, so nothing unreviewed can slip in).
-      const kept = this.cache.latest(source);
+      // An update check must not mistake the kept listing for "nothing new".
+      const kept = options.fresh ? null : this.cache.latest(source);
       if (!(error instanceof SkillSourceError) || !kept) throw error;
       return { source, commitSha: kept.commitSha, stars: null, updatedAt: null, skills: kept.skills };
     }

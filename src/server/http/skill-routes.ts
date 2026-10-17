@@ -8,8 +8,10 @@ import {
   skillReviewSchema,
   skillSearchResultSchema,
   skillSuggestionSchema,
+  skillUpdateCheckSchema,
   skillUpdateReviewSchema,
   updateSkillRequestSchema,
+  uploadSkillRequestSchema,
 } from "../../shared/schemas/skills.js";
 import type { CommandBus } from "../application/command-bus.js";
 import type { SkillCatalog } from "../skills/skill-catalog.js";
@@ -18,6 +20,7 @@ import {
   ChangeSkillCommand,
   InstallSkillCommand,
   RemoveSkillCommand,
+  UploadSkillCommand,
 } from "../skills/skill-commands.js";
 
 const nameParams = z.strictObject({ name: z.string().min(1).max(64) });
@@ -65,6 +68,17 @@ export const registerSkillRoutes = (
         .send(await commands.execute(new InstallSkillCommand(skills, request.body), "dashboard")),
   );
 
+  typed.post(
+    "/api/skills/upload",
+    {
+      // A SKILL.md is up to 256 KB; JSON escaping can grow it, so the body limit leaves room.
+      bodyLimit: 1024 * 1024,
+      schema: { body: uploadSkillRequestSchema, response: { 201: installedSkillSchema } },
+    },
+    async (request, reply) =>
+      reply.code(201).send(await commands.execute(new UploadSkillCommand(skills, request.body), "dashboard")),
+  );
+
   typed.patch(
     "/api/skills/:name",
     {
@@ -81,7 +95,7 @@ export const registerSkillRoutes = (
 
   typed.post(
     "/api/skills/check-updates",
-    { schema: { response: { 200: z.array(installedSkillSchema) } } },
+    { schema: { response: { 200: skillUpdateCheckSchema } } },
     () => skills.checkUpdates(),
   );
 

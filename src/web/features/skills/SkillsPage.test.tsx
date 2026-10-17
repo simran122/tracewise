@@ -69,12 +69,19 @@ describe("SkillsPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Show" }));
     expect(within(dialog).getByText(/echo hi/)).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole("radio", { name: "Choose agents" }));
-    await user.click(within(dialog).getByRole("switch", { name: "Frontend Debugger" }));
+    // Agents come from one dropdown: picking an agent replaces "All agents".
+    const agents = within(dialog).getByRole("combobox", { name: "Agents" });
+    expect(agents).toHaveTextContent("All agents");
+    await user.click(agents);
+    await user.click(screen.getByRole("option", { name: "Frontend Debugger" }));
+    expect(screen.getByRole("listbox")).toHaveAttribute("aria-multiselectable", "true");
+    await user.click(screen.getByRole("option", { name: "Lead" }));
+    await user.keyboard("{Escape}");
+    expect(agents).toHaveTextContent("2 agents");
     await user.click(within(dialog).getByRole("button", { name: "Install" }));
     await expect
       .poll(() => installed)
-      .toEqual([{ id: CANDIDATE.id, commitSha: SHA, agents: ["dbg-triage", "dbg-frontend-debugger"] }]);
+      .toEqual([{ id: CANDIDATE.id, commitSha: SHA, agents: ["dbg-frontend-debugger", "dbg-triage"] }]);
     await expectAccessible(container);
   });
 });
