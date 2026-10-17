@@ -24,6 +24,12 @@ export const setProjectFilter = (projectId: string): void => {
   }
 };
 
+/** Opening a run of another project switches the picker to it ("All projects" already shows every run). */
+export const followProject = (projectId: string): void => {
+  const current = projectFilter.get();
+  if (current !== ALL_PROJECTS && current !== projectId) setProjectFilter(projectId);
+};
+
 export interface NewRunRequest {
   readonly open: boolean;
   readonly problem?: string;

@@ -1,5 +1,6 @@
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
-import type { ReactElement } from "react";
+import { type ReactElement, useEffect } from "react";
+import { followProject } from "../../app/ui-state.js";
 import type { RunTab } from "../../app/routes.js";
 import { useRun } from "../../shared/api/queries.js";
 import { Icon } from "../../shared/ui/Icon.js";
@@ -29,6 +30,12 @@ export const RunPage = (): ReactElement => {
   const { tab } = runRoute.useSearch();
   const navigate = useNavigate();
   const { data: run, isPending, error } = useRun(runId);
+  // The run list beside this page follows the project picker: switch it to this run's project (e.g. a run you just
+  // started in another project). Only when the run changes, so a project you pick afterwards stays picked.
+  const runProject = run?.projectId;
+  useEffect(() => {
+    if (runProject) followProject(runProject);
+  }, [runId, runProject]);
 
   if (isPending) {
     return (

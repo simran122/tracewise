@@ -376,6 +376,45 @@ test("an empty tab shows its message in the middle of the tab, not at the top", 
   }
 });
 
+test("a run started in another project shows in the run list: the project picker follows it", async ({
+  page,
+}) => {
+  await signIn(page);
+  // A second project on the same fixture repos.
+  const second = { ...sampleShopProject, id: "second-shop", name: "Second Shop" };
+  expect((await page.request.put(`/api/projects/${second.id}`, { data: second })).ok()).toBe(true);
+  await page.reload();
+  // You work in Sample Shop: the run list shows its runs only.
+  const picker = page
+    .getByRole("complementary", { name: "Main navigation" })
+    .getByRole("combobox", { name: "Project" });
+  await picker.click();
+  await page.getByRole("option", { name: /Sample Shop/ }).click();
+  // …and start a run in Second Shop.
+  await page.getByRole("button", { name: "New run" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New run" });
+  await dialog.getByRole("combobox", { name: "Project" }).click();
+  await page.getByRole("option", { name: /Second Shop/ }).click();
+  await dialog.getByLabel("Problem").fill("A run in the second project");
+  await dialog.getByRole("button", { name: "Start run" }).click();
+  await expect(page).toHaveURL(/\/runs\/[^/?]+\?tab=conversation/);
+  const id = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+  try {
+    await expect(page.getByRole("region", { name: "Runs" }).locator(`a[href*="${id}"]`)).toBeVisible();
+    await expect(shownIn(picker)).toHaveText("Second Shop");
+  } finally {
+    // Free the repos: only one run may work in them at a time.
+    await page.request.post(`/api/runs/${id}/stop`);
+    await expect
+      .poll(
+        async () =>
+          z.object({ status: z.string() }).parse(await (await page.request.get(`/api/runs/${id}`)).json())
+            .status,
+      )
+      .toBe("stopped");
+  }
+});
+
 test("the sidebar collapses to icons and the chat can be widened (and reset)", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Runs" }).first().click();
