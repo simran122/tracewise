@@ -34,7 +34,7 @@ export const TagInput = ({ label, values, onChange, placeholder, hint }: TagInpu
   };
 
   return (
-    <div className="field">
+    <div className="field tag-field">
       <label className="field-label" htmlFor={id}>
         {label}
       </label>

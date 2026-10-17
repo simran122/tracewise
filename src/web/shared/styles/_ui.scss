@@ -863,14 +863,26 @@ a.list-item:hover {
 }
 
 // ---------- tag input ----------
+// A tag list: room for five rows of tags; more scroll inside the field.
+.tag-field {
+  gap: 10px;
+  padding-bottom: 6px;
+}
+
 .tags {
+  --tag-height: 24px;
+  --tag-gap: 6px;
+  --tag-pad: 8px;
+
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   align-items: center;
-  gap: 6px;
+  gap: var(--tag-gap);
   width: 100%;
-  min-height: 37px;
-  padding: 5px 6px;
+  height: calc(5 * var(--tag-height) + 4 * var(--tag-gap) + 2 * var(--tag-pad) + 2px);
+  padding: var(--tag-pad);
+  overflow-y: auto;
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--sunken);
@@ -882,12 +894,15 @@ a.list-item:hover {
   input {
     flex: 1;
     min-width: 140px;
-    padding: 3px 4px;
+    height: var(--tag-height);
+    padding: 0 4px;
     border: 0;
     background: none;
     outline: none;
     font-size: 12.5px;
   }
+
+  @include hidden-scrollbar;
 }
 
 .tag-list {
@@ -901,7 +916,8 @@ a.list-item:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 3px 2px 8px;
+  height: var(--tag-height);
+  padding: 0 4px 0 9px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   background: var(--raised);
