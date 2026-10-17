@@ -10,9 +10,21 @@ import {
 } from "../../shared/schemas/data-source.js";
 import { uniqueSlug } from "../../shared/slug.js";
 import { NotFoundError, ValidationError } from "../core/errors.js";
-import type { SecretStore } from "../core/keychain.js";
+import { type SecretStore, decodeMultiline, encodeMultiline } from "../core/keychain.js";
 import type { Clock } from "../core/system.js";
 import type { DataSourceStore, StoredDataSource } from "../persistence/data-source-store.js";
+
+/** Saved SSH keys a server source can pick instead of storing its own (Settings → SSH keys). */
+export interface SshKeyLookup {
+  exists(id: string): boolean;
+  secretsFor(id: string): Promise<Readonly<Record<string, string>> | null>;
+}
+
+/** Fields a saved SSH key provides in place of the server's own. */
+const SHARED_KEY_FIELDS: ReadonlySet<string> = new Set(["privateKey", "passphrase"]);
+
+const sharedKeyOf = (source: StoredDataSource): string | null =>
+  source.config.kind === "server" ? source.config.settings.sshKeyId : null;
 
 export interface ProjectLookup {
   get(projectId: string): { environment(kind: EnvironmentKind): unknown } | null;
@@ -38,6 +50,7 @@ export class DataSourceService {
     private readonly secrets: SecretStore,
     private readonly projects: ProjectLookup,
     private readonly clock: Clock,
+    private readonly sshKeys: SshKeyLookup,
   ) {}
 
   list(projectId: string): DataSourceDto[] {
@@ -55,6 +68,7 @@ export class DataSourceService {
     const taken = new Set(this.store.list(projectId, environment).map((s) => s.id));
     const id = uniqueSlug(input.name, taken);
     if (!id) throw new ValidationError("Use at least one letter or digit in the name.");
+    this.requireSavedKey(input);
     const { name, ...config } = input;
     const source: StoredDataSource = {
       projectId,
@@ -77,6 +91,7 @@ export class DataSourceService {
   ): DataSourceDto {
     const existing = this.require(projectId, environment, id);
     if (existing.config.kind !== input.kind) throw new ValidationError("A data source's kind can't change.");
+    this.requireSavedKey(input);
     const { name, ...config } = input;
     const moved = !sameAddress(existing.config, config);
     const source: StoredDataSource = { ...existing, name, config, hostKey: moved ? null : existing.hostKey };
@@ -123,10 +138,7 @@ export class DataSourceService {
   ): Promise<DataSourceDto> {
     const source = this.require(projectId, environment, id);
     this.requireField(source, field);
-    await this.secrets.set(
-      account(source, field),
-      field === "privateKey" ? Buffer.from(value).toString("base64") : value,
-    );
+    await this.secrets.set(account(source, field), field === "privateKey" ? encodeMultiline(value) : value);
     this.store.markCredentialSaved(account(source, field), this.clock.now());
     return this.toDto(source);
   }
@@ -147,19 +159,24 @@ export class DataSourceService {
     return this.require(projectId, environment, id);
   }
 
-  /** Server-side only: the secret values a connector needs. Never sent to an agent or a browser. */
+  /**
+   * Server-side only: the secret values a connector needs. A server using a saved SSH key gets that key (and its
+   * passphrase) in place of its own.
+   */
   async secretsFor(source: StoredDataSource): Promise<Readonly<Record<string, string>>> {
     const entries = await Promise.all(
       SECRET_FIELDS[source.config.kind].map(async ({ field }) => {
         const stored = await this.secrets.get(account(source, field));
         if (stored === null) return null;
-        return [
-          field,
-          field === "privateKey" ? Buffer.from(stored, "base64").toString("utf8") : stored,
-        ] as const;
+        return [field, field === "privateKey" ? decodeMultiline(stored) : stored] as const;
       }),
     );
-    return Object.fromEntries(entries.filter((entry) => entry !== null));
+    const own = Object.fromEntries(entries.filter((entry) => entry !== null));
+    const keyId = sharedKeyOf(source);
+    if (!keyId) return own;
+    const shared = (await this.sshKeys.secretsFor(keyId)) ?? {};
+    const rest = Object.fromEntries(Object.entries(own).filter(([field]) => !SHARED_KEY_FIELDS.has(field)));
+    return { ...rest, ...shared };
   }
 
   private toDto(source: StoredDataSource): DataSourceDto {
@@ -174,11 +191,26 @@ export class DataSourceService {
       name: source.name,
       environment: source.environment,
       credentials,
-      ready: hasRequiredSecrets(source.config.kind, (field) => credentials[field]?.saved ?? false),
+      ready: hasRequiredSecrets(
+        source.config.kind,
+        (field) =>
+          (credentials[field]?.saved ?? false) || (SHARED_KEY_FIELDS.has(field) && this.usesSavedKey(source)),
+      ),
       hostKey: source.hostKey,
       logTargets: [...source.logTargets],
       ...source.config,
     };
+  }
+
+  private requireSavedKey(input: SaveDataSourceRequest): void {
+    if (input.kind === "server" && input.settings.sshKeyId && !this.sshKeys.exists(input.settings.sshKeyId)) {
+      throw new ValidationError("That SSH key isn't saved any more. Pick another one.");
+    }
+  }
+
+  private usesSavedKey(source: StoredDataSource): boolean {
+    const keyId = sharedKeyOf(source);
+    return keyId !== null && this.sshKeys.exists(keyId);
   }
 
   private async clear(source: StoredDataSource, field: string): Promise<void> {

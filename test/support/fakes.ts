@@ -99,3 +99,9 @@ export class ReplayLauncher implements ProcessLauncher {
     };
   }
 }
+
+/** No saved SSH keys (Settings → SSH keys), for data-source tests that don't use them. */
+export const NO_SSH_KEYS = {
+  exists: (): boolean => false,
+  secretsFor: (): Promise<null> => Promise.resolve(null),
+};

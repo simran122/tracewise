@@ -5,7 +5,7 @@ import { DataSourceService } from "../../../src/server/data/data-source-service.
 import { type DataTool, DataToolService, dataSourcesListTool } from "../../../src/server/data/data-tools.js";
 import { DataSourceStore } from "../../../src/server/persistence/data-source-store.js";
 import { Database } from "../../../src/server/persistence/database.js";
-import { FixedClock } from "../../support/fakes.js";
+import { FixedClock, NO_SSH_KEYS } from "../../support/fakes.js";
 
 const SECRET = "postgres://app:very-secret-pw@db.internal:5432/shop";
 
@@ -16,6 +16,7 @@ const setup = async () => {
     new MemorySecretStore(),
     projects,
     new FixedClock(),
+    NO_SSH_KEYS,
   );
   const orders = service.create("shop", "staging", {
     name: "Orders DB",

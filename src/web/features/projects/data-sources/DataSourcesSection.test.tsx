@@ -16,7 +16,14 @@ const box = (overrides: Partial<DataSourceDto> = {}): DataSourceDto =>
     name: "Web box",
     environment: "staging",
     kind: "server",
-    settings: { host: "10.0.0.5", port: 22, username: "deploy", maskPii: true, piiFields: [] },
+    settings: {
+      host: "10.0.0.5",
+      port: 22,
+      username: "deploy",
+      sshKeyId: null,
+      maskPii: true,
+      piiFields: [],
+    },
     credentials: {
       privateKey: { saved: true, updatedAt: "2026-10-16T10:00:00Z" },
       passphrase: { saved: false, updatedAt: null },
@@ -52,6 +59,7 @@ describe("DataSourcesSection: servers", () => {
     ];
     server.use(
       http.get("/api/projects/shop/data-sources", () => HttpResponse.json([current])),
+      http.get("/api/ssh-keys", () => HttpResponse.json([])),
       http.post(`${BASE}/test`, () => HttpResponse.json(results.shift())),
       http.put(`${BASE}/host-key`, async ({ request }) => {
         const body = (await request.json()) as { fingerprint: string };

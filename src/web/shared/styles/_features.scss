@@ -1152,3 +1152,68 @@ kbd {
   margin: 0;
   font-size: 12.5px;
 }
+
+// ---------- SSH keys (Settings) ----------
+.ssh-keys {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+
+.ssh-key {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 10px 2px;
+
+  & + & {
+    border-top: 1px solid var(--hairline);
+  }
+
+  > .icon {
+    color: var(--muted);
+  }
+}
+
+.ssh-key-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+
+  code {
+    font-size: 12px;
+  }
+}
+
+// Settings panels have almost no bottom padding (rows bring their own): give the line room below.
+.ssh-keys-empty {
+  margin: 0;
+  padding: 2px 0 16px;
+}
+
+.saved-key-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+
+  code {
+    overflow-wrap: anywhere;
+  }
+}
+
+// Key picker with its Add button on one line.
+.key-picker {
+  flex-wrap: nowrap;
+
+  > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+}

@@ -8,6 +8,7 @@ import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { DataToolService, dataSourcesListTool, memorySearchTool } from "./data/data-tools.js";
+import { SshKeyService } from "./ssh/ssh-keys.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
 import { type BrowserPolicy, ClaudeInChromePolicy, NO_BROWSER } from "./browser/browser-policy.js";
 import { connectorTools, testerFor } from "./data/connectors/connector.js";
@@ -306,12 +307,9 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
 
   const commands = new CommandBus(new AuditLog(database, clock), logger);
-  const dataSources = new DataSourceService(
-    new DataSourceStore(database),
-    options.secrets ?? new MacKeychain(KEYCHAIN_SERVICE),
-    projects,
-    clock,
-  );
+  const secrets = options.secrets ?? new MacKeychain(KEYCHAIN_SERVICE);
+  const sshKeys = new SshKeyService(database, secrets, clock, config.sshDir);
+  const dataSources = new DataSourceService(new DataSourceStore(database), secrets, projects, clock, sshKeys);
   const tester = new ConnectionTester(
     [
       testerFor(postgresConnector),
@@ -370,6 +368,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const http = buildHttpApp({
     facade,
     memory,
+    sshKeys,
     data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands },
     auth,
     canonicalOrigin: dashboard,

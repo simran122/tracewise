@@ -15,6 +15,8 @@ import {
   useUpdateDataSource,
 } from "../../../shared/api/data-sources.js";
 import { errorText } from "../../../shared/api/http.js";
+import { useSshKeys } from "../../../shared/api/ssh-keys.js";
+import { AddSshKeyDialog } from "../../settings/AddSshKeyDialog.js";
 import { Button } from "../../../shared/ui/Button.js";
 import { DataSourceLogo } from "../../../shared/ui/DataSourceLogo.js";
 import { Dialog } from "../../../shared/ui/Dialog.js";
@@ -37,7 +39,15 @@ interface PiiState {
 
 const DEFAULT_PII: PiiState = { maskPii: true, piiFields: [] };
 
-const toSettings = (kind: DataSourceKind, values: Values, pii: PiiState): Record<string, unknown> => ({
+/** The SSH key picker's "no saved key" choice: a key or password stored for this server only. */
+const OWN_KEY = "own";
+
+const toSettings = (
+  kind: DataSourceKind,
+  values: Values,
+  pii: PiiState,
+  sshKeyId: string | null,
+): Record<string, unknown> => ({
   ...Object.fromEntries(
     SETTING_FIELDS[kind].map((f) => [
       f.key,
@@ -45,6 +55,7 @@ const toSettings = (kind: DataSourceKind, values: Values, pii: PiiState): Record
     ]),
   ),
   ...(PII_KINDS.has(kind) ? { maskPii: pii.maskPii, piiFields: [...pii.piiFields] } : {}),
+  ...(kind === "server" ? { sshKeyId } : {}),
 });
 
 const piiOf = (source: DataSourceDto | undefined): PiiState =>
@@ -77,6 +88,16 @@ export const DataSourceDialog = ({
   const [pii, setPii] = useState<PiiState>(piiOf(source));
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
+  const sshKeys = useSshKeys().data ?? [];
+  const [keyChoice, setKeyChoice] = useState<string | null>(null);
+  // Editing: the server's key. Adding: your default key (keys load after the dialog opens).
+  const sshKey =
+    keyChoice ??
+    (source?.kind === "server"
+      ? (source.settings.sshKeyId ?? OWN_KEY)
+      : (sshKeys.find((k) => k.isDefault)?.id ?? OWN_KEY));
+  const usesSavedKey = kind === "server" && sshKey !== OWN_KEY;
+  const [addingKey, setAddingKey] = useState(false);
   const busy = create.isPending || update.isPending || saveCredential.isPending;
 
   const chooseKind = (next: DataSourceKind): void => {
@@ -84,6 +105,7 @@ export const DataSourceDialog = ({
     setValues(asValues(DEFAULT_SETTINGS[next]));
     setSecrets({});
     setPii(DEFAULT_PII);
+    setKeyChoice(null);
     setErrors({});
   };
 
@@ -91,7 +113,7 @@ export const DataSourceDialog = ({
     const parsed = saveDataSourceRequestSchema.safeParse({
       name,
       kind,
-      settings: toSettings(kind, values, pii),
+      settings: toSettings(kind, values, pii, usesSavedKey ? sshKey : null),
     });
     if (!parsed.success) {
       setErrors(
@@ -122,7 +144,8 @@ export const DataSourceDialog = ({
       open
       onClose={onClose}
       title={source ? `Edit ${source.name}` : "Add data source"}
-      description="Agents read it read-only. Secrets go to your Mac's Keychain and are never shown again."
+      width="lg"
+      description="Read-only for agents. Secrets go to the Keychain only."
       footer={
         <>
           <Button variant="quiet" onClick={onClose}>
@@ -173,15 +196,46 @@ export const DataSourceDialog = ({
             }}
           />
         ))}
+        {kind === "server" ? (
+          <FieldFrame
+            label="SSH key"
+            hint={
+              sshKeys.length === 0 ? "No saved key yet: add yours once." : "Saved in Settings → SSH keys."
+            }
+          >
+            {({ id }) => (
+              <div className="row key-picker">
+                <Select
+                  id={id}
+                  options={[
+                    ...sshKeys.map((k) => ({
+                      value: k.id,
+                      label: k.isDefault ? `${k.name} (default)` : k.name,
+                      hint: k.fingerprint.slice(0, 15),
+                    })),
+                    { value: OWN_KEY, label: "Key or password for this server only" },
+                  ]}
+                  value={sshKey}
+                  onChange={setKeyChoice}
+                />
+                <Button
+                  size="sm"
+                  icon="plus"
+                  onClick={() => {
+                    setAddingKey(true);
+                  }}
+                >
+                  Add key
+                </Button>
+              </div>
+            )}
+          </FieldFrame>
+        ) : null}
         {PII_KINDS.has(kind) ? (
-          <>
+          <div className="field-wide pii-row">
             <FieldFrame
               label="Mask personal data"
-              hint={
-                environment === "production"
-                  ? "Always on in production."
-                  : "Emails, phone and card numbers, tokens, and the fields below are hidden from agents."
-              }
+              hint={environment === "production" ? "Always on in production." : undefined}
             >
               {({ id }) => (
                 <Switch
@@ -198,23 +252,23 @@ export const DataSourceDialog = ({
             <TagInput
               label="Fields to mask"
               placeholder="e.g. address, user.phone"
-              hint="Field names or dotted paths whose values are always hidden. Enter or comma adds one."
+              hint="More field names or dotted paths to hide."
               values={pii.piiFields}
               onChange={(piiFields) => {
                 setPii({ ...pii, piiFields });
               }}
             />
-          </>
+          </div>
         ) : null}
-        {source
+        {source || usesSavedKey
           ? null
           : SECRET_FIELDS[kind].map((spec) =>
               spec.multiline ? (
                 <TextArea
                   key={`${kind}-${spec.field}`}
                   label={spec.label}
-                  wide
-                  className="mono"
+                  tall
+                  className="mono key-input"
                   rows={4}
                   placeholder={spec.placeholder}
                   autoComplete="off"
@@ -247,6 +301,16 @@ export const DataSourceDialog = ({
         <p className="field-error" role="alert">
           {failure}
         </p>
+      ) : null}
+      {addingKey ? (
+        <AddSshKeyDialog
+          onClose={() => {
+            setAddingKey(false);
+          }}
+          onSaved={(key) => {
+            setKeyChoice(key.id);
+          }}
+        />
       ) : null}
     </Dialog>
   );

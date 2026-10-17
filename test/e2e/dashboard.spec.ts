@@ -169,6 +169,61 @@ test("Memory is a table: sort, filter, search and page through finished RCAs; ea
   await expect(page.getByRole("tab", { name: /RCA/ })).toHaveAttribute("aria-selected", "true");
 });
 
+test("one SSH key for every server: import it once, new servers pick it, it can't be removed while used", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings");
+  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "SSH keys" }) });
+  await panel.getByRole("button", { name: "Add SSH key" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add SSH key" });
+  // From ~/.ssh is the default; the app found the key file itself.
+  await expect(dialog.getByRole("combobox", { name: "Key file" })).toHaveText(/~\/\.ssh\/id_e2e/);
+  await dialog.getByLabel("Name").fill("Work key");
+  await dialog.getByRole("button", { name: "Save key" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(panel.getByText("Work key")).toBeVisible();
+  await expect(panel.getByText(/^SHA256:/)).toBeVisible();
+  await expect(panel.getByText("Default")).toBeVisible();
+
+  await page.goto("/projects/sample-shop?tab=environments");
+  await page.getByRole("button", { name: "Add data source" }).first().click();
+  const add = page.getByRole("dialog", { name: "Add data source" });
+  await add.getByRole("combobox").first().click();
+  await page.getByRole("option", { name: /Server/ }).click();
+  await expect(add.getByRole("combobox", { name: "SSH key" })).toHaveText(/Work key \(default\)/);
+  await expect(add.getByLabel("Private key")).toHaveCount(0); // nothing to paste
+  await add.getByLabel("Name").fill("Web box");
+  await add.getByLabel("Host or IP").fill("10.0.0.5");
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  const card = page.getByRole("article", { name: "Web box" });
+  await expect(card.getByText("Ready")).toBeVisible();
+  await expect(card.getByText("SSH key:")).toBeVisible();
+
+  await page.goto("/settings");
+  await expect(panel.getByText("Used by 1 server")).toBeVisible();
+  await panel.getByRole("button", { name: "Remove Work key" }).click();
+  await panel.getByRole("button", { name: "Confirm removing Work key" }).click();
+  await expect(panel.getByText(/is used by Sample Shop · local · Web box/)).toBeVisible();
+});
+
+test("a key can be saved right from the server dialog and is picked at once", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/projects/sample-shop?tab=environments");
+  await page.getByRole("button", { name: "Add data source" }).first().click();
+  const add = page.getByRole("dialog", { name: "Add data source" });
+  await add.getByRole("combobox").first().click();
+  await page.getByRole("option", { name: /Server/ }).click();
+  await add.getByRole("button", { name: "Add key" }).click();
+  const keyDialog = page.getByRole("dialog", { name: "Add SSH key" });
+  await keyDialog.getByLabel("Name").fill("Deploy key");
+  await keyDialog.getByRole("button", { name: "Save key" }).click();
+  await expect(keyDialog).toBeHidden();
+  await expect(add.getByRole("combobox", { name: "SSH key" })).toHaveText(/Deploy key/);
+  await expect(add.getByLabel("Private key")).toHaveCount(0);
+  await add.getByRole("button", { name: "Cancel" }).click();
+});
+
 test("keyboard: command palette and shortcuts", async ({ page }) => {
   await signIn(page);
   await page.keyboard.press("ControlOrMeta+k");
@@ -235,7 +290,8 @@ test.describe("accessibility", () => {
 test("new project: ids are generated from names, kept unique, and never typed", async ({ page }) => {
   await signIn(page);
   await page.goto("/projects/new?tab=general");
-  await expect(page.getByLabel("Id")).toHaveCount(0);
+  // No field to type an id into (exact: "Collapse sidebar" also contains "id").
+  await expect(page.getByLabel("Id", { exact: true })).toHaveCount(0);
 
   const name = page.getByLabel("Project name");
   await name.fill("Sample Shop");

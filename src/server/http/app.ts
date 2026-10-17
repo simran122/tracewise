@@ -23,6 +23,8 @@ import type { Logger } from "../core/logger.js";
 import type { AuthService } from "../auth/auth-service.js";
 import { registerAccountRoutes, registerPublicAuthRoutes } from "./auth-routes.js";
 import { registerDataSourceRoutes, registerDataToolRoutes } from "./data-routes.js";
+import { registerSshKeyRoutes } from "./ssh-key-routes.js";
+import type { SshKeyService } from "../ssh/ssh-keys.js";
 import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
 import type { DataToolService } from "../data/data-tools.js";
@@ -39,6 +41,8 @@ export interface HttpOptions {
   readonly auth: AuthService;
   /** Fix memory: past RCAs per project. */
   readonly memory: MemoryCatalog;
+  /** Settings → SSH keys. */
+  readonly sshKeys: SshKeyService;
   readonly data: {
     readonly sources: DataSourceService;
     readonly tools: DataToolService;
@@ -140,6 +144,7 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     api.get("/api/health", () => ({ ok: true }));
     registerAccountRoutes(plugin, options.auth);
     registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester);
+    registerSshKeyRoutes(plugin, options.sshKeys, options.data.commands);
 
     api.get(
       "/api/memory",

@@ -20,6 +20,7 @@ describe("SettingsPage", () => {
     const saved: unknown[] = [];
     server.use(
       http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
+      http.get("/api/ssh-keys", () => HttpResponse.json([])),
       http.get("/api/auth/state", () =>
         HttpResponse.json({
           setupRequired: false,

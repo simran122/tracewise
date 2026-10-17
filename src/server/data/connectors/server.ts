@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { Client as SshClient, ConnectConfig } from "ssh2";
 import { z } from "zod";
 import {
@@ -7,6 +6,7 @@ import {
   type LogTarget,
   logTargetId,
 } from "../../../shared/schemas/data-source.js";
+import { sshFingerprint } from "../../ssh/fingerprint.js";
 import type { OpenConnection } from "../run-connections.js";
 import { UntrustedHostKeyError, sourceTool } from "./connector.js";
 import type { ConnectionTestResult, Connector, SourceToolSpec } from "./connector.js";
@@ -41,8 +41,6 @@ interface ServerShell {
 }
 
 /** `ssh-keygen -l` style: SHA256 of the raw host key, base64 without padding. */
-export const hostKeyFingerprint = (key: Buffer): string =>
-  `SHA256:${createHash("sha256").update(key).digest("base64").replace(/=+$/, "")}`;
 
 const exec = (client: SshClient, command: RemoteCommand): Promise<CommandOutput> =>
   new Promise((resolve, reject) => {
@@ -184,7 +182,7 @@ export const serverConnector: Connector<"server", ServerShell> = {
       readyTimeout: READY_TIMEOUT_MS,
       keepaliveInterval: 30_000,
       hostVerifier: (key: Buffer): boolean => {
-        presented = hostKeyFingerprint(key);
+        presented = sshFingerprint(key);
         return presented === pinned;
       },
       ...(secrets["privateKey"] ? { privateKey: secrets["privateKey"] } : {}),

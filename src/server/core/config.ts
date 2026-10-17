@@ -12,6 +12,8 @@ const sessionLimitsSchema = z.strictObject({ maxToolCalls: positiveInt, timeoutM
 const appConfigSchema = z.strictObject({
   claudeBin: z.string().min(1),
   homeDir: z.string().min(1),
+  /** Where "Import from ~/.ssh" looks for key files. */
+  sshDir: z.string().min(1),
   defaultModel: z.string().min(1),
   logLevel: z.enum(["debug", "info", "warn", "error"]),
   investigationConcurrency: positiveInt.max(4),
@@ -65,6 +67,7 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
   const parsed = appConfigSchema.safeParse({
     claudeBin: env["DEBUG_AGENT_CLAUDE_BIN"] ?? "claude",
     homeDir: env["DEBUG_AGENT_HOME"] ?? join(homedir(), ".debug-agent"),
+    sshDir: env["DEBUG_AGENT_SSH_DIR"] ?? join(homedir(), ".ssh"),
     defaultModel: env["DEBUG_AGENT_MODEL"] ?? "opus",
     logLevel: env["DEBUG_AGENT_LOG_LEVEL"] ?? "info",
     investigationConcurrency: env["DEBUG_AGENT_CONCURRENCY"] ?? 2,

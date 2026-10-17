@@ -1,14 +1,14 @@
 import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { connectorTools } from "../../src/server/data/connectors/connector.js";
 import type { Connector } from "../../src/server/data/connectors/connector.js";
-import { DataSourceService } from "../../src/server/data/data-source-service.js";
+import { DataSourceService, type SshKeyLookup } from "../../src/server/data/data-source-service.js";
 import { type DataToolResult, DataToolService } from "../../src/server/data/data-tools.js";
 import { RunConnections } from "../../src/server/data/run-connections.js";
 import { DataSourceStore } from "../../src/server/persistence/data-source-store.js";
 import { Database } from "../../src/server/persistence/database.js";
 import type { EnvironmentKind } from "../../src/shared/constants.js";
 import type { DataSourceKind, SaveDataSourceRequest } from "../../src/shared/schemas/data-source.js";
-import { FixedClock } from "../support/fakes.js";
+import { FixedClock, NO_SSH_KEYS } from "../support/fakes.js";
 
 export interface Harness {
   readonly service: DataSourceService;
@@ -30,6 +30,8 @@ export const harness = async <K extends DataSourceKind, H>(
     readonly body: SaveDataSourceRequest;
     readonly secrets: Record<string, string>;
   }[],
+  /** Saved SSH keys (Settings → SSH keys) server sources may pick. */
+  sshKeys: SshKeyLookup = NO_SSH_KEYS,
 ): Promise<Harness> => {
   const clock = new FixedClock();
   const service = new DataSourceService(
@@ -37,6 +39,7 @@ export const harness = async <K extends DataSourceKind, H>(
     new MemorySecretStore(),
     { get: () => ({ environment: () => ({}) }) },
     clock,
+    sshKeys,
   );
   for (const source of sources) {
     const created = service.create("shop", source.environment, source.body);

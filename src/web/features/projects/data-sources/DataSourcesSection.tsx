@@ -6,6 +6,7 @@ import {
   SECRET_FIELDS,
 } from "../../../../shared/schemas/data-source.js";
 import { errorText } from "../../../shared/api/http.js";
+import { useSshKeys } from "../../../shared/api/ssh-keys.js";
 import { Icon } from "../../../shared/ui/Icon.js";
 import {
   useTestConnection,
@@ -37,6 +38,10 @@ const SourceCard = ({
   const test = useTestConnection(projectId);
   const [confirming, setConfirming] = useState(false);
   const ref = { environment: source.environment, id: source.id };
+  const keys = useSshKeys().data ?? [];
+  const sshKeyId = source.kind === "server" ? source.settings.sshKeyId : null;
+  // A server using a saved key (Settings → SSH keys) stores no key of its own.
+  const savedKey = sshKeyId === null ? null : (keys.find((k) => k.id === sshKeyId) ?? undefined);
   return (
     <article className="source-card" aria-label={source.name}>
       <header className="row">
@@ -113,23 +118,30 @@ const SourceCard = ({
       {source.kind === "server" && source.hostKey ? (
         <LogTargetsPanel projectId={projectId} source={source} discovered={test.data?.discovered ?? []} />
       ) : null}
-      <div className="form-grid">
-        {SECRET_FIELDS[source.kind].map((spec) => {
-          const status = source.credentials[spec.field];
-          return (
-            <SecretField
-              key={`${source.id}-${spec.field}-${status?.updatedAt ?? "none"}`}
-              label={spec.label}
-              placeholder={spec.placeholder}
-              multiline={spec.multiline ?? false}
-              saved={status?.saved ?? false}
-              updatedAt={status?.updatedAt ?? null}
-              onSave={(value) => save.mutateAsync({ ...ref, field: spec.field, value })}
-              onClear={() => clear.mutateAsync({ ...ref, field: spec.field })}
-            />
-          );
-        })}
-      </div>
+      {savedKey !== null ? (
+        <span className="muted saved-key-line">
+          <Icon name="key-round" size={14} /> SSH key: <b>{savedKey?.name ?? sshKeyId}</b>
+          {savedKey ? <code>{savedKey.fingerprint}</code> : null}
+        </span>
+      ) : (
+        <div className="form-grid">
+          {SECRET_FIELDS[source.kind].map((spec) => {
+            const status = source.credentials[spec.field];
+            return (
+              <SecretField
+                key={`${source.id}-${spec.field}-${status?.updatedAt ?? "none"}`}
+                label={spec.label}
+                placeholder={spec.placeholder}
+                multiline={spec.multiline ?? false}
+                saved={status?.saved ?? false}
+                updatedAt={status?.updatedAt ?? null}
+                onSave={(value) => save.mutateAsync({ ...ref, field: spec.field, value })}
+                onClear={() => clear.mutateAsync({ ...ref, field: spec.field })}
+              />
+            );
+          })}
+        </div>
+      )}
     </article>
   );
 };

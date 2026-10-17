@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { Setting } from "./Setting.js";
+import { SshKeysPanel } from "./SshKeysPanel.js";
 import { useNote } from "../../shared/ui/InlineNote.js";
 import { AccountPanel } from "./AccountPanel.js";
 import { RUN_MODES } from "../../../shared/constants.js";
@@ -62,6 +63,7 @@ export const SettingsPage = (): ReactElement => {
       <div className="page-body">
         <div className="settings">
           <AccountPanel />
+          <SshKeysPanel />
           <Panel title="New runs" className="settings-group">
             {settings ? (
               <>

@@ -157,6 +157,20 @@ const MIGRATIONS: readonly Migration[] = [
       indexExistingRuns(db);
     },
   },
+  {
+    // SSH keys saved once and used by many servers. The key itself lives in the Keychain.
+    version: 8,
+    sql: `
+      CREATE TABLE ssh_keys (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        key_type TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

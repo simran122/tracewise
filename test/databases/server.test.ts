@@ -1,4 +1,4 @@
-import { utils } from "ssh2";
+import ssh2 from "ssh2";
 import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConnectionTester } from "../../src/server/data/connection-tester.js";
@@ -6,6 +6,12 @@ import { testerFor } from "../../src/server/data/connectors/connector.js";
 import { serverConnector } from "../../src/server/data/connectors/server.js";
 import type { EnvironmentKind } from "../../src/shared/constants.js";
 import { harness } from "./harness.js";
+import { MemorySecretStore } from "../../src/server/core/keychain.js";
+import { Database } from "../../src/server/persistence/database.js";
+import { SshKeyService } from "../../src/server/ssh/ssh-keys.js";
+import { FixedClock } from "../support/fakes.js";
+
+const { utils } = ssh2;
 
 const USER = "tracewise";
 const PASSWORD = "Ssh-Secret-PW-2468";
@@ -52,7 +58,14 @@ const server = (environment: EnvironmentKind, secrets: Record<string, string>) =
   body: {
     name: "Box",
     kind: "server" as const,
-    settings: { host: container.getHost(), port, username: USER, maskPii: false, piiFields: [] },
+    settings: {
+      host: container.getHost(),
+      port,
+      username: USER,
+      sshKeyId: null,
+      maskPii: false,
+      piiFields: [],
+    },
   },
   secrets,
 });
@@ -159,6 +172,29 @@ describe("server logs over SSH (real OpenSSH)", () => {
       "box",
     );
     expect(result.ok).toBe(true);
+  });
+
+  it("signs in with a saved SSH key (Settings → SSH keys), with nothing stored for the server itself", async () => {
+    const keys = new SshKeyService(
+      new Database(":memory:"),
+      new MemorySecretStore(),
+      new FixedClock(),
+      "/nonexistent",
+    );
+    const saved = await keys.save({ name: "Work key", privateKey: KEYS.private });
+    const box = server("staging", {});
+    const h = await harness(
+      serverConnector,
+      [{ ...box, body: { ...box.body, settings: { ...box.body.settings, sshKeyId: saved.id } } }],
+      keys,
+    );
+    h.service.pinHostKey("shop", "staging", "box", fingerprint);
+    const result = await new ConnectionTester([testerFor(serverConnector)], h.service).test(
+      "shop",
+      "staging",
+      "box",
+    );
+    expect(result).toMatchObject({ ok: true });
   });
 
   it("reports a wrong password without echoing it", async () => {

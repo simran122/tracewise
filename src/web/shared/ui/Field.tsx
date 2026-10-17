@@ -13,6 +13,8 @@ interface FieldFrameProps {
   readonly hint?: ReactNode;
   readonly error?: string | undefined;
   readonly wide?: boolean;
+  /** Spans two rows of the form grid (a tall control beside two short ones). */
+  readonly tall?: boolean;
   /** The control is a group (radio group): label it with aria-labelledby instead of <label for>. */
   readonly group?: boolean;
   /** Renders the control with the ids it must use. */
@@ -31,6 +33,7 @@ export const FieldFrame = ({
   hint,
   error,
   wide = false,
+  tall = false,
   group = false,
   children,
 }: FieldFrameProps): ReactElement => {
@@ -40,7 +43,7 @@ export const FieldFrame = ({
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [errorId, hintId].filter(Boolean).join(" ") || undefined;
   return (
-    <div className={cx("field", wide && "field-wide")}>
+    <div className={cx("field", wide && "field-wide", tall && "field-tall")}>
       {group ? (
         <span className="field-label" id={labelId}>
           {label}
@@ -98,11 +101,20 @@ export interface TextAreaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaE
   readonly hint?: ReactNode;
   readonly error?: string | undefined;
   readonly wide?: boolean;
+  readonly tall?: boolean;
   readonly ref?: Ref<HTMLTextAreaElement>;
 }
 
-export const TextArea = ({ label, hint, error, wide, className, ...area }: TextAreaProps): ReactElement => (
-  <FieldFrame label={label} hint={hint} error={error} wide={wide ?? false}>
+export const TextArea = ({
+  label,
+  hint,
+  error,
+  wide,
+  tall,
+  className,
+  ...area
+}: TextAreaProps): ReactElement => (
+  <FieldFrame label={label} hint={hint} error={error} wide={wide ?? false} tall={tall ?? false}>
     {({ id, describedBy }) => (
       <textarea
         {...area}

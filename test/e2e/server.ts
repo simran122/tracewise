@@ -1,4 +1,5 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import ssh2 from "ssh2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemorySecretStore } from "../../src/server/core/keychain.js";
@@ -7,11 +8,17 @@ import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
 
+const { utils } = ssh2;
+
 /**
  * The real server + built dashboard, with the scripted fake Claude CLI instead of the subscription.
  * Fresh data directory per start; the account exists already (TEST_USER), so tests sign in with it.
  */
 export const E2E_PORT = 4319;
+
+// A throwaway ~/.ssh with one generated key, so "Import from ~/.ssh" never reads your real keys.
+const sshDir = mkdtempSync(join(tmpdir(), "dbg-e2e-ssh-"));
+writeFileSync(join(sshDir, "id_e2e"), utils.generateKeyPairSync("ed25519").private);
 
 const launcher = new FakeClaudeLauncher(sampleShopBehaviour);
 const server = createServerContainer({
@@ -19,6 +26,7 @@ const server = createServerContainer({
     DEBUG_AGENT_HOME: mkdtempSync(join(tmpdir(), "dbg-e2e-")),
     DEBUG_AGENT_PORT: String(E2E_PORT),
     DEBUG_AGENT_LOG_LEVEL: "error",
+    DEBUG_AGENT_SSH_DIR: sshDir,
     PATH: process.env["PATH"],
   },
   logSink: { write: (line) => process.stderr.write(line) },

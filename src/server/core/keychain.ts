@@ -7,6 +7,10 @@ export interface SecretStore {
   delete(account: string): Promise<void>;
 }
 
+/** Multi-line secrets (private keys) are stored base64-encoded: `security` takes one line per value. */
+export const encodeMultiline = (value: string): string => Buffer.from(value).toString("base64");
+export const decodeMultiline = (stored: string): string => Buffer.from(stored, "base64").toString("utf8");
+
 /** Quotes a value for the `security -i` command language. */
 export const quoteForSecurity = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;

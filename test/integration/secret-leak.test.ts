@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
+import ssh2 from "ssh2";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { MemorySecretStore } from "../../src/server/core/keychain.js";
@@ -18,6 +19,8 @@ import {
 } from "../support/fake-claude.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
 
+const { utils } = ssh2;
+
 /**
  * PLAN G5b: secrets never reach agents or anything they or you can read back. Every secret field of every kind holds a
  * canary; data tools are called for real (they fail against closed ports with the secret in their connection
@@ -31,7 +34,17 @@ const CANARY = {
   sshKey: "CANARY-sshkey-b812",
   passphrase: "CANARY-pass-6e09",
   sshPassword: "CANARY-sshpw-23aa",
+  savedKeyPassphrase: "CANARY-savedpass-71fa",
 } as const;
+
+/** A real key saved once in Settings → SSH keys, protected by a canary passphrase, used by a server source. */
+const SAVED_KEY = utils.generateKeyPairSync("ed25519", {
+  passphrase: CANARY.savedKeyPassphrase,
+  cipher: "aes256-cbc",
+  rounds: 16,
+});
+/** A slice of the saved key's encrypted body: no copy of the key may leave the Keychain either. */
+const SAVED_KEY_BODY = SAVED_KEY.private.split("\n")[2] ?? "";
 
 const PRIVATE_KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA${CANARY.sshKey}AAAA\n-----END OPENSSH PRIVATE KEY-----`;
 
@@ -66,6 +79,7 @@ const CALLS: readonly { readonly name: string; readonly args: Record<string, unk
   { name: "redis_get", args: { source: "cache", key: "x" } },
   { name: "coroot_list_applications", args: { source: "coroot" } },
   { name: "server_log_targets", args: { source: "web-box" } },
+  { name: "server_log_targets", args: { source: "key-box" } },
 ];
 
 let server: ServerContainer | null = null;
@@ -146,7 +160,25 @@ describe("secret leak test (G5b)", () => {
       payload: sampleShopProject,
     });
 
+    const savedKey = await s.http.inject({
+      method: "POST",
+      url: "/api/ssh-keys",
+      headers,
+      payload: { name: "Work key", privateKey: SAVED_KEY.private, passphrase: CANARY.savedKeyPassphrase },
+    });
+    expect(savedKey.statusCode).toBe(201);
     const base = "/api/projects/sample-shop/environments/local/data-sources";
+    const keyBox = await s.http.inject({
+      method: "POST",
+      url: base,
+      headers,
+      payload: {
+        name: "Key box",
+        kind: "server",
+        settings: { host: "127.0.0.1", port: 1, username: "deploy", sshKeyId: "work-key" },
+      },
+    });
+    expect(keyBox.json<{ ready: boolean }>().ready).toBe(true);
     for (const source of SOURCES) {
       const created = await s.http.inject({ method: "POST", url: base, headers, payload: source.body });
       const { id } = created.json<{ id: string }>();
@@ -161,7 +193,7 @@ describe("secret leak test (G5b)", () => {
       }
     }
     const tested = await Promise.all(
-      ["orders-db", "cache", "coroot", "web-box"].map(
+      ["orders-db", "cache", "coroot", "web-box", "key-box"].map(
         async (id) => (await s.http.inject({ method: "POST", url: `${base}/${id}/test`, headers })).body,
       ),
     );
@@ -202,6 +234,8 @@ describe("secret leak test (G5b)", () => {
       "connect ECONNREFUSED 127.0.0.1:1",
       "fetch failed",
       "The saved private key can't be used: it isn't a valid key, or the passphrase is wrong.",
+      // The saved key decrypts with its passphrase and reaches the (closed) server port.
+      "connect ECONNREFUSED 127.0.0.1:1",
     ]);
 
     // The live streams, read over a real connection like the dashboard does.
@@ -239,6 +273,7 @@ describe("secret leak test (G5b)", () => {
         "/api/projects/sample-shop/data-sources",
         "/api/memory",
         "/api/settings",
+        "/api/ssh-keys",
       ].map(async (url) => (await s.http.inject({ method: "GET", url, headers })).body),
     );
     const tables = s.database
@@ -264,7 +299,7 @@ describe("secret leak test (G5b)", () => {
       "API responses": api,
     };
     const hits = Object.entries(places).flatMap(([place, texts]) =>
-      Object.entries(CANARY).flatMap(([secret, canary]) =>
+      Object.entries({ ...CANARY, savedKeyBody: SAVED_KEY_BODY }).flatMap(([secret, canary]) =>
         texts.some((text) => text.includes(canary)) ? [`${secret} in ${place}`] : [],
       ),
     );

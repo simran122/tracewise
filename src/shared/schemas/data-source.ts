@@ -52,6 +52,8 @@ export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
         .min(1, "Enter the SSH user")
         .max(32)
         .regex(/^[a-z_][a-z0-9_-]*$/, "A Linux user name"),
+      /** A saved SSH key (Settings → SSH keys) instead of a key or password stored for this server only. */
+      sshKeyId: z.string().min(1).max(64).nullable().default(null),
     }),
   }),
 ]);
@@ -193,7 +195,7 @@ export const DEFAULT_SETTINGS: {
   mongodb: { database: "", maskPii: true, piiFields: [] },
   redis: { maskPii: true, piiFields: [] },
   coroot: { url: "", project: "", maskPii: true, piiFields: [] },
-  server: { host: "", port: 22, username: "root", maskPii: true, piiFields: [] },
+  server: { host: "", port: 22, username: "root", sshKeyId: null, maskPii: true, piiFields: [] },
 };
 
 export const DATA_SOURCE_LABELS: Readonly<Record<DataSourceKind, string>> = {
