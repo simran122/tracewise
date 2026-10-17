@@ -31,6 +31,7 @@ import {
   type RunEvent,
   RunFailed,
   RunStatusChanged,
+  ToolCallRequested,
 } from "../domain/run/run-events.js";
 import type { RunRequest } from "../domain/run/run-request.js";
 import type { PastFixLookup } from "../memory/fix-memory.js";
@@ -54,7 +55,31 @@ export interface RunOrchestratorDeps {
   /** Which sessions get a browser (Claude in Chrome on the Mac). */
   readonly browser: BrowserPolicy;
   readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "crossCheckRounds">;
+  /** Installed skills, to name the pinned version of each one used under the RCA's "Related". */
+  readonly skills: PinnedSkills;
 }
+
+export interface PinnedSkills {
+  pinned(name: string): { readonly source: string; readonly commitSha: string } | null;
+}
+
+/**
+ * PLAN §10c: the skills agents used (`tracewise-skills:<name>` from their Skill calls), with the exact pinned
+ * version, listed under the RCA's "Related" for traceability.
+ */
+export const withSkillsUsed = (rca: RcaReport, used: readonly string[], skills: PinnedSkills): RcaReport => {
+  const lines = used.map((skill) => {
+    const name = skill.slice(skill.indexOf(":") + 1);
+    const pinned = skills.pinned(name);
+    return pinned
+      ? `Skill used: ${name} (${pinned.source}@${pinned.commitSha.slice(0, 7)})`
+      : `Skill used: ${name}`;
+  });
+  return lines.length === 0 ? rca : { ...rca, related: [...rca.related, ...lines] };
+};
+
+/** No skills installed (the CLI has none). */
+export const NO_SKILLS: PinnedSkills = { pinned: () => null };
 
 const RUN_SOURCE: EventSource = { phase: "run" };
 
@@ -75,7 +100,7 @@ export class RunOrchestrator {
       await this.deps.sandboxGate.ask(run, signal);
       const plan = await this.triage(run, signal);
       await this.investigate(run, plan, signal);
-      const rca = await this.synthesize(run, signal);
+      const rca = this.withSkillsUsed(run, await this.synthesize(run, signal));
       this.transition(run, () => {
         run.succeed(rca);
       });
@@ -322,6 +347,10 @@ export class RunOrchestrator {
     return result.value;
   }
 
+  private withSkillsUsed(run: Run, rca: RcaReport): RcaReport {
+    return withSkillsUsed(rca, run.skillsUsed, this.deps.skills);
+  }
+
   private applyPinnedSpecialist(plan: TriagePlan, request: RunRequest): TriagePlan {
     const pinned = request.pinnedSpecialist;
     if (!pinned) return plan;
@@ -336,6 +365,10 @@ export class RunOrchestrator {
       limits: this.deps.config.sessionLimits[phase],
       signal,
       onEvent: (event) => {
+        if (event instanceof ToolCallRequested && event.toolName === "Skill") {
+          const skill = event.input["skill"];
+          if (typeof skill === "string") run.recordSkillUse(skill);
+        }
         this.publish(event);
       },
     };

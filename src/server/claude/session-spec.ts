@@ -32,6 +32,8 @@ export interface SessionSpec {
   readonly sandbox: boolean;
   readonly resumeSessionId: string | null;
   readonly chrome: boolean;
+  /** `--plugin-dir`: the app's plugin of approved skills for this session's agent (PLAN §10c). */
+  readonly pluginDirs: readonly string[];
   readonly restricted: boolean;
   /** Claude Code permission deny rules (e.g. `Read(~/.ssh/**)`), passed via --settings. Enforced before any prompt. */
   readonly denyRules: readonly string[];
@@ -75,6 +77,7 @@ export class ClaudeCommandBuilder {
       sandbox: false,
       resumeSessionId: null,
       chrome: false,
+      pluginDirs: [],
       restricted: false,
       denyRules: [],
       extraEnv: {},
@@ -165,6 +168,11 @@ export class ClaudeCommandBuilder {
     return tools ? this.chrome(true).grantTools(tools) : this.chrome(false);
   }
 
+  /** Skills from these plugin folders, with the `Skill` tool granted to the agent so it can use them. */
+  useSkillPlugins(dirs: readonly string[]): this {
+    return dirs.length === 0 ? this : this.with({ pluginDirs: dirs }).grantTools(["Skill"]);
+  }
+
   deny(rules: readonly string[]): this {
     return this.with({ denyRules: rules });
   }
@@ -218,6 +226,7 @@ export class ClaudeCommandBuilder {
     if (spec.jsonSchema) push("--json-schema", JSON.stringify(spec.jsonSchema));
     if (spec.resumeSessionId) push("--resume", spec.resumeSessionId);
     push(spec.chrome ? "--chrome" : "--no-chrome");
+    for (const dir of spec.pluginDirs) push("--plugin-dir", dir);
     if (spec.restricted) push("--restricted");
 
     return { command: claudeBin, args, cwd: spec.cwd, env: this.buildEnv(baseEnv), stdin: spec.prompt };

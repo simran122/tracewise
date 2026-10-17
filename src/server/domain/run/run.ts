@@ -49,6 +49,7 @@ export class Run {
   private rcaValue: RcaReport | null = null;
   private briefValue: RunBrief | null = null;
   private failureValue: string | null = null;
+  private readonly skillsUsedValue = new Set<string>();
 
   private requestValue: RunRequest;
 
@@ -170,6 +171,15 @@ export class Run {
   succeed(rca: RcaReport): void {
     this.state = this.state.succeed();
     this.rcaValue = rca;
+  }
+
+  /** Skills agents used in this run (from their `Skill` tool calls), for the RCA's "Related". Not persisted. */
+  recordSkillUse(skill: string): void {
+    this.skillsUsedValue.add(skill);
+  }
+
+  get skillsUsed(): readonly string[] {
+    return [...this.skillsUsedValue];
   }
 
   /** "Fix it" on a finished run whose RCA proposes changes. */

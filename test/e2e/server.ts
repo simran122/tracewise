@@ -7,6 +7,7 @@ import { createServerContainer } from "../../src/server/container.js";
 import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
+import { fakeSkillSource } from "../support/fake-skills.js";
 
 const { utils } = ssh2;
 
@@ -33,6 +34,8 @@ const server = createServerContainer({
   launcher,
   passwordHasher: fastPasswordHasher(),
   secrets: new MemorySecretStore(),
+  // Skills from a stand-in GitHub: E2E never calls the network.
+  skillSource: fakeSkillSource,
 });
 
 const post = async <T>(url: string, token: string, payload: object): Promise<T> =>

@@ -11,6 +11,9 @@ import wrench from "lucide-static/icons/wrench.svg?url";
 import search from "lucide-static/icons/search.svg?url";
 import house from "lucide-static/icons/house.svg?url";
 import brain from "lucide-static/icons/brain.svg?url";
+import puzzle from "lucide-static/icons/puzzle.svg?url";
+import lightbulb from "lucide-static/icons/lightbulb.svg?url";
+import shieldAlert from "lucide-static/icons/shield-alert.svg?url";
 import messagesSquare from "lucide-static/icons/messages-square.svg?url";
 import listChecks from "lucide-static/icons/list-checks.svg?url";
 import folder from "lucide-static/icons/folder.svg?url";
@@ -72,6 +75,9 @@ export const ICONS = {
   search: search,
   house: house,
   brain: brain,
+  puzzle: puzzle,
+  lightbulb: lightbulb,
+  "shield-alert": shieldAlert,
   "messages-square": messagesSquare,
   "list-checks": listChecks,
   folder: folder,

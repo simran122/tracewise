@@ -5,6 +5,8 @@ import { TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import type { ClaudeCommandBuilder } from "../claude/session-spec.js";
 import { dataToolName } from "../data/data-tools.js";
 import { environmentProfile } from "../environment/environment-profile.js";
+import type { SkillsForAgents } from "../skills/skill-catalog.js";
+import { writeSkillPlugin } from "../skills/skill-plugin.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import {
   ALWAYS_DENIED_TOOLS,
@@ -33,6 +35,8 @@ export interface GuardedPolicyOptions {
   readonly trustedDocDomains: readonly string[];
   /** How long one approval may wait; the MCP tool timeout is set above it. */
   readonly approvalTimeoutMs: number;
+  /** Approved skills per agent (PLAN §10c). */
+  readonly skills: SkillsForAgents;
 }
 
 const BRIDGE_SERVER = "dbg-bridge";
@@ -111,6 +115,12 @@ export class GuardedSessionPolicy implements SessionPolicy {
         },
       },
     });
+    const agent = builder.value.agent;
+    const skills = agent ? this.options.skills.forAgent(agent) : [];
+    const skillPlugins =
+      skills.length > 0
+        ? [writeSkillPlugin(join(this.workspaces.dirFor(run.id), `plugins-${String(this.sessionCounter)}`), skills)]
+        : [];
     const dataTools = this.options.dataTools().map(dataToolName);
     const readOnlyDataTools = this.options.readOnlyDataTools().map(dataToolName);
 
@@ -118,6 +128,7 @@ export class GuardedSessionPolicy implements SessionPolicy {
     return builder
       .grantTools(isSpecialist ? LEAD_TOOLS : [], [TRIAGE_AGENT_NAME])
       .grantTools(dataTools)
+      .useSkillPlugins(skillPlugins)
       .permissions({
         mode: "manual",
         allowedTools: isSpecialist ? [...LEAD_TOOLS, ...readOnlyDataTools] : readOnlyDataTools,

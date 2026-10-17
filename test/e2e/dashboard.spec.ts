@@ -312,6 +312,7 @@ test.describe("accessibility", () => {
         "/projects",
         "/projects/sample-shop",
         "/memory",
+        "/skills",
         "/settings",
       ]) {
         await page.goto(path);
@@ -443,4 +444,58 @@ test("settings dropdowns are as wide as their longest option, not the whole colu
   expect((await effort.boundingBox())?.width).toBe(effortWidth);
   // A list with longer labels gets a wider select.
   expect((await zone.boundingBox())?.width ?? 0).toBeGreaterThan(effortWidth);
+});
+
+test("skills: find in a full-height table, review in a fixed-height modal, install, then see it installed", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/skills");
+  await expect(page.getByRole("heading", { name: "No skills yet" })).toBeVisible();
+  // Slowed down so the loading state shows: the table's own header with shimmering rows, full height.
+  await page.route("**/api/skills/search**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Find skills" }).click();
+  const listLoading = page.getByRole("status", { name: "Loading Skills in your sources" });
+  await expect(listLoading).toBeVisible();
+  await expect(listLoading.getByText("Source")).toBeVisible();
+  expect((await listLoading.boundingBox())?.height ?? 0).toBeGreaterThan(500);
+
+  const table = page.getByRole("table", { name: "Skills in your sources" });
+  await expect(table.getByRole("row")).toHaveCount(11); // header + 10 per page
+  await expect(page.getByText("1–10 of 12")).toBeVisible();
+  await page.getByLabel("Search your skill sources").fill("root cause");
+  await expect(table.getByRole("row")).toHaveCount(2);
+
+  await table.getByRole("button", { name: "Review" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review root-cause-tracing" });
+  await expect(dialog.getByText(/Has scripts/)).toBeVisible();
+  const height = (await dialog.boundingBox())?.height ?? 0;
+  await dialog.getByRole("button", { name: "Show" }).first().click();
+  // A fixed height: opening a file scrolls inside the modal instead of growing it.
+  expect((await dialog.boundingBox())?.height).toBe(height);
+  await dialog.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  // A review GitHub can't serve: the reason, centred under an error icon, and nothing to install.
+  await page.getByLabel("Search your skill sources").fill("timezone");
+  // Slowed down so the loading state shows: one shimmer filling the modal's body.
+  await page.route("**/api/skills/review**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await route.continue();
+  });
+  await table.getByRole("button", { name: "Review" }).click();
+  const failed = page.getByRole("dialog", { name: "Review skill" });
+  const loading = failed.getByRole("status", { name: "Loading" });
+  await expect(loading).toBeVisible();
+  expect((await loading.boundingBox())?.height ?? 0).toBeGreaterThan(400);
+  await expect(failed.getByRole("alert")).toHaveText(/hourly limit/);
+  await expect(failed.getByRole("button", { name: "Install" })).toBeDisabled();
+  await failed.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("tab", { name: "Installed" }).click();
+  const installed = page.getByRole("table", { name: "Installed skills" });
+  await expect(installed.getByText("root-cause-tracing")).toBeVisible();
 });

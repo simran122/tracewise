@@ -201,12 +201,29 @@ describe("PermissionGate.decide", () => {
   });
 });
 
+describe("PermissionGate chain: skills", () => {
+  it("allows only skills approved in Tracewise, never the CLI's bundled ones, in any mode", async () => {
+    expect(
+      await verdictOf(permissionRequest("Skill", { skill: "tracewise-skills:systematic-debugging" })),
+    ).toBe("allow");
+    for (const skill of ["schedule", "loop", "other-plugin:debug", ""]) {
+      expect(await verdictOf(permissionRequest("Skill", { skill }, { mode: "auto" })), skill).toBe("deny");
+    }
+  });
+});
+
 describe("PermissionGate.decide in Auto mode", () => {
   const auto = (request: PermissionRequest): PermissionRequest => ({ ...request, mode: "auto" });
 
   it("answers questions itself, on the record, without pausing the run", async () => {
     const store = new MemoryApprovalStore();
-    const broker = new ApprovalBroker(store, new EventBus<RunEvent>(silentLogger()), new SequentialIds(), new FixedClock(), 60_000);
+    const broker = new ApprovalBroker(
+      store,
+      new EventBus<RunEvent>(silentLogger()),
+      new SequentialIds(),
+      new FixedClock(),
+      60_000,
+    );
     const subject = new PermissionGate(broker, NO_FIXES);
 
     expect(await subject.decide(auto(bash("npm test")))).toEqual({
@@ -228,7 +245,10 @@ describe("PermissionGate.decide in Auto mode", () => {
     ["secrets", bash("cat ~/.ssh/id_rsa")],
     ["ssh from the Mac", bash("ssh host")],
     ["destructive commands", bash("rm -rf node_modules")],
-    ["Jira writes", permissionRequest("mcp__plugin_atlassian_atlassian__addCommentToJiraIssue", { issueKey: "S-1" })],
+    [
+      "Jira writes",
+      permissionRequest("mcp__plugin_atlassian_atlassian__addCommentToJiraIssue", { issueKey: "S-1" }),
+    ],
     [
       "browser interaction in production",
       permissionRequest(
@@ -240,7 +260,13 @@ describe("PermissionGate.decide in Auto mode", () => {
     ["files outside the repos", permissionRequest("Write", { file_path: "/tmp/x.js", content: "" })],
   ])("still denies %s", async (_label, request) => {
     const store = new MemoryApprovalStore();
-    const broker = new ApprovalBroker(store, new EventBus<RunEvent>(silentLogger()), new SequentialIds(), new FixedClock(), 60_000);
+    const broker = new ApprovalBroker(
+      store,
+      new EventBus<RunEvent>(silentLogger()),
+      new SequentialIds(),
+      new FixedClock(),
+      60_000,
+    );
     expect((await new PermissionGate(broker, NO_FIXES).decide(auto(request))).behavior).toBe("deny");
     expect(store.list({})).toEqual([]);
   });

@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { CommandAnalyzer } from "./command-analyzer.js";
 import { READ_VERBS, isBrowserInteraction } from "./guard-handlers.js";
+import { SKILL_PLUGIN } from "../skills/skill-plugin.js";
 import {
   type PermissionRequest,
   PermissionHandler,
@@ -170,6 +171,16 @@ const isReadOnlyCommand = (command: string, repoPaths: readonly string[]): boole
 const isReadOnlyIntegrationTool = (toolName: string): boolean =>
   /^mcp__.*(atlassian|jira|confluence|slack)/i.test(toolName) &&
   READ_VERBS.test(toolName.split("__").at(-1) ?? "");
+
+/** 9c. Skills: only the ones you approved in Tracewise; the CLI's bundled skills are refused. */
+export class SkillScopeHandler extends PermissionHandler {
+  protected evaluate(request: PermissionRequest): Verdict | null {
+    if (request.toolName !== "Skill") return null;
+    return (stringInput(request, "skill") ?? "").startsWith(`${SKILL_PLUGIN}:`)
+      ? allow()
+      : deny("Only skills approved in Tracewise can be used here. Continue without it.");
+  }
+}
 
 /** 10. Read-only actions run without asking (they already passed every guard above). */
 export class ReadOnlyAllowlistHandler extends PermissionHandler {

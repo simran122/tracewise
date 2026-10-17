@@ -25,20 +25,21 @@ import {
 type NavBadge = "runs" | "approvals";
 
 interface NavItem {
-  readonly to: "/" | "/runs" | "/approvals" | "/projects" | "/memory" | "/settings";
+  readonly to: "/" | "/runs" | "/approvals" | "/projects" | "/memory" | "/skills" | "/settings";
   readonly label: string;
   readonly icon: IconName;
   readonly badge?: NavBadge;
   readonly exact?: boolean;
 }
 
-/** My work, Machines, Integrations and Skills join the rail in the phases that build them (PLAN §16). */
+/** My work, Machines and Integrations join the rail in the phases that build them (PLAN §16). */
 const NAV: readonly NavItem[] = [
   { to: "/", label: "Overview", icon: "house", exact: true },
   { to: "/runs", label: "Runs", icon: "messages-square", badge: "runs" },
   { to: "/approvals", label: "Approvals", icon: "list-checks", badge: "approvals" },
   { to: "/projects", label: "Projects", icon: "folder" },
   { to: "/memory", label: "Memory", icon: "brain" },
+  { to: "/skills", label: "Skills", icon: "puzzle" },
   { to: "/settings", label: "Settings", icon: "settings" },
 ];
 

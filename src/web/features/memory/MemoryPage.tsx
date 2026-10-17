@@ -16,7 +16,7 @@ import { useProjects, useSettings } from "../../shared/api/queries.js";
 import { dateTime, timeAgo } from "../../shared/lib/format.js";
 import { SEVERITY_TONE, type Tone } from "../../shared/lib/status.js";
 import { useStore } from "../../shared/lib/store.js";
-import { type Column, DataTable, Pagination } from "../../shared/ui/DataTable.js";
+import { type Column, DataTable, Pagination, TableSkeleton } from "../../shared/ui/DataTable.js";
 import { TextField } from "../../shared/ui/Field.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { EmptyState, PageHeader } from "../../shared/ui/Panel.js";
@@ -206,7 +206,14 @@ export const MemoryPage = (): ReactElement => {
             }}
           />
         </div>
-        {isPending ? null : total === 0 && (data?.items.length ?? 0) === 0 && search.page === 1 ? (
+        {isPending ? (
+          <section className="memory-table" aria-label="Past RCAs">
+            <TableSkeleton
+              caption="Past RCAs"
+              columns={columns(projectId ? null : (id) => projects.get(id) ?? id, timeZone)}
+            />
+          </section>
+        ) : total === 0 && (data?.items.length ?? 0) === 0 && search.page === 1 ? (
           <EmptyState
             fill
             title={searching || filtered ? "No past RCA matches" : "No RCAs yet"}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EFFORT_LEVELS, RUN_MODES } from "../constants.js";
+import { DEFAULT_SKILL_SOURCES, skillSourceSchema } from "./skills.js";
 
 export const BROWSER_CHOICES = ["chrome", "off"] as const;
 
@@ -22,6 +23,8 @@ export const appSettingsSchema = z.strictObject({
   timeZone: z.string().min(1).max(64).refine(isTimeZone, "must be an IANA time zone, e.g. Asia/Kolkata"),
   /** Claude in Chrome for frontend work (your Chrome with its logins), or no browser. Older saved settings: on. */
   browser: z.enum(BROWSER_CHOICES).default("chrome"),
+  /** GitHub repos trusted for skills (PLAN §10c). Older saved settings: the defaults. */
+  skillSources: z.array(skillSourceSchema).max(20).default([...DEFAULT_SKILL_SOURCES]),
 });
 
 export type AppSettings = z.infer<typeof appSettingsSchema>;

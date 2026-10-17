@@ -97,6 +97,55 @@ export const DataTable = <T, K extends string>({
   </div>
 );
 
+/** Placeholder rows: fixed ids (they never reorder) and varied bar widths so it reads like content. */
+const SKELETON_ROWS = Array.from({ length: 14 }, (_, i) => `skeleton-${String(i)}`);
+const BAR_WIDTHS = [72, 48, 60, 36, 84, 54] as const;
+
+/**
+ * While a table's first page loads: the table's own header with shimmering rows, filling the same space as the
+ * table will, so nothing jumps when the data arrives.
+ */
+export const TableSkeleton = <T, K extends string>({
+  caption,
+  columns,
+}: {
+  readonly caption: string;
+  readonly columns: readonly Column<T, K>[];
+}): ReactElement => (
+  <div className="table-scroll table-fill table-skeleton" role="status" aria-label={`Loading ${caption}`}>
+    <table className="data-table" aria-hidden="true">
+      <colgroup>
+        {columns.map((column) => (
+          <col key={column.key} style={column.width ? { width: column.width } : undefined} />
+        ))}
+      </colgroup>
+      <thead>
+        <tr>
+          {columns.map((column) => (
+            <th key={column.key} scope="col">
+              {column.header}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {SKELETON_ROWS.map((row, r) => (
+          <tr key={row}>
+            {columns.map((column, c) => (
+              <td key={column.key}>
+                <span
+                  className="skeleton skeleton-line"
+                  style={{ width: `${String(BAR_WIDTHS[(r + c) % BAR_WIDTHS.length] ?? 60)}%` }}
+                />
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+);
+
 export interface PaginationProps {
   readonly page: number;
   readonly pageSize: number;

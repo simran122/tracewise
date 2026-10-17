@@ -12,6 +12,7 @@ const SETTINGS: AppSettings = {
   defaultMode: "manual",
   effort: null,
   sandboxByDefault: false,
+  skillSources: ["anthropics/skills"],
   timeZone: "Asia/Kolkata",
   browser: "chrome",
 };

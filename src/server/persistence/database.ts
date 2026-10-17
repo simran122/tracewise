@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { z } from "zod";
 import { ValidationError } from "../core/errors.js";
 import { FIX_MEMORY_TABLE_SQL, indexExistingRuns } from "../memory/fix-memory.js";
+import { SKILLS_TABLES_SQL, SKILL_LISTINGS_SQL, SKILL_TREES_SQL } from "../skills/skill-catalog.js";
 import { migrateProjectUrls } from "./migrations/project-urls.js";
 
 /** Ordered, append-only schema migrations. Never edit an applied one: add a new version. */
@@ -184,6 +185,21 @@ const MIGRATIONS: readonly Migration[] = [
     // Code fixes (PLAN §10d): the latest fix report per repo of a run.
     version: 10,
     sql: `ALTER TABLE repo_investigations ADD COLUMN fix_json TEXT;`,
+  },
+  {
+    // Online debugging skills (PLAN §10c): installed skills pinned to a commit, and agents' suggestions.
+    version: 11,
+    sql: SKILLS_TABLES_SQL,
+  },
+  {
+    // Each skill source's latest listing, so Find doesn't re-read every SKILL.md after a restart.
+    version: 12,
+    sql: SKILL_LISTINGS_SQL,
+  },
+  {
+    // Git trees per skill source and commit: a review then needs no GitHub API request.
+    version: 13,
+    sql: SKILL_TREES_SQL,
   },
 ];
 

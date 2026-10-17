@@ -15,6 +15,7 @@ import { AgentText, RunStatusChanged } from "../../../src/server/domain/run/run-
 import { Run } from "../../../src/server/domain/run/run.js";
 import { Approval } from "../../../src/server/domain/approval/approval.js";
 import { FixedClock } from "../../support/fakes.js";
+import type { AppSettings } from "../../../src/shared/schemas/settings.js";
 import {
   sampleFindings,
   sampleProject,
@@ -168,14 +169,15 @@ describe("RunStore", () => {
 describe("SettingsStore", () => {
   it("returns defaults until saved, then the saved settings", () => {
     const { db } = setup();
-    const defaults = {
+    const defaults: AppSettings = {
       defaultModel: "opus",
       defaultMode: "manual",
       effort: null,
       sandboxByDefault: false,
+      skillSources: ["anthropics/skills"],
       timeZone: "UTC",
       browser: "chrome",
-    } as const;
+    };
     const store = new SettingsStore(db, defaults);
     expect(store.get()).toEqual(defaults);
     store.save({ ...defaults, timeZone: "Asia/Kolkata" });

@@ -1,5 +1,6 @@
 import { type ReactElement, type ReactNode, useEffect, useId, useRef } from "react";
 import { Button } from "./Button.js";
+import { Icon } from "./Icon.js";
 
 export interface DialogProps {
   readonly open: boolean;
@@ -72,3 +73,16 @@ export const Dialog = ({
     </dialog>
   );
 };
+
+/** While a dialog's content loads: one shimmer over the whole body (dialogs have a fixed height). */
+export const DialogLoading = (): ReactElement => (
+  <div className="skeleton dialog-state-fill" role="status" aria-label="Loading" />
+);
+
+/** The content couldn't load: the reason, centred in the body under an error icon. */
+export const DialogError = ({ message }: { readonly message: string }): ReactElement => (
+  <div className="dialog-state" role="alert">
+    <Icon name="triangle-alert" size={30} />
+    <p>{message}</p>
+  </div>
+);

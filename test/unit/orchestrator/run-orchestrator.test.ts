@@ -21,7 +21,11 @@ import {
 } from "../../../src/server/domain/run/run-events.js";
 import type { RunRequest } from "../../../src/server/domain/run/run-request.js";
 import { noSandboxQuestion } from "../../../src/server/orchestrator/sandbox-gate.js";
-import { RunOrchestrator } from "../../../src/server/orchestrator/run-orchestrator.js";
+import {
+  NO_SKILLS,
+  RunOrchestrator,
+  withSkillsUsed,
+} from "../../../src/server/orchestrator/run-orchestrator.js";
 import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
 import {
@@ -64,6 +68,7 @@ const setup = (script: Script, retries = 2, crossCheckRounds = 0, browser: Brows
     sandboxGate: noSandboxQuestion,
     memory: NO_FIX_MEMORY,
     browser,
+    skills: NO_SKILLS,
     structured: new StructuredSessionExecutor(runner, prompts, retries),
     catalog: new AgentCatalog(),
     prompts,
@@ -256,5 +261,25 @@ describe("RunOrchestrator", () => {
     expect(
       runner.calls.filter((c) => c.spec.agent !== TRIAGE_AGENT_NAME && c.spec.resumeSessionId !== null),
     ).toHaveLength(0);
+  });
+});
+
+describe("withSkillsUsed", () => {
+  it("lists the skills agents used, with the pinned version, under the RCA's Related", () => {
+    const rca = withSkillsUsed(
+      sampleRca(),
+      ["tracewise-skills:systematic-debugging", "tracewise-skills:gone"],
+      {
+        pinned: (name) =>
+          name === "systematic-debugging"
+            ? { source: "obra/superpowers", commitSha: "abcdef1234567890" }
+            : null,
+      },
+    );
+    expect(rca.related).toEqual([
+      "Skill used: systematic-debugging (obra/superpowers@abcdef1)",
+      "Skill used: gone",
+    ]);
+    expect(withSkillsUsed(sampleRca(), [], NO_SKILLS)).toEqual(sampleRca());
   });
 });

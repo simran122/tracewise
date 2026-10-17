@@ -13,6 +13,7 @@ import {
 import {
   ModePolicyHandler,
   ReadOnlyAllowlistHandler,
+  SkillScopeHandler,
   WebFetchDomainHandler,
   WebQueryGuardHandler,
 } from "./decision-handlers.js";
@@ -51,6 +52,7 @@ export class PermissionGate {
       new DangerousCommandHandler(),
       new WebQueryGuardHandler(),
       new WebFetchDomainHandler(),
+      new SkillScopeHandler(),
       new ReadOnlyAllowlistHandler(),
       new ModePolicyHandler(),
     ];

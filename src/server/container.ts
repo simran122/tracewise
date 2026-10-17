@@ -7,7 +7,14 @@ import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
-import { DataToolService, dataSourcesListTool, memorySearchTool } from "./data/data-tools.js";
+import {
+  DataToolService,
+  dataSourcesListTool,
+  memorySearchTool,
+  skillSuggestTool,
+} from "./data/data-tools.js";
+import { GitHubSkillSource, type SkillSourceAdapter } from "./skills/github-skill-source.js";
+import { SkillCatalog, SqliteSourceCache } from "./skills/skill-catalog.js";
 import { FixApprovals } from "./data/fix-actions.js";
 import { SshKeyService } from "./ssh/ssh-keys.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
@@ -50,7 +57,7 @@ import {
   GuardedSessionPolicy,
   RunWorkspaces,
 } from "./orchestrator/guarded-session-policy.js";
-import { RunOrchestrator } from "./orchestrator/run-orchestrator.js";
+import { NO_SKILLS, type PinnedSkills, RunOrchestrator } from "./orchestrator/run-orchestrator.js";
 import { FixOrchestrator } from "./orchestrator/fix-orchestrator.js";
 import { GitRepoChanges } from "./fix/repo-changes.js";
 import { type SandboxGate, noSandboxQuestion } from "./orchestrator/sandbox-gate.js";
@@ -68,6 +75,7 @@ import {
   SettingsStore,
   SqliteApprovalStore,
 } from "./persistence/stores.js";
+import { DEFAULT_SKILL_SOURCES } from "../shared/schemas/skills.js";
 import { MarkdownRcaRenderer } from "./reporting/markdown-rca-renderer.js";
 
 export interface ContainerOptions {
@@ -85,6 +93,8 @@ export interface ContainerOptions {
   readonly secrets?: SecretStore;
   /** Built dashboard folder; defaults to dist/web. */
   readonly webRoot?: string;
+  /** Where skills are found (PLAN §10c); GitHub by default. */
+  readonly skillSource?: SkillSourceAdapter;
 }
 
 interface Core {
@@ -146,6 +156,7 @@ const buildOrchestrator = (
   sandboxGate: SandboxGate,
   memory: PastFixLookup,
   browser: BrowserPolicy,
+  skills: PinnedSkills,
 ): RunOrchestrator =>
   new RunOrchestrator({
     sandboxGate,
@@ -160,6 +171,7 @@ const buildOrchestrator = (
     ids: core.ids,
     logger: core.logger,
     config: core.config,
+    skills,
   });
 
 // ------------------------------------------------------------------ CLI (no server, read-only)
@@ -187,6 +199,7 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
       noSandboxQuestion,
       NO_FIX_MEMORY,
       NO_BROWSER,
+      NO_SKILLS,
     ),
     projects: new ProjectFileLoader(),
     markdown: new MarkdownRcaRenderer(),
@@ -202,6 +215,7 @@ export interface ServerContainer {
   readonly facade: DebugAgentFacade;
   readonly runs: RunManager;
   readonly database: Database;
+  readonly skills: SkillCatalog;
 }
 
 /** The approval bridge runs as `node --import tsx <bridge>`; both paths are absolute so any cwd works. */
@@ -233,6 +247,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     defaultModel: config.defaultModel === "sonnet" ? "sonnet" : "opus",
     defaultMode: "manual",
     effort: null,
+    skillSources: [...DEFAULT_SKILL_SOURCES],
     sandboxByDefault: false,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     browser: "chrome",
@@ -248,6 +263,13 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   // One database connection per source per run, closed when the run ends (see RunManager cleanups below).
   const connections = new RunConnections(clock);
   const fixApprovals = new FixApprovals(clock);
+  const skills = new SkillCatalog(
+    database,
+    options.skillSource ?? new GitHubSkillSource(fetch, Date.now, new SqliteSourceCache(database)),
+    () => settings.get().skillSources,
+    join(config.homeDir, "skills"),
+    clock,
+  );
   const policy = new GuardedSessionPolicy(registry, workspaces, {
     bridge: bridgeLaunch("approve-bridge.ts"),
     dataBridge: bridgeLaunch("data-bridge.ts"),
@@ -257,13 +279,14 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     permissionUrl: `http://127.0.0.1:${config.port}/internal/permission`,
     trustedDocDomains: config.trustedDocDomains,
     approvalTimeoutMs: config.approvalTimeoutMs,
+    skills,
   });
   const parts = buildAgentParts(core);
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
   const browser = new ClaudeInChromePolicy(() => settings.get().browser === "chrome");
   const runs = new RunManager(
-    buildOrchestrator(core, policy, parts, sandboxChoices, memory, browser),
+    buildOrchestrator(core, policy, parts, sandboxChoices, memory, browser, skills),
     new FixOrchestrator({
       structured: parts.structured,
       catalog: parts.catalog,
@@ -339,6 +362,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     [
       dataSourcesListTool,
       memorySearchTool(memory),
+      skillSuggestTool(skills),
       ...connectorTools(postgresConnector, connections),
       ...connectorTools(mongodbConnector, connections),
       ...connectorTools(redisConnector, connections),
@@ -387,6 +411,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     facade,
     memory,
     sshKeys,
+    skills,
     data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands },
     auth,
     canonicalOrigin: dashboard,
@@ -394,5 +419,5 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     logger,
     webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
   });
-  return { config, logger, http, facade, runs, database };
+  return { config, logger, http, facade, runs, database, skills };
 };

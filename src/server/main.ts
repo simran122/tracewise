@@ -6,7 +6,24 @@ const container = createServerContainer({
   env: process.env,
   logSink: { write: (line) => process.stderr.write(line) },
 });
-const { config, http, logger, runs, database } = container;
+const { config, http, logger, runs, database, skills } = container;
+
+// Skill updates (PLAN §10c): checked shortly after start and then daily; runs keep the pinned version until you
+// approve an update's diff on the Skills page.
+const DAY_MS = 24 * 60 * 60_000;
+const checkSkillUpdates = (): void => {
+  skills.checkUpdates().catch((error: unknown) => {
+    logger.warn("Skill update check failed", { error: errorMessage(error) });
+  });
+};
+setTimeout(checkSkillUpdates, 60_000).unref();
+// Warm the Find list so it shows at once: one listing per trusted source, read in the background.
+setTimeout(() => {
+  skills.search("").catch((error: unknown) => {
+    logger.warn("Skill sources couldn't be read", { error: errorMessage(error) });
+  });
+}, 2000).unref();
+setInterval(checkSkillUpdates, DAY_MS).unref();
 
 const shutdown = async (signal: string): Promise<void> => {
   logger.info("Shutting down", { signal });

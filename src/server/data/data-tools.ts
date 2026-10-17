@@ -185,6 +185,27 @@ export class DataToolService implements FixActionCatalog {
   }
 }
 
+/** Where an agent's skill request goes: the Skills page, for you to review (agents never install anything). */
+export interface SkillSuggestionInbox {
+  suggest(runId: string, query: string, reason: string): void;
+}
+
+export const skillSuggestTool = (inbox: SkillSuggestionInbox): DataTool => ({
+  name: "skill_suggest",
+  description:
+    "Asks the user for a debugging skill when you hit a gap (e.g. an unfamiliar framework or tool). The user " +
+    "reviews it on the Skills page later; you never install anything. Continue your work without it.",
+  input: z.strictObject({
+    query: z.string().trim().min(2).max(200).describe("What skill would help, e.g. 'angular change detection'"),
+    reason: z.string().trim().min(5).max(500).describe("Why, in one sentence"),
+  }),
+  run: (raw, context) => {
+    const { query, reason } = raw as { readonly query: string; readonly reason: string };
+    inbox.suggest(context.runId, query, reason);
+    return Promise.resolve("Sent to the user for review on the Skills page. Continue without it.");
+  },
+});
+
 /** Past RCAs of this run's project (fix memory). The current run is never returned. */
 export const memorySearchTool = (memory: PastFixLookup): DataTool => ({
   name: "memory_search",

@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { Setting } from "./Setting.js";
 import { SshKeysPanel } from "./SshKeysPanel.js";
-import { useNote } from "../../shared/ui/InlineNote.js";
+import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import { AccountPanel } from "./AccountPanel.js";
 import { EFFORT_LEVELS, RUN_MODES } from "../../../shared/constants.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
@@ -14,6 +14,8 @@ import { PageHeader, Panel } from "../../shared/ui/Panel.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
 import { Select, type SelectOption } from "../../shared/ui/Select.js";
 import { Switch } from "../../shared/ui/Switch.js";
+import { TagInput } from "../../shared/ui/TagInput.js";
+import { skillSourceSchema } from "../../../shared/schemas/skills.js";
 import type { EffortLevel } from "../../../shared/constants.js";
 import { DEFAULT_EFFORT, EFFORT_LABELS, MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
 
@@ -22,7 +24,8 @@ const EFFORT_OPTIONS: readonly SelectOption<string>[] = [
   ...EFFORT_LEVELS.map((level) => ({ value: level, label: EFFORT_LABELS[level] })),
 ];
 
-const isEffort = (value: string): value is EffortLevel => (EFFORT_LEVELS as readonly string[]).includes(value);
+const isEffort = (value: string): value is EffortLevel =>
+  (EFFORT_LEVELS as readonly string[]).includes(value);
 
 const zoneOption = (zone: string): SelectOption<string> => ({
   value: zone,
@@ -153,6 +156,26 @@ export const SettingsPage = (): ReactElement => {
               <div className="skeleton" style={{ height: 160 }} />
             )}
           </Panel>
+
+          {settings ? (
+            <Panel title="Skills" className="settings-group">
+              <TagInput
+                label="Trusted skill sources"
+                hint="GitHub repos as owner/repo. Enter adds one."
+                placeholder="obra/superpowers"
+                values={settings.skillSources}
+                onChange={(sources) => {
+                  const invalid = sources.find((source) => !skillSourceSchema.safeParse(source).success);
+                  if (invalid) {
+                    setNote({ key: "skillSources", tone: "err", text: `"${invalid}" isn't owner/repo.` });
+                    return;
+                  }
+                  update("skillSources", sources);
+                }}
+              />
+              <InlineNote note={noteFor("skillSources")} />
+            </Panel>
+          ) : null}
 
           <Panel title="Display" className="settings-group">
             <Setting title="Theme" help="System follows your Mac's appearance.">

@@ -1,4 +1,7 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AgentCatalog } from "../../../src/server/agents/agent-catalog.js";
 import { describe, expect, it } from "vitest";
 import { ClaudeCommandBuilder } from "../../../src/server/claude/session-spec.js";
 import { Run } from "../../../src/server/domain/run/run.js";
@@ -15,7 +18,7 @@ const valueAfter = (args: readonly string[], flag: string): string => args[args.
 describe("GuardedSessionPolicy", () => {
   const registry = new PermissionSessionRegistry();
   const workspaces = new RunWorkspaces();
-  const policy = new GuardedSessionPolicy(registry, workspaces, {
+  const options = {
     bridge: { command: "/usr/bin/node", args: ["bridge.js"] },
     permissionUrl: "http://127.0.0.1:4317/internal/permission",
     trustedDocDomains: ["github.com"],
@@ -24,7 +27,9 @@ describe("GuardedSessionPolicy", () => {
     internalUrl: "http://127.0.0.1:4317",
     dataTools: () => ["data_sources_list", "server_fix"],
     readOnlyDataTools: () => ["data_sources_list"],
-  });
+    skills: { forAgent: () => [] },
+  };
+  const policy = new GuardedSessionPolicy(registry, workspaces, options);
   const run = new Run("run-1", sampleRequest(), new Date());
 
   it("routes every prompt through the approval bridge with a session-scoped token", () => {
@@ -71,5 +76,41 @@ describe("GuardedSessionPolicy", () => {
     workspaces.release("run-1");
     expect(registry.resolve(token)).toBeNull();
     expect(existsSync(configPath)).toBe(false);
+  });
+
+  it("gives a session only its agent's approved skills, as a plugin, with the Skill tool", () => {
+    const skillDir = mkdtempSync(join(tmpdir(), "skill-"));
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: systematic-debugging\ndescription: d\n---\n");
+    const withSkills = new GuardedSessionPolicy(new PermissionSessionRegistry(), new RunWorkspaces(), {
+      ...options,
+      skills: {
+        forAgent: (agent) =>
+          agent === "dbg-frontend-debugger" ? [{ name: "systematic-debugging", dir: skillDir }] : [],
+      },
+    });
+    const build = (agent: string) =>
+      ClaudeCommandBuilder.from(
+        withSkills.apply(
+          new ClaudeCommandBuilder("/repos/shop-web", "p", "opus").asAgent(
+            agent,
+            new AgentCatalog().definitions("opus"),
+          ),
+          { run, source: { phase: "repoInvestigation", repoId: "shop-web" } },
+        ).value,
+      ).build("claude", {});
+
+    const frontend = build("dbg-frontend-debugger");
+    const plugin = valueAfter(frontend.args, "--plugin-dir");
+    expect(readFileSync(join(plugin, "skills/systematic-debugging/SKILL.md"), "utf8")).toContain(
+      "systematic-debugging",
+    );
+    expect(JSON.parse(readFileSync(join(plugin, ".claude-plugin/plugin.json"), "utf8"))).toMatchObject({
+      name: "tracewise-skills",
+    });
+    const agents = JSON.parse(valueAfter(frontend.args, "--agents")) as Record<string, { tools?: string[] }>;
+    expect(agents["dbg-frontend-debugger"]?.tools).toContain("Skill");
+
+    const api = build("dbg-api-debugger");
+    expect(api.args).not.toContain("--plugin-dir");
   });
 });

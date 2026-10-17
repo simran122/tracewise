@@ -30,6 +30,8 @@ import type { AuthService } from "../auth/auth-service.js";
 import { registerAccountRoutes, registerPublicAuthRoutes } from "./auth-routes.js";
 import { registerDataSourceRoutes, registerDataToolRoutes } from "./data-routes.js";
 import { registerSshKeyRoutes } from "./ssh-key-routes.js";
+import { registerSkillRoutes } from "./skill-routes.js";
+import type { SkillCatalog } from "../skills/skill-catalog.js";
 import type { SshKeyService } from "../ssh/ssh-keys.js";
 import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
@@ -49,6 +51,7 @@ export interface HttpOptions {
   readonly memory: MemoryCatalog;
   /** Settings → SSH keys. */
   readonly sshKeys: SshKeyService;
+  readonly skills: SkillCatalog;
   readonly data: {
     readonly sources: DataSourceService;
     readonly tools: DataToolService;
@@ -75,6 +78,8 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   ILLEGAL_STATE_TRANSITION: 409,
   STRUCTURED_OUTPUT_INVALID: 502,
   CLAUDE_SESSION_FAILED: 502,
+  SKILL_SOURCE_FAILED: 502,
+  SKILL_SOURCE_LIMIT: 429,
 };
 
 const idParams = z.strictObject({ id: z.string().min(1) });
@@ -172,6 +177,7 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     registerAccountRoutes(plugin, options.auth);
     registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester);
     registerSshKeyRoutes(plugin, options.sshKeys, options.data.commands);
+    registerSkillRoutes(plugin, options.skills, options.data.commands);
 
     api.get(
       "/api/memory",

@@ -110,6 +110,12 @@ const memoryRoute = createRoute({
   component: lazyRouteComponent(() => import("../features/memory/MemoryPage.js"), "MemoryPage"),
 });
 
+const skillsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/skills",
+  component: lazyRouteComponent(() => import("../features/skills/SkillsPage.js"), "SkillsPage"),
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -123,6 +129,7 @@ const routeTree = rootRoute.addChildren([
   projectsRoute,
   projectRoute,
   memoryRoute,
+  skillsRoute,
   settingsRoute,
 ]);
 
