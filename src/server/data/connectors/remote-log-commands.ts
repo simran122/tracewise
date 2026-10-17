@@ -5,30 +5,9 @@ import {
   logTargetSchema,
 } from "../../../shared/schemas/data-source.js";
 
-declare const built: unique symbol;
+import { type RemoteCommand, quote, remoteCommand as fromTemplate } from "./remote-command.js";
 
-/**
- * A shell command Tracewise built itself from a fixed template. Only this module creates them (`fromTemplate` is not
- * exported), and the SSH runner accepts nothing else, so no agent text can reach a server's shell.
- */
-export type RemoteCommand = string & { readonly [built]: true };
-
-const fromTemplate = (text: string): RemoteCommand => text as RemoteCommand;
-
-/** POSIX single-quoting: nothing inside is interpreted. Control characters are refused outright. */
-/** Any C0 control character or DEL (newlines would start a new shell command). */
-const hasControl = (value: string): boolean => {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
-
-export const quote = (value: string): string => {
-  if (hasControl(value)) throw new Error("Control characters aren't allowed here.");
-  return `'${value.replaceAll("'", `'\\''`)}'`;
-};
+export { type RemoteCommand, quote } from "./remote-command.js";
 
 export const MAX_LINES = 500;
 /** With `contains`, this many recent lines are searched before keeping the last `lines` matches. */

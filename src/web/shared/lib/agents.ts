@@ -19,6 +19,7 @@ const SPECIALISTS: Readonly<Record<SpecialistName, AgentMeta>> = {
   "dbg-performance-debugger": { name: "Performance Debugger", icon: "gauge", color: "var(--a-perf)" },
   "dbg-test-debugger": { name: "Test Debugger", icon: "flask-conical", color: "var(--a-test)" },
   "dbg-build-debugger": { name: "Build Debugger", icon: "wrench", color: "var(--a-build)" },
+  "dbg-infra-debugger": { name: "Infra Debugger", icon: "server", color: "var(--a-infra)" },
   "dbg-debugger": { name: "Generalist", icon: "search", color: "var(--a-general)" },
 };
 

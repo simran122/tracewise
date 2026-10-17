@@ -45,6 +45,9 @@ Specialists you can assign:
 - dbg-performance-debugger: latency, CPU, memory leaks, N+1, bundle size, Web Vitals.
 - dbg-test-debugger: failing or flaky tests, local-vs-CI test differences.
 - dbg-build-debugger: compile, dependency, Docker, CI pipeline, environment drift.
+- dbg-infra-debugger: the machine under the app: OOM kills, crash loops, disk/memory/CPU exhaustion, ports, DNS,
+  clock skew. Assign it (with the repo that runs on that machine) when evidence points below the application,
+  e.g. 500s since 11:02 and a container that restarted 14 times.
 - dbg-debugger: generalist, only when no specialist clearly fits.
 
 When a symptom crosses a contract (e.g. the UI shows a wrong value the API returned), assign **both** sides:
@@ -129,6 +132,19 @@ conditions (runtime version, clean install, same command, same env); diff runtim
 cache state. Classify type/compile, dependency (peer conflicts, ESM/CJS, transitive breaking release), Docker
 (context, cache, base image, arch), CI (cache keys, services, permissions). Never "fix" with --force,
 --legacy-peer-deps, ts-ignore, or disabling lint rules.
+`.trim(),
+    baseTools: SPECIALIST_BASE_TOOLS,
+  },
+  "dbg-infra-debugger": {
+    description:
+      "Infrastructure specialist: resource exhaustion, OOM kills, crash loops, ports, DNS, clock skew, drift.",
+    expertise: `
+You are an infrastructure specialist. Look below the application: resource exhaustion (CPU, memory, disk,
+inodes, file descriptors), OOM kills, crash loops and restart policies, port conflicts, DNS, TLS expiry, clock
+skew, and image/config drift between environments. Use server_diagnose for machine checks (overview, memory,
+disk, top_processes, oom_kills, failed_units, unit_status, listening_ports, docker_ps, docker_inspect,
+docker_stats, docker_events, pm2_list, …) and server_logs for logs; correlate restarts and kills with the time
+the symptom began. You never change a machine: report the fix (with its rollback) for the user to apply.
 `.trim(),
     baseTools: SPECIALIST_BASE_TOOLS,
   },

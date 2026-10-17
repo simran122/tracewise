@@ -18,6 +18,14 @@ import {
   buildLogCommand,
   parseDiscovery,
 } from "./remote-log-commands.js";
+import {
+  CHECK_NAMES,
+  type CheckName,
+  DIAGNOSTIC_CHECKS,
+  type DiagnosticCheck,
+  NEEDS,
+  dockerSince,
+} from "./server-diagnostics.js";
 
 const READY_TIMEOUT_MS = 10_000;
 const COMMAND_TIMEOUT_MS = 20_000;
@@ -108,6 +116,9 @@ const findTarget = (shell: ServerShell, id: string): LogTarget => {
   return target;
 };
 
+/** The checks agents can run, one line each, from the catalog (so the description can't drift from it). */
+const CHECK_LIST = CHECK_NAMES.map((name) => `- ${name}: ${DIAGNOSTIC_CHECKS[name].summary}`).join("\n");
+
 const TOOLS: readonly SourceToolSpec<ServerShell>[] = [
   sourceTool<ServerShell>({
     name: "server_log_targets",
@@ -125,6 +136,44 @@ const TOOLS: readonly SourceToolSpec<ServerShell>[] = [
             }
           : {}),
       }),
+  }),
+  sourceTool<ServerShell>({
+    name: "server_diagnose",
+    description:
+      "Runs one read-only machine check on a server and returns what it found. No shell: pick a check by name.\n" +
+      CHECK_LIST,
+    input: z.object({
+      check: z.enum(CHECK_NAMES),
+      target: z
+        .string()
+        .min(1)
+        .max(260)
+        .optional()
+        .describe("For docker_inspect: a container; for unit_status: a systemd unit"),
+      since: z
+        .string()
+        .min(1)
+        .max(40)
+        .optional()
+        .describe("For docker_events: 'now-1h' or an ISO time with a zone"),
+    }),
+    run: async (shell, args) => {
+      const check: DiagnosticCheck = DIAGNOSTIC_CHECKS[args["check"] as CheckName];
+      let value = "";
+      if (check.needs !== null) {
+        const given = check.needs === "since" ? args["since"] : args["target"];
+        const need = NEEDS[check.needs];
+        value = typeof given === "string" ? (check.needs === "since" ? dockerSince(given) : given) : "";
+        if (!need.pattern.test(value)) throw new Error(`${String(args["check"])} needs ${need.hint}.`);
+      }
+      const result = await shell.run(check.build(value));
+      return {
+        check: args["check"],
+        server: shell.login,
+        result: check.read(result.output),
+        ...(result.truncated ? { truncated: true } : {}),
+      };
+    },
   }),
   sourceTool<ServerShell>({
     name: "server_logs",

@@ -163,6 +163,34 @@ describe("server logs over SSH (real OpenSSH)", () => {
     await h.connections.closeAll();
   });
 
+  it("runs read-only machine checks by name, with no shell and no way to inject one", async () => {
+    const h = await harness(serverConnector, [server("staging", { password: PASSWORD })]);
+    h.service.pinHostKey("shop", "staging", "box", fingerprint);
+    const run = async (args: Record<string, unknown>) =>
+      h.call("staging", "server_diagnose", { source: "box", ...args });
+    const parsed = async (args: Record<string, unknown>) =>
+      (JSON.parse((await run(args)).text) as { result: unknown }).result;
+
+    expect(String(await parsed({ check: "overview" }))).toMatch(/Linux/);
+    expect(String(await parsed({ check: "disk" }))).toMatch(/Filesystem/);
+    const clock = (await parsed({ check: "clock" })) as { driftSeconds: number | null };
+    expect(typeof clock.driftSeconds).toBe("number");
+    const processes = (await parsed({ check: "top_processes" })) as { pid: number; command: string }[];
+    expect(processes.length).toBeGreaterThan(0);
+    expect(processes.every((p) => Number.isInteger(p.pid))).toBe(true);
+    expect(processes.map((p) => p.command)).toContain("s6-svscan"); // names only, never arguments
+    // This test server has no Docker: the check says so instead of returning nothing.
+    const docker = (await parsed({ check: "docker_ps" })) as { problem?: string };
+    expect(docker.problem).toMatch(/docker: command not found/);
+
+    expect(await run({ check: "unit_status" })).toMatchObject({ isError: true });
+    expect((await run({ check: "docker_inspect", target: "x; touch /tmp/pwned" })).text).toMatch(
+      /needs a container name/,
+    );
+    expect(await sh("test -e /tmp/pwned && echo pwned || echo clean")).toBe("clean");
+    await h.connections.closeAll();
+  });
+
   it("signs in with a private key alone", async () => {
     const h = await harness(serverConnector, [server("staging", { privateKey: KEYS.private })]);
     h.service.pinHostKey("shop", "staging", "box", fingerprint);

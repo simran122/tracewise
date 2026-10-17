@@ -10,6 +10,7 @@ export const SPECIALIST_NAMES = [
   "dbg-performance-debugger",
   "dbg-test-debugger",
   "dbg-build-debugger",
+  "dbg-infra-debugger",
   "dbg-debugger",
 ] as const;
 
