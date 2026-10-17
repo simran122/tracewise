@@ -3,10 +3,84 @@
 > The app was called "Debug Agent" until 2026-10-16; internal names (`~/.debug-agent`, `DEBUG_AGENT_*`, the service label) keep the old name.
 
 > Status: **approved 2026-10-16**.
->
+
+## ▶ Resume here (updated 2026-10-17)
+
+Read this block first in a new session; the detailed history follows under "Progress".
+
+**State:** everything is committed and pushed — `origin/main` = `b0d62c2`, working tree clean. Green at that commit:
+`npm run check` (typecheck, lint, **375** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
+OpenSSH / k3s containers, bundle budget) and `npm run e2e` (**16** Playwright tests, fake Claude CLI). The app runs as a
+launchd service at http://localhost:4317 (`npm run service:restart` after every change; logs in
+`~/.debug-agent/logs/server.log`). Database at migration **13**.
+
+| Phase | Status |
+|-------|--------|
+| P0 Spikes | ✅ done (spikes #1–#14 in `docs/spikes.md`) |
+| P1 Foundation | ✅ done |
+| P2 Safety + server | ✅ done |
+| P3 Dashboard | ✅ built — only the browser acceptance run with you is open (see below) |
+| P4 Data sources (M1–M5) | ✅ done — M5's acceptance run is the same open item |
+| P4b Machines, fixes, skills (M1–M5) | ✅ done (diagnostics, Kubernetes, fix actions, code fixes + FixReport, skills + own SKILL.md upload) |
+| P4c Run modes (Manual / Auto) + model effort | ✅ done |
+| **P4d Claude integration** | ⬜ **next** (below; your call, 2026-10-17) |
+| P5 Jira + Bitbucket | ⬜ after P4d (§16 row, §9.3 Jira hard rule, §10 Jira / Bitbucket, backlog E5) |
+| P6 Slack | ⬜ not started |
+| P7 Ops + hardening | ⬜ not started |
+| P8 Docker | ⬜ optional, only if needed (§19) |
+
+**Next step: P4d Claude integration.** Everything Claude does in Tracewise uses **your Claude subscription** through the
+Claude Code CLI (`claude -p`, logged in with claude.ai) — **never the Anthropic API**: no API key, no Anthropic SDK calls,
+and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` stay stripped from every process (already enforced in `ClaudeCommandBuilder`).
+1. **Real-Claude test runs** of everything built since P3 (the automated tests use a fake CLI):
+   - a full RCA from the browser with Claude in Chrome on the sample shop (this is also the P3 / P4 M5 acceptance run)
+   - Fix it, both Manual and Auto
+   - an approved skill used by an agent
+   - model effort reaching the session
+   - a fix action on staging
+   - a run's tool calls through the data bridge
+
+   With you, on your subscription; fix what they find.
+2. **Claude login health** (§10b, moved up from P7 for Claude):
+   - **Detect:** `claude auth status` checked at startup, every 5 minutes and before every run (no model call, so no usage). Also catch the usage-limit and logged-out signals inside runs.
+   - **Show:** a Claude chip in the dashboard and Settings → Integrations; a run that can't start says why instead of failing.
+   - **Recover:** guided re-login (`claude` → `/login`), done by you.
+3. **Claude inside the app** for small tasks (e.g. a run's one-line summary, a title):
+   - always a short `claude -p --restricted` session on your subscription (Haiku), through the same `ClaudeCommandBuilder` and isolation rules as runs
+   - never a direct API call
+
+Then **P5**. Before it, spike #9 needs you: run `claude`, then `/mcp`, and authenticate **Atlassian** (and **Slack**
+for P6) so the Jira/Bitbucket tool names can be recorded.
+
+**Open items:**
+- **Acceptance run with you** (P3 + P4 M5; part of P4d step 1): a real RCA from the browser with Claude in Chrome. Start the fixture with
+  `npm run fixture:shop` (web :5180, API :3010). Your saved *Sample Shop* project still points at 5173/3000 — ask you
+  before changing it.
+- Optional, offered: a GitHub token for skill sources (5,000 requests/hour instead of 60).
+
+**Working rules to keep** (also in `CLAUDE.md` and memory):
+- **Git:** one step at a time, wait for your approval at each step; no AI/Claude wording; author Simran Singh Jatana.
+- **Jira:** never write to Jira without your explicit permission.
+- **Safety:**
+  - production is read-only
+  - secrets are write-only (Keychain), never in argv, env, files, logs or tool output
+  - never ask you to paste secrets
+- **Runs:** independent of your own Claude Code (no user settings, CLAUDE.md, skills, plugins, MCP, hooks or auto-memory).
+- **UI:**
+  - no native selects or controls; no toasts
+  - one-line copy; errors under their field
+  - fixed-height modals
+  - growing lists as full-height tables with pagination at the bottom
+  - dropdowns sized to their longest option
+- **Code:**
+  - no `any`; no deprecated APIs
+  - lookup maps over switches
+  - two form fields per row
+- Bash runs unsandboxed for this project.
+
 > Progress:
 > - ✅ **P0 spikes** (`docs/spikes.md`)
-> - 🟡 **P4 data sources** (in progress, milestones M1–M5; machines, fixes and skills follow as P4b)
+> - ✅ **P4 data sources** (milestones M1–M5 done; only M5's acceptance run with you is open; machines, fixes and skills followed as P4b)
 >   - ✅ **M1 foundation:** data sources per environment (PostgreSQL, MongoDB, Redis, Coroot, SSH server) in the project editor with write-only credential fields (Keychain; "Saved ✓ · updated …", Replace, Clear; audited without values); migration 5; `dbg-data` MCP bridge in every agent session with `data_sources_list`; every result redacted (exact secrets + credential shapes) and size-capped; leak checks on argv, env, MCP config, API responses and audit log.
 >   - **Design change vs §9.5 (2026-10-16):** secrets never leave the Tracewise server. `dbg-data` is a thin forwarder (like the approval bridge) that holds only the session token; the server reads the Keychain and runs every connector itself. Same guarantee (agents never see secrets) without the per-run socket, one-time tokens, or a second process holding credentials.
 >   - ✅ **M2 databases:** read-only tools for PostgreSQL (schemas, tables, describe, indexes, query ≤100 rows, explain; SQL guard + `BEGIN READ ONLY` + timeout), MongoDB (collections, find, aggregate, count, explain, indexes, sample schema; no `$out`/`$merge`/server-side JS; secondary reads outside local) and Redis (fixed read-command allowlist, SCAN never KEYS, size caps). PII masking (fields/paths + detectors; always on in production), Test connection with "this user can write" warnings, one reused connection per source per run, drivers loaded on first use. Proven against real PostgreSQL 16, MongoDB 7 and Redis 7 in Docker (`npm run test:databases`), with superuser/root credentials so the app's own walls are what's tested.
@@ -17,7 +91,7 @@
 >   - ✅ **M4 fix memory:** an SQLite FTS5 index (`fix_memory`, porter stemming) over each RCA's title, symptoms, root cause, files and fix; results join back to `runs.rca_json`, so nothing is stored twice. `FixMemoryIndexer` (Observer, subscribed after RunManager) indexes every `rcaReady`; migration 7 indexed the RCAs saved before it. Triage starts with the top 3 similar past RCAs of the project, fenced as data to verify; every agent has `memory_search(query, limit ≤ 5)`, scoped to its project and never returning its own run. Free text becomes quoted prefix terms (FTS syntax in the input is just words), ranked by bm25 with title and root cause weighted highest. `GET /api/memory` (search, filters for environment / severity / fix status, sort by best match / date / severity / title, server-side paging with a total) and the **Memory** page: a fixed-height table (sortable headers, filters, pagination at the bottom, view kept in the URL; follows the rail's project filter; refreshes on `rcaReady` without polling). `DataTable` + `Pagination` are shared components for the other lists.
 >   - Also: no deprecated APIs anywhere (CLAUDE.md rule); `@typescript-eslint/no-deprecated` now type-checks `eslint.config.js` too, which moved from the deprecated `tseslint.config()` to ESLint's `defineConfig()`.
 >   - **UI changes (your review, 2026-10-17):** typing `/` in the run composer opens a full-width command menu (replaces the command chips); no toasts anywhere (answers and failures appear in the chat, other results inline next to the control); the chat hides the CLI's `StructuredOutput` step and shows the RCA as a compact card; no usage meter in the run header; scrollbars hidden on scroll panes.
->   - 🟡 **M5 Chrome + acceptance:**
+>   - ✅ **M5 Chrome + acceptance** (built; the acceptance run with you is the one open item):
 >     - ✅ **Claude in Chrome runs:** a `BrowserPolicy` (Strategy; Docker would plug a headless browser in here, §19) gives `--chrome` to triage and to the specialist of a **frontend** repo when the environment has app URLs; backend specialists and the RCA phase get none. Their prompts list the URLs they may open, how to load the browser tools (ToolSearch), to record browser evidence, and the login rule (never type passwords; stop and ask). Only debugging tools are granted; `file_upload`, `upload_image`, shortcuts and browser switching are always denied. Existing guards still apply: navigation only to the environment's URLs, interaction allowed on local / approved on staging / refused on production. Settings has a **Browser for frontend bugs** switch (on by default; off when Chrome isn't running).
 >     - ✅ **Runnable fixture:** `npm run fixture:shop` serves the sample shop (web http://localhost:5180, API :3010, separate process) with the planted bug visible in the browser ("Cannot read properties of null (reading 'toFixed')").
 >     - ✅ **Secret leak test (G5b):** canaries in every secret field of every source kind, real data tool calls, the agent repeating the answers; then argv, env and stdin of every CLI process, MCP configs, every SQLite table, server logs, both SSE streams and the API are searched: **0 hits**. A planted leak is reported with each place it appears. SSH key-parsing errors no longer quote key bytes.
@@ -31,7 +105,7 @@
 >   - ✅ **M4 code fixes + FixReport (38q, 38r, 38u):** **Fix it** on the RCA tab or `/fix` in the chat, on a finished run whose RCA proposes a change. Each such repo's specialist **resumes its own investigation session** in that repo (`cwd`, its CLAUDE.md, other repos read-only), applies the change, runs the repo's own tests/lint/typecheck/build, re-checks the page in Chrome for frontend repos, and returns a schema-checked **`FixReport`** (outcome applied / partial / failed / notNeeded, checks with exact commands, UI before/after console errors, machine actions, rollback, risks). Edits go through the permission chain (Manual asks, Auto doesn't). **The diff comes from git, not the agent:** `git stash create` snapshots the working tree beforehand without touching files, so your own uncommitted work is never counted; new files are included. A crashed session is reported as failed with whatever it changed on disk. The app merges the reports into the RCA in code (`fix.status` applied / partial, real diffs, "Fix check (repo): …" verification lines that a later fix replaces) and the Lead posts a summary in the chat. New run status **`fixing`** (approvals suspend it like any phase); however it ends — done, failed, stopped, timed out, or the app restarting — the run returns to **succeeded** with its RCA. New phase `fix` (120 tool calls / 60 min), events `fixStarted` / `fixFinished` (hand-off card + outcome notice in the repo's lane), migration 10 (`repo_investigations.fix_json`), RCA tab "Fix it" / "Fix again" and per-repo fix reports. Tests: real git snapshot/diff, merge rules, states, orchestrator (resume, crash, stop), HTTP end to end on temporary git repos in Manual (Edit approved, file really changed, git diff in the RCA) and Auto (approved via `auto`).
 >   - ✅ **M5 skills (38e–38i):** a **Skills** page (rail) and Settings → **Trusted skill sources** (GitHub `owner/repo`, defaults `anthropics/skills`, `obra/superpowers`). **Find** searches the sources' default branch (GitHub API unauthenticated: listings cached 10 min, trees once per commit; a source that can't be read is named, the rest still show). **Review** shows every file at one exact commit, SKILL.md first, with a warning when the skill bundles scripts (extension, shebang or executable bit). **Install** pins that commit to `~/.debug-agent/skills/<name>@<sha>/` (files never executable; only trusted sources; a name taken by another source is refused), audited (`skill.install` / `skill.change` / `skill.update` / `skill.remove`). You pick **all agents or specific ones** (Lead + each specialist) and can switch a skill off. **Spike #13** showed `AgentDefinition.skills` doesn't limit a main-thread agent, so each session gets its own `--plugin-dir` plugin (`tracewise-skills`) holding only its agent's skills, the `Skill` tool is granted, and the new **SkillScopeHandler** allows `Skill` only for `tracewise-skills:*` (the CLI's bundled skills are denied, in every mode); scripts still go through the chain as Bash. **Updates:** checked a minute after start and daily (and on demand); an update is offered only when the skill's folder changed (git tree id), shown as a diff to approve; runs keep the pinned version until then. **`skill_suggest(query, reason)`** lets an agent ask for a skill: it lands on the Skills page under "Asked for by agents" (with the run) instead of blocking the run on an approval; agents never install anything. **RCA:** skills an agent used are added to "Related" with source@sha. **Your own SKILL.md** (your request, 2026-10-17): Installed → "Add SKILL.md" (choose or drop a file up to 256 KB, preview, agents, Install); name and description from its front matter (errors under the file), pinned by its git blob id, listed as "Uploaded file", a re-upload replaces it, never checked for updates, a name taken by a GitHub skill is refused, audited as `skill.upload` with name, size and hash only. Migration 11. Proven against the real `obra/superpowers` (15 skills; systematic-debugging's executable `find-polluter.sh` flagged) and `anthropics/skills` (20); tests with a fake GitHub (listing, files, diff, rate limit), the catalog (pinning, assignment, update rules), session plugin + Skill scope, the HTTP API, and the page (review → install for chosen agents).
 > - ✅ **P4c run modes + model effort (your request, 2026-10-17; §9.6, §9.7):** runs are **Manual** or **Auto** (Investigate / Ask first / Auto edits retired; migration 9 maps stored runs and the default to Manual). In Auto the gate answers every chain question itself: the approval is still created, approved at once via `auto` with "Approved automatically (Auto mode).", shown in the chat and the Approvals page, and never pauses the run; denials (production writes, secrets, `ssh`, destructive commands, out-of-scope paths and URLs, Jira writes) are unchanged. Fix actions in Auto run without asking and are audited with actor `auto`. `/mode manual|auto` switches a live or finished run (every session of the run follows from its next prompt; audited `run.mode`); the run header shows the mode (Auto highlighted) and model · effort. Settings → **Model effort** (Default, Low, Medium, High, Extra high, Max) is stored on each new run and passed to every session as `--effort`. Two runs never work in the same repos at once (the investigate-only exception is gone). Tests: Auto approvals recorded without pausing, every hard block still denied in Auto, fix action in Auto, `/mode` on every session of one run only, `--effort` flag, Settings effort saved; E2E stops its run so the next one can start.
-> - 🟡 **P3 dashboard** (built; waiting on the browser acceptance run with you + your UX review): `npm run check` (typecheck, lint incl. react-hooks 7 + jsx-a11y, **225 tests**, bundle budget) and `npm run e2e` (**6 Playwright tests**, fake Claude CLI) green.
+> - ✅ **P3 dashboard** (built; your UX review was done through many rounds of feedback; only the browser acceptance run with you is open): `npm run check` (typecheck, lint incl. react-hooks 7 + jsx-a11y, **225 tests**, bundle budget) and `npm run e2e` (**6 Playwright tests**, fake Claude CLI) green.
 >   - **Server:** settings, chat with a live or finished run's Lead, SSE resume via `Last-Event-ID`, dashboard hosting with SPA fallback (missing files stay 404), sign-in link, RCA as Markdown (`/api/runs/:id/rca.md`), history filters on `GET /api/runs` (environment, status list, trigger), `trigger` in run summaries.
 >   - **Sandbox question (§14):** runs started without an answer wait in `awaitingSandboxChoice`; the Lead asks in chat with your last answer for the project pre-selected and a per-environment recommendation; Yes/No or `/sandbox on|off`. CLI runs fix it up front.
 >   - **Fixes found on the way:** production read-only enforced in the project schema; runs are registered before execution starts (early events were missed); SSE frames parsed in the right shape; a chat message no longer gets the agent-facing fallback.
@@ -543,7 +617,7 @@ sequenceDiagram
 1. `RemoteAccessHandler`: deny `ssh`, `scp`, `sftp`, `rsync` (remote), `mosh`, `telnet`, `nc` to servers, `kubectl exec` — your Mac's SSH keys give root on servers, so agents must only reach servers through `dbg-data` → **deny**
 1. `JiraWriteBlockHandler`: any Jira write tool from a run → **deny** (writes only via approved `JiraActionExecutor`)
 2. `ProductionGuardHandler`: in production, deny browser interaction tools and non-GET network commands to prod hosts
-3. `BrowserScopeHandler`: browser navigation outside the project's Deployment URLs → deny
+3. `BrowserScopeHandler`: browser navigation outside the project's Deployment URLs → deny.
 4. `PathScopeHandler`: file access outside the project's repos/worktree → deny
 5a. `WebQueryGuardHandler`: WebSearch queries containing known secret values, PII (emails, phone numbers, tokens), internal hostnames, or project URLs → **deny**, with a message telling the agent to search generic terms
 5b. `WebFetchDomainHandler`: WebFetch to a trusted documentation domain → allow; any other domain → human approval; URLs carrying query data that looks like secrets/PII → deny
@@ -1006,15 +1080,16 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 
 | Phase | Days | Scope | Acceptance criteria | Gate |
 |-------|------|-------|---------------------|------|
-| **P0 Spikes** | 1–2 | ✅ stream-json recorded · approval bridge round-trip · `--chrome` in `-p` · Coroot API paths · secret-broker handshake with a `claude`-spawned MCP server · Atlassian/Bitbucket tool inventory · Slack app | `docs/spikes.md` with findings and fallbacks chosen | You review |
-| **P1 Foundation** | 3–8 | Tooling, core singletons, domain (Project, Run + phase State, RepoInvestigation, RcaReport schema, Approval), events + visitors, builders, StreamJsonAdapter, Runner + decorators, agents, **RunOrchestrator (3 phases, per-repo `cwd`, parallel)** | Smoke RCA run on the fixture project via CLI entry, with frontend + backend repos investigated in their own `cwd`; RCA validates; 0 `any`; tests green | Domain + prompts + RCA template review |
-| **P2 Safety + server** | 9–13 | EnvironmentFactory families, permission chain + strategies + bridge, CommandBus, Facade, Fastify + guards, SSE, SQLite, Keychain | curl: start → approve/deny → stop; prod-guard and Jira-block unit tests pass | Security review |
-| **P3 Dashboard** | 14–19 | Projects editor, new run, run view (RCA tab, per-repo lanes, evidence), approvals inbox, memory search, history, settings | End-to-end RCA run from the browser on the fixture project | UX review |
-| **P4 Data sources** | 20–26 | SecretBroker, `dbg-data` server (Coroot, **server logs over SSH**, MongoDB, PostgreSQL, **Redis** connectors + read-only proxies + redaction + **PII masking** + **time-zone normalisation**), unified `logs_*` tools, **fix memory** (FTS5 + indexer + `memory_search`), Claude in Chrome runs, full-stack flow | Fixture bugs found using browser + logs (Coroot **and** SSH) + Mongo + Postgres + Redis evidence on one timeline; PII masked in prod; **secret leak test 0 hits**; every write and injection attempt rejected | Security review |
-| **P5 Jira + Bitbucket** | 27–30 | Gateway, ticket proxy, My work, triggers, Jira drafts → approve → execute, pipelines + worktree | Ticket run → approved comment lands; a ticket that isn't yours is rejected; denied draft writes nothing | Review |
-| **P6 Slack** | 31–33 | Bot, guards, notifier, Slack trigger, approval buttons | Start by DM, approve in Slack, finish DM; DMs from another user ignored | Review |
-| **P7 Ops + hardening** | 34–36 | **launchd auto-start**, **pause-on-usage-limit + auto-resume**, **retention job**, fixture routing test, failure modes (CLI missing, logged out, Chrome off, Coroot down, SSH unreachable), README + Slack manifest | Survives reboot; simulated limit → pause → resume; G7 ≥ 7/8; all checks green | Final sign-off |
-| **P8 Docker** (optional; Mac is primary) | after P7, only if needed | Image + compose, `DEBUG_AGENT_HOST`, container `SecretStore`, headless browser, repo mount checks (§19) | `docker compose up` → dashboard → RCA run on a mounted fixture repo; secret leak test 0 hits | Review |
+| ✅ **P0 Spikes** | 1–2 | ✅ stream-json recorded · approval bridge round-trip · `--chrome` in `-p` · Coroot API paths · secret-broker handshake with a `claude`-spawned MCP server · Atlassian/Bitbucket tool inventory · Slack app | `docs/spikes.md` with findings and fallbacks chosen | You review |
+| ✅ **P1 Foundation** | 3–8 | Tooling, core singletons, domain (Project, Run + phase State, RepoInvestigation, RcaReport schema, Approval), events + visitors, builders, StreamJsonAdapter, Runner + decorators, agents, **RunOrchestrator (3 phases, per-repo `cwd`, parallel)** | Smoke RCA run on the fixture project via CLI entry, with frontend + backend repos investigated in their own `cwd`; RCA validates; 0 `any`; tests green | Domain + prompts + RCA template review |
+| ✅ **P2 Safety + server** | 9–13 | EnvironmentFactory families, permission chain + strategies + bridge, CommandBus, Facade, Fastify + guards, SSE, SQLite, Keychain | curl: start → approve/deny → stop; prod-guard and Jira-block unit tests pass | Security review |
+| ✅ **P3 Dashboard** (acceptance run open) | 14–19 | Projects editor, new run, run view (RCA tab, per-repo lanes, evidence), approvals inbox, memory search, history, settings | End-to-end RCA run from the browser on the fixture project | UX review |
+| ✅ **P4 Data sources** (+ P4b, P4c) | 20–26 | SecretBroker, `dbg-data` server (Coroot, **server logs over SSH**, MongoDB, PostgreSQL, **Redis** connectors + read-only proxies + redaction + **PII masking** + **time-zone normalisation**), unified `logs_*` tools, **fix memory** (FTS5 + indexer + `memory_search`), Claude in Chrome runs, full-stack flow | Fixture bugs found using browser + logs (Coroot **and** SSH) + Mongo + Postgres + Redis evidence on one timeline; PII masked in prod; **secret leak test 0 hits**; every write and injection attempt rejected | Security review |
+| ⬜ **P4d Claude integration** (next) | ~3 | Real-Claude test runs of everything since P3 (incl. the P3/P4 acceptance run in Chrome), Claude login health (§10b for Claude: `claude auth status`, dashboard chip, guided re-login), in-app small tasks via `claude -p --restricted` on your subscription — never the Anthropic API | Each feature passes a real run on your subscription; a logged-out CLI shows in the dashboard and blocks new runs with a clear reason | Run with you |
+| ⬜ **P5 Jira + Bitbucket** | 27–30 | Gateway, ticket proxy, My work, triggers, Jira drafts → approve → execute, pipelines + worktree | Ticket run → approved comment lands; a ticket that isn't yours is rejected; denied draft writes nothing | Review |
+| ⬜ **P6 Slack** | 31–33 | Bot, guards, notifier, Slack trigger, approval buttons | Start by DM, approve in Slack, finish DM; DMs from another user ignored | Review |
+| ⬜ **P7 Ops + hardening** | 34–36 | **launchd auto-start**, **pause-on-usage-limit + auto-resume**, **retention job**, fixture routing test, failure modes (CLI missing, logged out, Chrome off, Coroot down, SSH unreachable), README + Slack manifest | Survives reboot; simulated limit → pause → resume; G7 ≥ 7/8; all checks green | Final sign-off |
+| ⬜ **P8 Docker** (optional; Mac is primary) | after P7, only if needed | Image + compose, `DEBUG_AGENT_HOST`, container `SecretStore`, headless browser, repo mount checks (§19) | `docker compose up` → dashboard → RCA run on a mounted fixture repo; secret leak test 0 hits | Review |
 
 ## 17. Risk matrix
 

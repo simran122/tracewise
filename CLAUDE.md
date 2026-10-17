@@ -2,6 +2,8 @@
 
 Personal, project-scoped debugging app that drives the headless Claude Code CLI (subscription auth) and produces an RCA per run. Plan: `docs/PLAN.md`. Spike findings: `docs/spikes.md`.
 
+**New session? Start with the "▶ Resume here" block at the top of `docs/PLAN.md`:** phase status, next step, open items and working rules.
+
 ## Rules
 
 - TypeScript strict, **no `any`**. External data enters as `unknown` and is parsed with zod at the boundary.
