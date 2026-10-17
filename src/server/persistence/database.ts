@@ -171,6 +171,15 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Two run modes, Manual and Auto (PLAN §9.6): every older mode becomes Manual. Model effort per run (§9.7).
+    version: 9,
+    sql: `
+      UPDATE runs SET mode = 'manual';
+      ALTER TABLE runs ADD COLUMN effort TEXT;
+      UPDATE settings SET value_json = json_set(value_json, '$.defaultMode', 'manual') WHERE key = 'app';
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ENVIRONMENT_KINDS, RUN_MODES, SPECIALIST_NAMES } from "../../shared/constants.js";
+import { EFFORT_LEVELS, ENVIRONMENT_KINDS, RUN_MODES, SPECIALIST_NAMES } from "../../shared/constants.js";
 import type { ApprovalDto, RunDetail, RunSummary } from "../../shared/schemas/api.js";
 import { approvalDtoSchema } from "../../shared/schemas/api.js";
 import { runEventDtoSchema, runStatusSchema, type StoredRunEvent } from "../../shared/schemas/events.js";
@@ -74,6 +74,7 @@ const runRow = z.object({
   environment: z.enum(ENVIRONMENT_KINDS),
   mode: z.enum(RUN_MODES),
   model: z.string(),
+  effort: z.enum(EFFORT_LEVELS).nullable(),
   sandbox: z.number().transform((value) => value === 1),
   trigger_kind: z.enum(["cli", "dashboard", "jira", "pipeline", "slack"]),
   trigger_ref: z.string().nullable(),
@@ -107,6 +108,7 @@ const toSummary = (row: RunRow): RunSummary => ({
   environment: row.environment,
   mode: row.mode,
   model: row.model,
+  effort: row.effort,
   problem: row.problem,
   status: row.status,
   trigger: row.trigger_kind,
@@ -127,11 +129,11 @@ export class RunStore {
     const now = this.clock.now().toISOString();
     this.db.transaction(() => {
       this.db.run(
-        `INSERT INTO runs (id, project_id, environment, mode, model, sandbox, trigger_kind, trigger_ref, problem, status,
+        `INSERT INTO runs (id, project_id, environment, mode, model, effort, sandbox, trigger_kind, trigger_ref, problem, status,
                            triage_session_id, triage_json, rca_json, brief_json, failure, created_at, updated_at)
-         VALUES (:id, :project, :env, :mode, :model, :sandbox, :triggerKind, :triggerRef, :problem, :status,
+         VALUES (:id, :project, :env, :mode, :model, :effort, :sandbox, :triggerKind, :triggerRef, :problem, :status,
                  :triageSession, :triage, :rca, :brief, :failure, :created, :updated)
-         ON CONFLICT (id) DO UPDATE SET status = excluded.status, sandbox = excluded.sandbox, triage_session_id = excluded.triage_session_id,
+         ON CONFLICT (id) DO UPDATE SET status = excluded.status, mode = excluded.mode, sandbox = excluded.sandbox, triage_session_id = excluded.triage_session_id,
            triage_json = excluded.triage_json, rca_json = excluded.rca_json, brief_json = excluded.brief_json,
            failure = excluded.failure,
            updated_at = excluded.updated_at`,
@@ -141,6 +143,7 @@ export class RunStore {
           env: request.environment,
           mode: request.mode,
           model: request.model,
+          effort: request.effort,
           sandbox: request.sandbox ? 1 : 0,
           triggerKind: request.trigger.kind,
           triggerRef: request.trigger.reference ?? null,
@@ -253,6 +256,7 @@ export class RunStore {
       .usingModel(row.model)
       .withSandbox(row.sandbox)
       .inMode(row.mode)
+      .withEffort(row.effort)
       .build();
     return Run.restore({
       id: row.id,

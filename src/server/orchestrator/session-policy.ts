@@ -88,6 +88,7 @@ export class ReadOnlyInvestigationPolicy implements SessionPolicy {
       .deny(SECRET_DENY_RULES)
       .settingSources(["project"])
       .mcpConfigs([], true)
-      .sandbox(context.run.request.sandbox);
+      .sandbox(context.run.request.sandbox)
+      .effort(context.run.request.effort);
   }
 }

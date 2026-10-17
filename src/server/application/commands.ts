@@ -1,3 +1,4 @@
+import type { RunMode } from "../../shared/constants.js";
 import type { ProjectDto } from "../../shared/schemas/project.js";
 import type { AppSettings } from "../../shared/schemas/settings.js";
 import type { ApprovalSnapshot, DecisionChannel } from "../domain/approval/approval.js";
@@ -121,6 +122,25 @@ export class SendChatMessageCommand implements Command<string> {
 
   execute(): Promise<string> {
     return this.send();
+  }
+}
+
+/** `/mode manual|auto`: how the run's next permission prompts are answered (PLAN §9.6). */
+export class ChangeModeCommand implements Command<void> {
+  readonly name = "run.mode";
+
+  constructor(
+    private readonly runId: string,
+    private readonly mode: RunMode,
+    private readonly change: () => void,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId, mode: this.mode };
+  }
+
+  execute(): void {
+    this.change();
   }
 }
 

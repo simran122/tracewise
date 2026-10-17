@@ -15,6 +15,11 @@ describe("parseInput", () => {
     }
   });
 
+  it("parses /mode with the mode to switch to", () => {
+    const parsed = parseInput("/mode auto");
+    expect(parsed.kind === "command" && [parsed.command.name, parsed.argument]).toEqual(["mode", "auto"]);
+  });
+
   it("reports unknown commands instead of sending them", () => {
     expect(parseInput("/nope")).toEqual({ kind: "unknown", name: "nope" });
   });
@@ -24,7 +29,7 @@ describe("slashOptions", () => {
   const names = (text: string): string[] => slashOptions(text).map((c) => c.name);
 
   it("lists every command for a bare slash and narrows by prefix while the name is typed", () => {
-    expect(names("/")).toEqual(["sandbox", "stop", "approve", "deny", "rca", "status"]);
+    expect(names("/")).toEqual(["sandbox", "mode", "stop", "approve", "deny", "rca", "status"]);
     expect(names("/st")).toEqual(["stop", "status"]);
     expect(names("/DE")).toEqual(["deny"]);
   });

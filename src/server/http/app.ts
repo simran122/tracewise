@@ -14,6 +14,7 @@ import {
   chatMessageRequestSchema,
   chatMessageResponseSchema,
   sandboxChoiceRequestSchema,
+  changeModeRequestSchema,
   runListQuerySchema,
   decisionRequestSchema,
   permissionPromptSchema,
@@ -305,6 +306,12 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
         await facade.chooseSandbox(request.params.id, request.body.enabled, "dashboard");
         await reply.code(204).send();
       },
+    );
+
+    api.post(
+      "/api/runs/:id/mode",
+      { schema: { params: idParams, body: changeModeRequestSchema, response: { 200: runSummarySchema } } },
+      (request) => facade.changeMode(request.params.id, request.body.mode, "dashboard"),
     );
 
     // ----------------------------------------------------------- settings

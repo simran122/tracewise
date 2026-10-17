@@ -18,3 +18,7 @@ export const expectAccessible = async (container: Element): Promise<void> => {
   });
   expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" | ")}`)).toEqual([]);
 };
+
+/** The value a Select shows. Its trigger also holds every option label, hidden, to size itself to the longest. */
+export const selectedLabel = (combobox: HTMLElement): string =>
+  combobox.querySelector(".select-value .ellipsis")?.textContent ?? "";

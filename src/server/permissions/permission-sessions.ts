@@ -27,6 +27,13 @@ interface Entry {
 export class PermissionSessionRegistry {
   private readonly entries = new Map<string, Entry>();
 
+  /** `/mode`: every session of the run judges its next prompt in the new mode. */
+  setMode(runId: string, mode: RunMode): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.context.runId === runId) this.entries.set(key, { ...entry, context: { ...entry.context, mode } });
+    }
+  }
+
   register(context: SessionPermissionContext): string {
     const token = randomBytes(32).toString("hex");
     this.entries.set(token.slice(0, 16), { token: Buffer.from(token), context });

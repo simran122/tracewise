@@ -1,8 +1,11 @@
-import { type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { TEST_USER } from "../support/auth.js";
 import { sampleShopProject } from "../support/sample-shop-run.js";
+
+/** The value a Select shows (its trigger also holds every option label, hidden, to size itself). */
+const shownIn = (combobox: Locator): Locator => combobox.locator(".select-value .ellipsis");
 import { sampleRca } from "../support/samples.js";
 
 const AXE = fileURLToPath(import.meta.resolve("axe-core/axe.min.js"));
@@ -19,7 +22,7 @@ const signIn = async (page: Page): Promise<void> => {
 const startRun = async (page: Page, problem: string): Promise<void> => {
   await page.getByRole("button", { name: "New run" }).first().click();
   const dialog = page.getByRole("dialog", { name: "New run" });
-  await expect(dialog.getByRole("combobox", { name: "Project" })).toHaveText(/Sample Shop/);
+  await expect(shownIn(dialog.getByRole("combobox", { name: "Project" }))).toHaveText(/Sample Shop/);
   await dialog.getByLabel("Problem").fill(problem);
   await dialog.getByRole("button", { name: "Start run" }).click();
   await expect(page).toHaveURL(/\/runs\/[^/?]+\?tab=conversation/);
@@ -211,7 +214,7 @@ test("one SSH key for every server: import it once, new servers pick it, it can'
   await panel.getByRole("button", { name: "Add SSH key" }).click();
   const dialog = page.getByRole("dialog", { name: "Add SSH key" });
   // From ~/.ssh is the default; the app found the key file itself.
-  await expect(dialog.getByRole("combobox", { name: "Key file" })).toHaveText(/~\/\.ssh\/id_e2e/);
+  await expect(shownIn(dialog.getByRole("combobox", { name: "Key file" }))).toHaveText(/~\/\.ssh\/id_e2e/);
   await dialog.getByLabel("Name").fill("Work key");
   await dialog.getByRole("button", { name: "Save key" }).click();
   await expect(dialog).toBeHidden();
@@ -224,7 +227,7 @@ test("one SSH key for every server: import it once, new servers pick it, it can'
   const add = page.getByRole("dialog", { name: "Add data source" });
   await add.getByRole("combobox").first().click();
   await page.getByRole("option", { name: /Server/ }).click();
-  await expect(add.getByRole("combobox", { name: "SSH key" })).toHaveText(/Work key \(default\)/);
+  await expect(shownIn(add.getByRole("combobox", { name: "SSH key" }))).toHaveText(/Work key \(default\)/);
   await expect(add.getByLabel("Private key")).toHaveCount(0); // nothing to paste
   await add.getByLabel("Name").fill("Web box");
   await add.getByLabel("Host or IP").fill("10.0.0.5");
@@ -252,7 +255,7 @@ test("a key can be saved right from the server dialog and is picked at once", as
   await keyDialog.getByLabel("Name").fill("Deploy key");
   await keyDialog.getByRole("button", { name: "Save key" }).click();
   await expect(keyDialog).toBeHidden();
-  await expect(add.getByRole("combobox", { name: "SSH key" })).toHaveText(/Deploy key/);
+  await expect(shownIn(add.getByRole("combobox", { name: "SSH key" }))).toHaveText(/Deploy key/);
   await expect(add.getByLabel("Private key")).toHaveCount(0);
   await add.getByRole("button", { name: "Cancel" }).click();
 });
@@ -293,7 +296,7 @@ test.describe("accessibility", () => {
           environment: "local",
           problem: `Axe check (${theme})`,
           sandbox: false,
-          mode: "investigate",
+          mode: "manual",
         },
       });
       const { id } = z.object({ id: z.string() }).parse(await created.json());
@@ -316,6 +319,15 @@ test.describe("accessibility", () => {
         const violations = z.array(z.string()).parse(await page.evaluate(AXE_RUN));
         expect(violations, `${theme} ${path}`).toEqual([]);
       }
+      // Free the project's repos: only one run may work in them at a time.
+      await page.request.post(`/api/runs/${id}/stop`);
+      await expect
+        .poll(
+          async () =>
+            z.object({ status: z.string() }).parse(await (await page.request.get(`/api/runs/${id}`)).json())
+              .status,
+        )
+        .toBe("stopped");
     });
   }
 });

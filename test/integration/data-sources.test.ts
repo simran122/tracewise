@@ -237,7 +237,7 @@ describe("data sources", () => {
         environment: "local",
         problem: "Cart crashes",
         sandbox: false,
-        mode: "investigate",
+        mode: "manual",
       },
     });
     for (let i = 0; i < 100 && launcher.launched.length === 0; i++)

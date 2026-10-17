@@ -1,6 +1,5 @@
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { RunMode } from "../../shared/constants.js";
 import { CommandAnalyzer } from "./command-analyzer.js";
 import { READ_VERBS, isBrowserInteraction } from "./guard-handlers.js";
 import {
@@ -186,50 +185,13 @@ export class ReadOnlyAllowlistHandler extends PermissionHandler {
   }
 }
 
-/** Strategy: what a run's mode does with an action that is neither read-only nor blocked. */
-export interface PermissionModeStrategy {
-  decide(request: PermissionRequest): Verdict;
-}
-
 const EDIT_TOOLS = new Set(["Edit", "Write", "NotebookEdit", "MultiEdit"]);
 
-class InvestigateStrategy implements PermissionModeStrategy {
-  decide(request: PermissionRequest): Verdict {
-    return EDIT_TOOLS.has(request.toolName)
-      ? deny("This run is investigation-only: describe the fix and include a diff instead of editing.")
-      : ask(`${request.toolName} is outside the read-only list.`);
-  }
-}
-
-class ApproveEachStrategy implements PermissionModeStrategy {
-  decide(request: PermissionRequest): Verdict {
-    return ask(
-      EDIT_TOOLS.has(request.toolName)
-        ? "Edit a file in the repo."
-        : `${request.toolName} is outside the read-only list.`,
-    );
-  }
-}
-
-/** Repo edits are accepted automatically (paths were already scoped); everything else still asks. */
-class AutoEditsStrategy implements PermissionModeStrategy {
-  decide(request: PermissionRequest): Verdict {
-    return EDIT_TOOLS.has(request.toolName)
-      ? allow()
-      : ask(`${request.toolName} is outside the read-only list.`);
-  }
-}
-
-export const MODE_STRATEGIES: ReadonlyMap<RunMode, PermissionModeStrategy> = new Map<
-  RunMode,
-  PermissionModeStrategy
->([
-  ["investigate", new InvestigateStrategy()],
-  ["approve", new ApproveEachStrategy()],
-  ["autoEdits", new AutoEditsStrategy()],
-]);
-
-/** 11. Delegates to the run's mode strategy. Browser interaction outside production asks (dev, staging) or runs (local). */
+/**
+ * 11. Whatever is left is a question for you: browser interaction runs on local and asks on dev and staging; repo
+ * edits and other actions ask. In Auto mode the gate answers these questions itself (PLAN §9.6); denials above
+ * never reach here.
+ */
 export class ModePolicyHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (isBrowserInteraction(request)) {
@@ -237,7 +199,10 @@ export class ModePolicyHandler extends PermissionHandler {
         ? allow()
         : ask("Interact with the page (click, type, or run script).");
     }
-    const strategy = MODE_STRATEGIES.get(request.mode);
-    return strategy ? strategy.decide(request) : deny(`Unknown run mode ${request.mode}.`);
+    return ask(
+      EDIT_TOOLS.has(request.toolName)
+        ? "Edit a file in the repo."
+        : `${request.toolName} is outside the read-only list.`,
+    );
   }
 }

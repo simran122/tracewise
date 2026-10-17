@@ -18,21 +18,11 @@ import { Button } from "../../shared/ui/Button.js";
 import { Dialog } from "../../shared/ui/Dialog.js";
 import { FieldFrame, TextArea } from "../../shared/ui/Field.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
+import { MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
 import { Select } from "../../shared/ui/Select.js";
 
 const AUTO = "auto";
 
-const MODE_LABELS: Readonly<Record<(typeof RUN_MODES)[number], string>> = {
-  investigate: "Investigate",
-  approve: "Ask first",
-  autoEdits: "Auto edits",
-};
-
-const MODE_HELP: Readonly<Record<(typeof RUN_MODES)[number], string>> = {
-  investigate: "Read-only: agents look, never change anything.",
-  approve: "Anything outside the read-only list waits for your Approve.",
-  autoEdits: "Edits inside the repo are accepted; commands still ask.",
-};
 
 interface NewRunFormProps {
   readonly projects: readonly ProjectDto[];
@@ -57,7 +47,7 @@ const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFor
   });
   const { errors } = useFormState({ control: form.control });
   const projectId = useWatch({ control: form.control, name: "projectId" });
-  const mode = useWatch({ control: form.control, name: "mode" }) ?? "approve";
+  const mode = useWatch({ control: form.control, name: "mode" }) ?? "manual";
   const project = projects.find((p) => p.id === projectId);
   const environments = project?.environments.map((env) => env.kind) ?? ENVIRONMENT_KINDS;
 
@@ -135,7 +125,7 @@ const NewRunForm = ({ projects, settings, initialProjectId, problem }: NewRunFor
                 <SegmentedControl
                   label={{ labelledBy: labelId }}
                   options={RUN_MODES.map((m) => ({ value: m, label: MODE_LABELS[m] }))}
-                  value={field.value ?? "approve"}
+                  value={field.value ?? "manual"}
                   onChange={field.onChange}
                 />
               )}

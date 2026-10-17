@@ -110,7 +110,7 @@ describe("RunStore", () => {
     store.save(run);
 
     const detail = store.get("run-1");
-    expect(detail).toMatchObject({ status: "succeeded", mode: "approve", sandbox: false });
+    expect(detail).toMatchObject({ status: "succeeded", mode: "manual", sandbox: false });
     expect(detail?.title).toBe(sampleRca().title);
     expect(detail?.triage?.assignments).toHaveLength(2);
     expect(detail?.investigations[0]).toMatchObject({ repoId: "shop-web", status: "completed" });
@@ -170,7 +170,8 @@ describe("SettingsStore", () => {
     const { db } = setup();
     const defaults = {
       defaultModel: "opus",
-      defaultMode: "approve",
+      defaultMode: "manual",
+      effort: null,
       sandboxByDefault: false,
       timeZone: "UTC",
       browser: "chrome",
@@ -185,7 +186,7 @@ describe("SettingsStore", () => {
     db.run("UPDATE settings SET value_json = :v WHERE key = 'app'", {
       v: JSON.stringify({
         defaultModel: "sonnet",
-        defaultMode: "approve",
+        defaultMode: "manual",
         sandboxByDefault: true,
         timeZone: "UTC",
       }),

@@ -3,7 +3,7 @@ import { Setting } from "./Setting.js";
 import { SshKeysPanel } from "./SshKeysPanel.js";
 import { useNote } from "../../shared/ui/InlineNote.js";
 import { AccountPanel } from "./AccountPanel.js";
-import { RUN_MODES } from "../../../shared/constants.js";
+import { EFFORT_LEVELS, RUN_MODES } from "../../../shared/constants.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
 import { errorText } from "../../shared/api/http.js";
 import { useSaveSettings, useSettings } from "../../shared/api/queries.js";
@@ -14,12 +14,15 @@ import { PageHeader, Panel } from "../../shared/ui/Panel.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
 import { Select, type SelectOption } from "../../shared/ui/Select.js";
 import { Switch } from "../../shared/ui/Switch.js";
+import type { EffortLevel } from "../../../shared/constants.js";
+import { DEFAULT_EFFORT, EFFORT_LABELS, MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
 
-const MODE_LABELS: Readonly<Record<(typeof RUN_MODES)[number], string>> = {
-  investigate: "Investigate",
-  approve: "Ask first",
-  autoEdits: "Auto edits",
-};
+const EFFORT_OPTIONS: readonly SelectOption<string>[] = [
+  { value: DEFAULT_EFFORT, label: "Default" },
+  ...EFFORT_LEVELS.map((level) => ({ value: level, label: EFFORT_LABELS[level] })),
+];
+
+const isEffort = (value: string): value is EffortLevel => (EFFORT_LEVELS as readonly string[]).includes(value);
 
 const zoneOption = (zone: string): SelectOption<string> => ({
   value: zone,
@@ -86,7 +89,7 @@ export const SettingsPage = (): ReactElement => {
                 <Setting
                   title="Default mode"
                   note={noteFor("defaultMode")}
-                  help="Ask first: risky actions wait for your approval."
+                  help={MODE_HELP[settings.defaultMode]}
                 >
                   {(labelId) => (
                     <SegmentedControl
@@ -95,6 +98,22 @@ export const SettingsPage = (): ReactElement => {
                       value={settings.defaultMode}
                       onChange={(value) => {
                         update("defaultMode", value);
+                      }}
+                    />
+                  )}
+                </Setting>
+                <Setting
+                  title="Model effort"
+                  note={noteFor("effort")}
+                  help="Higher is slower and uses more of your plan limits."
+                >
+                  {() => (
+                    <Select
+                      label="Model effort"
+                      options={EFFORT_OPTIONS}
+                      value={settings.effort ?? DEFAULT_EFFORT}
+                      onChange={(value) => {
+                        update("effort", isEffort(value) ? value : null);
                       }}
                     />
                   )}

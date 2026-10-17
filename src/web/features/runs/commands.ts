@@ -6,6 +6,7 @@ export interface CommandActions {
   readonly openRca: () => void;
   readonly status: () => void;
   readonly sandbox: (answer: string) => void;
+  readonly mode: (mode: string) => void;
 }
 
 export interface ChatCommand {
@@ -23,6 +24,14 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     help: "Answer the sandbox question",
     run: (a: CommandActions, answer: string): void => {
       a.sandbox(answer);
+    },
+  },
+  {
+    name: "mode",
+    argument: "manual|auto",
+    help: "Ask before actions, or run them without asking",
+    run: (a: CommandActions, mode: string): void => {
+      a.mode(mode);
     },
   },
   {

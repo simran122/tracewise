@@ -3,7 +3,8 @@ import type { ApprovalOutcome, EventSource } from "../run/run-events.js";
 
 export type ApprovalKind = "tool" | "jiraComment" | "jiraTransition";
 export type ApprovalStatus = "pending" | ApprovalOutcome;
-export type DecisionChannel = "dashboard" | "slack" | "timeout" | "system";
+/** "auto": approved without asking because the run is in Auto mode. */
+export type DecisionChannel = "dashboard" | "slack" | "timeout" | "system" | "auto";
 
 export interface ApprovalSnapshot {
   readonly id: string;

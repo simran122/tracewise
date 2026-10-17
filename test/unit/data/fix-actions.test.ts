@@ -181,7 +181,7 @@ describe("fix actions: approval walls", () => {
     expect(ran).toEqual([]);
   });
 
-  it("never asks in production or in an investigation run, and refuses production even when granted", async () => {
+  it("never runs in production, in any mode, and refuses production even when granted", async () => {
     const { gate, tools, approvals } = setup();
     ran.length = 0;
     const production = await gate.verdict(
@@ -195,18 +195,30 @@ describe("fix actions: approval walls", () => {
       kind: "deny",
       message: "Blocked: production is read-only. Put this fix in the RCA for the user to apply.",
     });
-    const investigate = await gate.verdict(
-      permissionRequest(RESTART, { target: "shop-api" }, { mode: "investigate" }),
+    // Auto mode doesn't unlock production either: the chain denies before any question is asked.
+    const auto = await gate.verdict(
+      permissionRequest(
+        RESTART,
+        { target: "shop-api" },
+        { mode: "auto", environment: { kind: "production", allowsMachineFixes: false } },
+      ),
     );
-    expect(investigate.kind).toBe("deny");
-    // Auto-edits mode doesn't cover machine changes.
-    const autoEdits = await gate.verdict(permissionRequest(RESTART, { target: "shop-api" }, { mode: "autoEdits" }));
-    expect(autoEdits.kind).toBe("ask");
+    expect(auto.kind).toBe("deny");
 
     approvals.grant("run-1", RESTART, { target: "shop-api" }, { approvalId: "a1", via: "dashboard" });
     const result = await tools.call("restart", { target: "shop-api" }, { ...scope, environment: "production" });
     expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/^Production is read-only/) as unknown });
     expect(ran).toEqual([]);
+  });
+
+  it("runs a fix action in Auto mode without asking, recorded as approved by auto", async () => {
+    const { gate, tools, audit } = setup();
+    ran.length = 0;
+    const request = permissionRequest(RESTART, { target: "shop-api" }, { mode: "auto", environment: { kind: "staging" } });
+    expect((await gate.decide(request)).behavior).toBe("allow");
+    expect((await tools.call("restart", { target: "shop-api" }, scope)).isError).toBe(false);
+    expect(ran).toEqual([{ target: "shop-api" }]);
+    expect(audit[0]).toMatchObject({ actor: "auto", command: "fix:restart", outcome: "ok" });
   });
 
   it("denies a fix action whose arguments make no valid action, without asking", async () => {

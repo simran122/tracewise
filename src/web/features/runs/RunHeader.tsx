@@ -4,6 +4,7 @@ import type { RunDetail } from "../../../shared/schemas/api.js";
 import { useProjects, useStopRun } from "../../shared/api/queries.js";
 import { leadAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
+import { EFFORT_LABELS, MODE_LABELS } from "../../shared/lib/run-modes.js";
 import { PHASE_STEPS, RUN_STATUS, isLive, phaseIndex } from "../../shared/lib/status.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { Button } from "../../shared/ui/Button.js";
@@ -33,8 +34,8 @@ export const RunHeader = ({ run }: { readonly run: RunDetail }): ReactElement =>
             {project?.name ?? run.projectId}
           </Link>
           <Pill tone={ENV_TONE[run.environment]}>{run.environment}</Pill>
-          <Pill>{run.model}</Pill>
-          <Pill>{run.mode}</Pill>
+          <Pill>{run.effort ? `${run.model} · ${EFFORT_LABELS[run.effort]}` : run.model}</Pill>
+          <Pill tone={run.mode === "auto" ? "warn" : "neutral"}>{MODE_LABELS[run.mode]}</Pill>
           {run.sandbox ? <Pill tone="ok">sandbox</Pill> : null}
         </div>
       </div>

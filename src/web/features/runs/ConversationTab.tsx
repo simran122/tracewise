@@ -3,6 +3,7 @@ import { type CSSProperties, type ReactElement, useRef, useState } from "react";
 import type { RunDetail } from "../../../shared/schemas/api.js";
 import { errorText } from "../../shared/api/http.js";
 import {
+  useChangeMode,
   useChooseSandbox,
   useDecideApproval,
   useSendMessage,
@@ -11,6 +12,8 @@ import {
 } from "../../shared/api/queries.js";
 import { useRunEvents } from "../../shared/api/run-stream.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
+import { RUN_MODES } from "../../../shared/constants.js";
+import { MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
 import { RUN_STATUS } from "../../shared/lib/status.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { EmptyState } from "../../shared/ui/Panel.js";
@@ -49,6 +52,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const stop = useStopRun();
   const decide = useDecideApproval();
   const chooseSandbox = useChooseSandbox(run.id);
+  const changeMode = useChangeMode(run.id);
   const navigate = useNavigate();
   const [lane, setLane] = useState(ALL_LANES);
   const chatArea = useRef<HTMLDivElement>(null);
@@ -111,6 +115,19 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
         return;
       }
       chooseSandbox.mutate(enabled, { onError: fail });
+    },
+    mode: (answer) => {
+      const mode = RUN_MODES.find((m) => m === answer.toLowerCase());
+      if (!mode) {
+        say("Use /mode manual or /mode auto.", "err");
+        return;
+      }
+      changeMode.mutate(mode, {
+        onSuccess: () => {
+          say(`${MODE_LABELS[mode]} mode: ${MODE_HELP[mode]}`);
+        },
+        onError: fail,
+      });
     },
     status: () => {
       const count = run.investigations.length;

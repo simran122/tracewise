@@ -17,6 +17,13 @@ describe("ClaudeCommandBuilder", () => {
     expect(valueAfter(spec.args, "--permission-prompts")).toBe("none");
     expect(spec.args).toContain("--strict-mcp-config");
     expect(spec.args).toContain("--no-chrome");
+    // No effort chosen: the CLI's default.
+    expect(spec.args).not.toContain("--effort");
+  });
+
+  it("passes the run's model effort", () => {
+    const spec = new ClaudeCommandBuilder("/repo", "p", "opus").effort("xhigh").build("claude", {});
+    expect(valueAfter(spec.args, "--effort")).toBe("xhigh");
   });
 
   it("strips billing overrides so runs always use the subscription login", () => {

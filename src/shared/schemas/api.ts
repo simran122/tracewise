@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { ENVIRONMENT_KINDS, RUN_MODES, RUN_PHASES, SPECIALIST_NAMES, TRIGGER_KINDS } from "../constants.js";
+import {
+  EFFORT_LEVELS,
+  ENVIRONMENT_KINDS,
+  RUN_MODES,
+  RUN_PHASES,
+  SPECIALIST_NAMES,
+  TRIGGER_KINDS,
+} from "../constants.js";
 import { runBriefSchema } from "./brief.js";
 import { runStatusSchema } from "./events.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "./rca.js";
@@ -16,12 +23,16 @@ export const startRunRequestSchema = z.strictObject({
   pinnedSpecialist: z.enum(SPECIALIST_NAMES).optional(),
 });
 
+/** `/mode manual|auto` on a run (PLAN §9.6). */
+export const changeModeRequestSchema = z.strictObject({ mode: z.enum(RUN_MODES) });
+
 export const runSummarySchema = z.strictObject({
   id: z.string(),
   projectId: z.string(),
   environment: z.enum(ENVIRONMENT_KINDS),
   mode: z.enum(RUN_MODES),
   model: z.string(),
+  effort: z.enum(EFFORT_LEVELS).nullable(),
   problem: z.string(),
   status: runStatusSchema,
   trigger: z.enum(TRIGGER_KINDS),
@@ -71,7 +82,7 @@ export const approvalDtoSchema = z.strictObject({
   input: z.record(z.string(), z.unknown()),
   reason: z.string(),
   status: z.enum(["pending", "approved", "denied", "expired"]),
-  decidedVia: z.enum(["dashboard", "slack", "timeout", "system"]).nullable(),
+  decidedVia: z.enum(["dashboard", "slack", "timeout", "system", "auto"]).nullable(),
   note: z.string().nullable(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),

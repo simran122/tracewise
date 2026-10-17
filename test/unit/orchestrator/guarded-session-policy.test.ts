@@ -63,7 +63,7 @@ describe("GuardedSessionPolicy", () => {
       runId: "run-1",
       projectId: "sample-shop",
       source: { phase: "triage" },
-      mode: "approve",
+      mode: "manual",
     });
     expect(registry.resolve("forged-token")).toBeNull();
 

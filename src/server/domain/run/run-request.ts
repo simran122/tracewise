@@ -1,4 +1,10 @@
-import type { EnvironmentKind, RunMode, SpecialistName, TriggerKind } from "../../../shared/constants.js";
+import type {
+  EffortLevel,
+  EnvironmentKind,
+  RunMode,
+  SpecialistName,
+  TriggerKind,
+} from "../../../shared/constants.js";
 import { ValidationError } from "../../core/errors.js";
 import type { Project } from "../project/project.js";
 
@@ -20,8 +26,10 @@ export interface RunRequest {
   readonly sandbox: boolean;
   /** Ask "Run with Claude Code's sandbox?" in the chat before triage; `sandbox` holds the pre-selected answer until then. */
   readonly askSandbox: boolean;
-  /** investigate (read-only), approve (each action outside the read-only list asks), autoEdits (repo edits auto-accepted). */
+  /** manual (each action outside the read-only list asks) or auto (they run without asking). */
   readonly mode: RunMode;
+  /** `--effort` for every session of the run; null: the CLI's default. */
+  readonly effort: EffortLevel | null;
   /** When set, triage is still run but this specialist investigates the primary repo. */
   readonly pinnedSpecialist?: SpecialistName;
 }
@@ -37,7 +45,8 @@ export class RunRequestBuilder {
   private model?: string;
   private sandbox = false;
   private askSandbox = false;
-  private mode: RunMode = "approve";
+  private mode: RunMode = "manual";
+  private effort: EffortLevel | null = null;
   private pinnedSpecialist?: SpecialistName;
 
   forProject(project: Project): this {
@@ -81,6 +90,11 @@ export class RunRequestBuilder {
     return this;
   }
 
+  withEffort(effort: EffortLevel | null): this {
+    this.effort = effort;
+    return this;
+  }
+
   pinSpecialist(specialist: SpecialistName): this {
     this.pinnedSpecialist = specialist;
     return this;
@@ -103,6 +117,7 @@ export class RunRequestBuilder {
       sandbox: this.sandbox,
       askSandbox: this.askSandbox,
       mode: this.mode,
+      effort: this.effort,
       ...(this.pinnedSpecialist ? { pinnedSpecialist: this.pinnedSpecialist } : {}),
     };
   }

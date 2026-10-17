@@ -229,7 +229,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const approvals = new ApprovalBroker(approvalStore, events, ids, clock, config.approvalTimeoutMs);
   const settings = new SettingsStore(database, {
     defaultModel: config.defaultModel === "sonnet" ? "sonnet" : "opus",
-    defaultMode: "approve",
+    defaultMode: "manual",
+    effort: null,
     sandboxByDefault: false,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     browser: "chrome",

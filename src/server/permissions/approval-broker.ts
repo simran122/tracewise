@@ -59,35 +59,31 @@ export class ApprovalBroker {
   ) {}
 
   request(input: ApprovalRequestInput): Promise<Resolution> {
-    const approval = new Approval(
-      this.ids.next(),
-      input.runId,
-      input.kind,
-      input.source,
-      input.toolName,
-      input.input,
-      input.reason,
-      this.clock.now(),
-    );
-    this.store.save(approval.snapshot());
+    const approval = this.create(input);
     return new Promise<Resolution>((resolve) => {
       const timer = setTimeout(() => {
         this.settle(approval.id, "expired", "timeout", "No decision before the approval timed out.");
       }, this.timeoutMs);
       timer.unref();
       this.pending.set(approval.id, { approval, resolve, timer });
-      this.events.publish(
-        new ApprovalRequested(
-          input.runId,
-          this.clock.now(),
-          input.source,
-          approval.id,
-          input.toolName,
-          input.input,
-          input.reason,
-        ),
-      );
+      this.publishRequested(approval, input);
     });
+  }
+
+  /**
+   * Auto mode: the approval is created and approved at once, so it still shows in the run and the Approvals page
+   * (decided via "auto"). It is never pending, so the run doesn't pause for it.
+   */
+  approveAutomatically(input: ApprovalRequestInput): Resolution {
+    const approval = this.create(input);
+    const note = "Approved automatically (Auto mode).";
+    this.publishRequested(approval, input);
+    approval.decide("approved", "auto", note, this.clock.now());
+    this.store.save(approval.snapshot());
+    this.events.publish(
+      new ApprovalResolved(input.runId, this.clock.now(), input.source, approval.id, "approved", note),
+    );
+    return { approvalId: approval.id, outcome: "approved", note, via: "auto" };
   }
 
   decide(approvalId: string, approve: boolean, via: DecisionChannel, note: string | null): ApprovalSnapshot {
@@ -107,6 +103,35 @@ export class ApprovalBroker {
 
   pendingCount(runId: string): number {
     return [...this.pending.values()].filter((entry) => entry.approval.runId === runId).length;
+  }
+
+  private create(input: ApprovalRequestInput): Approval {
+    const approval = new Approval(
+      this.ids.next(),
+      input.runId,
+      input.kind,
+      input.source,
+      input.toolName,
+      input.input,
+      input.reason,
+      this.clock.now(),
+    );
+    this.store.save(approval.snapshot());
+    return approval;
+  }
+
+  private publishRequested(approval: Approval, input: ApprovalRequestInput): void {
+    this.events.publish(
+      new ApprovalRequested(
+        input.runId,
+        this.clock.now(),
+        input.source,
+        approval.id,
+        input.toolName,
+        input.input,
+        input.reason,
+      ),
+    );
   }
 
   private settle(

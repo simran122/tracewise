@@ -133,8 +133,8 @@ export class JiraWriteBlockHandler extends PermissionHandler {
 }
 
 /**
- * 4. Fix actions change a machine: never in production or in investigation runs. Everywhere else each one asks,
- * in every mode, showing the exact command and how to undo it.
+ * 4. Fix actions change a machine: never in production. Everywhere else each one asks, showing the exact command
+ * and how to undo it (Auto mode approves it without asking).
  */
 export class FixActionHandler extends PermissionHandler {
   constructor(private readonly fixes: FixActionCatalog) {
@@ -145,9 +145,6 @@ export class FixActionHandler extends PermissionHandler {
     if (!this.fixes.isFixAction(request.toolName)) return null;
     if (!request.environment.allowsMachineFixes) {
       return deny(`Blocked: ${request.environment.kind} is read-only. Put this fix in the RCA for the user to apply.`);
-    }
-    if (request.mode === "investigate") {
-      return deny("This run is investigation-only: put this fix in the RCA instead of running it.");
     }
     try {
       return ask(previewText(this.fixes.preview(request.toolName, request.input)));

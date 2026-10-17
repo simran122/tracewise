@@ -24,9 +24,16 @@ export type RunPhase = (typeof RUN_PHASES)[number];
 export const ENVIRONMENT_KINDS = ["local", "dev", "staging", "production"] as const;
 export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number];
 
-/** investigate: read-only · approve: everything outside the read-only list asks · autoEdits: repo edits auto-accepted. */
-export const RUN_MODES = ["investigate", "approve", "autoEdits"] as const;
+/**
+ * manual: everything outside the read-only list asks you · auto: those run without asking (PLAN §9.6).
+ * Hard blocks (production writes, secrets, Jira writes, destructive commands) are denied in both.
+ */
+export const RUN_MODES = ["manual", "auto"] as const;
 export type RunMode = (typeof RUN_MODES)[number];
+
+/** `claude --effort` levels (PLAN §9.7). No level: the CLI's own default. */
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 export const CONFIDENCE_LEVELS = ["high", "medium", "low"] as const;
 export type ConfidenceLevel = (typeof CONFIDENCE_LEVELS)[number];

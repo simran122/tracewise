@@ -1,3 +1,4 @@
+import type { RunMode } from "../../../shared/constants.js";
 import type { RunBriefDto } from "../../../shared/schemas/brief.js";
 import type { RcaReport, TriagePlan } from "../../../shared/schemas/rca.js";
 import { NotFoundError, ValidationError } from "../../core/errors.js";
@@ -135,6 +136,11 @@ export class Run {
       throw new ValidationError(`Run ${this.id} isn't waiting for a sandbox choice (it is ${this.status})`);
     }
     this.requestValue = { ...this.requestValue, sandbox: enabled, askSandbox: false };
+  }
+
+  /** Manual ↔ Auto, any time (`/mode`): the next permission prompt follows it. */
+  changeMode(mode: RunMode): void {
+    this.requestValue = { ...this.requestValue, mode };
   }
 
   startTriage(): void {

@@ -1,4 +1,5 @@
 import type { AgentDefinition } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel } from "../../shared/constants.js";
 import { ValidationError } from "../core/errors.js";
 import type { ProcessSpec } from "../core/process.js";
 
@@ -10,6 +11,8 @@ export interface SessionSpec {
   readonly cwd: string;
   readonly prompt: string;
   readonly model: string;
+  /** `--effort`; null leaves it to the CLI. */
+  readonly effort: EffortLevel | null;
   readonly agent: string | null;
   readonly agents: Readonly<Record<string, AgentDefinition>>;
   readonly appendSystemPrompt: string | null;
@@ -54,6 +57,7 @@ export class ClaudeCommandBuilder {
       cwd,
       prompt,
       model,
+      effort: null,
       agent: null,
       agents: {},
       appendSystemPrompt: null,
@@ -144,6 +148,10 @@ export class ClaudeCommandBuilder {
     return this.with({ sandbox: enabled });
   }
 
+  effort(level: EffortLevel | null): this {
+    return this.with({ effort: level });
+  }
+
   resume(sessionId: string): this {
     return this.with({ resumeSessionId: sessionId });
   }
@@ -178,6 +186,7 @@ export class ClaudeCommandBuilder {
     this.validate();
     const spec = this.withStructuredOutputTool(this.spec);
     const args: string[] = ["-p", "--output-format", "stream-json", "--verbose", "--model", spec.model];
+    if (spec.effort) args.push("--effort", spec.effort);
     const push = (flag: string, ...values: readonly string[]): void => {
       args.push(flag, ...values);
     };

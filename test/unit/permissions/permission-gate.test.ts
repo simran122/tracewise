@@ -89,7 +89,7 @@ describe("PermissionGate chain: always denied", () => {
     ["reading outside the repos", permissionRequest("Read", { file_path: "/etc/hosts" })],
     [
       "writing outside the repos",
-      permissionRequest("Write", { file_path: "/tmp/x.js", content: "" }, { mode: "autoEdits" }),
+      permissionRequest("Write", { file_path: "/tmp/x.js", content: "" }, { mode: "auto" }),
     ],
     ["rm -rf", bash("rm -rf node_modules")],
     ["force push", bash("git push --force origin main")],
@@ -117,10 +117,6 @@ describe("PermissionGate chain: always denied", () => {
       permissionRequest("WebSearch", { query: "timeout connecting to 10.0.4.12" }),
     ],
     ["fetching plain http", permissionRequest("WebFetch", { url: "http://github.com/x" })],
-    [
-      "editing in investigate mode",
-      permissionRequest("Edit", { file_path: `${REPO}/src/a.ts` }, { mode: "investigate" }),
-    ],
   ])("denies %s", async (_label, request) => {
     expect(await verdictOf(request)).toBe("deny");
   });
@@ -163,10 +159,6 @@ describe("PermissionGate chain: allowed without asking", () => {
       "a Jira read tool",
       permissionRequest("mcp__plugin_atlassian_atlassian__getJiraIssue", { issueKey: "SHOP-1" }),
     ],
-    [
-      "repo edits in autoEdits mode",
-      permissionRequest("Edit", { file_path: `${REPO}/src/api/quote.js` }, { mode: "autoEdits" }),
-    ],
   ])("allows %s", async (_label, request) => {
     expect(await verdictOf(request)).toBe("allow");
   });
@@ -178,7 +170,7 @@ describe("PermissionGate chain: asks the user", () => {
     ["running tests", bash("npm test")],
     ["a command with output redirection", bash("ls > files.txt")],
     ["dynamic execution", bash("echo $(ls)")],
-    ["an edit in approve mode", permissionRequest("Edit", { file_path: `${REPO}/src/a.ts` })],
+    ["an edit", permissionRequest("Edit", { file_path: `${REPO}/src/a.ts` })],
     ["docs on an untrusted domain", permissionRequest("WebFetch", { url: "https://some-blog.example/post" })],
     [
       "clicking in staging",
@@ -206,5 +198,50 @@ describe("PermissionGate.decide", () => {
     });
     const denied = await subject.decide(bash("ssh host"));
     expect(denied.behavior).toBe("deny");
+  });
+});
+
+describe("PermissionGate.decide in Auto mode", () => {
+  const auto = (request: PermissionRequest): PermissionRequest => ({ ...request, mode: "auto" });
+
+  it("answers questions itself, on the record, without pausing the run", async () => {
+    const store = new MemoryApprovalStore();
+    const broker = new ApprovalBroker(store, new EventBus<RunEvent>(silentLogger()), new SequentialIds(), new FixedClock(), 60_000);
+    const subject = new PermissionGate(broker, NO_FIXES);
+
+    expect(await subject.decide(auto(bash("npm test")))).toEqual({
+      behavior: "allow",
+      updatedInput: { command: "npm test" },
+    });
+    expect(broker.pendingCount("run-1")).toBe(0);
+    expect(store.list({})).toEqual([
+      expect.objectContaining({
+        toolName: "Bash",
+        status: "approved",
+        decidedVia: "auto",
+        reason: "Bash is outside the read-only list.",
+      }),
+    ]);
+  });
+
+  it.each([
+    ["secrets", bash("cat ~/.ssh/id_rsa")],
+    ["ssh from the Mac", bash("ssh host")],
+    ["destructive commands", bash("rm -rf node_modules")],
+    ["Jira writes", permissionRequest("mcp__plugin_atlassian_atlassian__addCommentToJiraIssue", { issueKey: "S-1" })],
+    [
+      "browser interaction in production",
+      permissionRequest(
+        "mcp__claude-in-chrome__computer",
+        { action: "left_click" },
+        { environment: { kind: "production", browserInteraction: "deny" } },
+      ),
+    ],
+    ["files outside the repos", permissionRequest("Write", { file_path: "/tmp/x.js", content: "" })],
+  ])("still denies %s", async (_label, request) => {
+    const store = new MemoryApprovalStore();
+    const broker = new ApprovalBroker(store, new EventBus<RunEvent>(silentLogger()), new SequentialIds(), new FixedClock(), 60_000);
+    expect((await new PermissionGate(broker, NO_FIXES).decide(auto(request))).behavior).toBe("deny");
+    expect(store.list({})).toEqual([]);
   });
 });

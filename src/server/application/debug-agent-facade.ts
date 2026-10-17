@@ -14,7 +14,9 @@ import type { ProjectDto } from "../../shared/schemas/project.js";
 import type { AppSettings } from "../../shared/schemas/settings.js";
 import { NotFoundError, ValidationError, ConflictError } from "../core/errors.js";
 import type { DecisionChannel } from "../domain/approval/approval.js";
+import type { RunMode } from "../../shared/constants.js";
 import { RunRequestBuilder } from "../domain/run/run-request.js";
+import type { Run } from "../domain/run/run.js";
 import type { PermissionGate, PromptToolDecision } from "../permissions/permission-gate.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import type { ApprovalBroker } from "../permissions/approval-broker.js";
@@ -33,6 +35,7 @@ import {
   SaveProjectCommand,
   SaveSettingsCommand,
   SendChatMessageCommand,
+  ChangeModeCommand,
   ChooseSandboxCommand,
   StartRunCommand,
   StopRunCommand,
@@ -105,7 +108,8 @@ export class DebugAgentFacade {
       .triggeredBy({ kind: actor === "slack" ? "slack" : "dashboard" })
       .usingModel(input.model ?? defaults.defaultModel)
       .withSandbox(input.sandbox ?? defaults.sandboxByDefault)
-      .inMode(input.mode ?? defaults.defaultMode);
+      .inMode(input.mode ?? defaults.defaultMode)
+      .withEffort(defaults.effort);
     // No answer up front: the Lead asks in the run's chat before triage (PLAN §14).
     if (input.sandbox === undefined) builder.askingForSandbox();
     if (input.pinnedSpecialist) builder.pinSpecialist(input.pinnedSpecialist);
@@ -196,6 +200,20 @@ export class DebugAgentFacade {
     );
   }
 
+  /** `/mode manual|auto` on a live or finished run (a finished run's follow-up chat uses it too). */
+  async changeMode(runId: string, mode: RunMode, actor: Actor): Promise<RunSummary> {
+    await this.deps.commands.execute(
+      new ChangeModeCommand(runId, mode, () => {
+        const run = this.deps.runs.activeRun(runId)?.run ?? this.restore(runId);
+        run.changeMode(mode);
+        this.deps.runStore.save(run);
+        this.deps.sessions.setMode(runId, mode);
+      }),
+      actor,
+    );
+    return this.summary(runId);
+  }
+
   /** You → the run's Lead. Live runs answer from their running Lead; finished runs reopen the Lead's session. */
   async sendMessage(runId: string, text: string, actor: Actor): Promise<string> {
     const live = this.deps.runs.activeRun(runId);
@@ -207,11 +225,7 @@ export class DebugAgentFacade {
         actor,
       );
     }
-    const stored = this.getRun(runId);
-    const project = this.deps.projects.get(stored.projectId);
-    if (!project) throw new NotFoundError(`Project ${stored.projectId} no longer exists`);
-    const run = this.deps.runStore.restore(runId, project);
-    if (!run) throw new NotFoundError(`No run ${runId}`);
+    const run = this.restore(runId);
     try {
       return await this.deps.commands.execute(
         new SendChatMessageCommand(runId, text, () =>
@@ -236,9 +250,18 @@ export class DebugAgentFacade {
     return context ? this.deps.lead.messages(context) : [];
   }
 
+  private restore(runId: string): Run {
+    const stored = this.getRun(runId);
+    const project = this.deps.projects.get(stored.projectId);
+    if (!project) throw new NotFoundError(`Project ${stored.projectId} no longer exists`);
+    const run = this.deps.runStore.restore(runId, project);
+    if (!run) throw new NotFoundError(`No run ${runId}`);
+    return run;
+  }
+
   private summary(runId: string): RunSummary {
-    const { id, projectId, environment, mode, model, problem, status, trigger, title, createdAt, updatedAt } =
+    const { id, projectId, environment, mode, model, effort, problem, status, trigger, title, createdAt, updatedAt } =
       this.getRun(runId);
-    return { id, projectId, environment, mode, model, problem, status, trigger, title, createdAt, updatedAt };
+    return { id, projectId, environment, mode, model, effort, problem, status, trigger, title, createdAt, updatedAt };
   }
 }

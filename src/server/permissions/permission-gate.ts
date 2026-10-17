@@ -30,8 +30,8 @@ export interface FixActionGate {
 }
 
 /**
- * Proxy in front of tool execution: every permission prompt from a session passes the chain;
- * "ask" verdicts become approvals the user decides in the dashboard or Slack.
+ * Proxy in front of tool execution: every permission prompt from a session passes the chain; "ask" verdicts
+ * become approvals the user decides in the dashboard or Slack, or, in Auto mode, approvals recorded as automatic.
  */
 export class PermissionGate {
   private readonly chain: PermissionHandler;
@@ -70,14 +70,17 @@ export class PermissionGate {
     if (verdict.kind === "allow") return { behavior: "allow", updatedInput: request.input };
     if (verdict.kind === "deny") return { behavior: "deny", message: verdict.message };
 
-    const resolution = await this.approvals.request({
+    const approval = {
       runId: request.runId,
       kind: "tool",
       source: request.source,
       toolName: request.toolName,
       input: request.input,
       reason: verdict.reason,
-    });
+    } as const;
+    // Auto mode answers every question itself, on the record; Manual waits for you.
+    const resolution =
+      request.mode === "auto" ? this.approvals.approveAutomatically(approval) : await this.approvals.request(approval);
     if (resolution.outcome === "approved" && this.fixes.catalog.isFixAction(request.toolName)) {
       this.fixes.approvals.grant(request.runId, request.toolName, request.input, {
         approvalId: resolution.approvalId,

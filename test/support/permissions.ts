@@ -26,7 +26,7 @@ export const permissionRequest = (
   toolName,
   input,
   toolUseId: "toolu_1",
-  mode: options.mode ?? "approve",
+  mode: options.mode ?? "manual",
   environment: profile(options.environment),
   repoPaths: [REPO, "/repos/shop-api"],
   trustedDocDomains: ["github.com", "react.dev", "developer.mozilla.org"],

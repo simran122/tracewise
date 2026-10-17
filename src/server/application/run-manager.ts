@@ -132,26 +132,20 @@ export class RunManager implements Observer<RunEvent>, ActiveRunLookup {
     }
   }
 
-  /**
-   * Runs are independent teams, but two runs that may edit must not work in the same repo at once.
-   * Investigation-only runs can always run side by side.
-   */
+  /** Runs are independent teams, but two runs that may edit must not work in the same repo at once. */
   private assertNoConflictingWriter(request: RunRequest): void {
-    if (request.mode === "investigate") return;
     const paths = new Set(request.project.repos.map((repo) => repo.localPath));
     for (const { run } of this.active.values()) {
-      if (run.request.mode === "investigate") continue;
       const shared = run.request.project.repos.find((repo) => paths.has(repo.localPath));
       if (shared) {
-        throw new ValidationError(
-          `Run ${run.id} can already edit ${shared.id}. Wait for it to finish, stop it, or start this run in investigate mode.`,
-        );
+        throw new ValidationError(`Run ${run.id} can already edit ${shared.id}. Wait for it to finish, or stop it.`);
       }
     }
   }
 
   private suspendForApproval(run: Run): void {
-    if (run.isTerminal || run.status === "awaitingApproval") return;
+    // Auto mode's approvals are decided on the spot: nothing to wait for.
+    if (run.isTerminal || run.status === "awaitingApproval" || this.approvals.pendingCount(run.id) === 0) return;
     run.awaitApproval();
     this.events.publish(new RunStatusChanged(run.id, this.clock.now(), RUN_SOURCE, run.status));
   }

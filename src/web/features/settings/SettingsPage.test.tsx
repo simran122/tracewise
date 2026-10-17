@@ -4,16 +4,19 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
 import { server } from "../../test/msw.js";
-import { expectAccessible, renderWithQuery } from "../../test/render.js";
+import { expectAccessible, renderWithQuery, selectedLabel } from "../../test/render.js";
 import { SettingsPage } from "./SettingsPage.js";
 
 const SETTINGS: AppSettings = {
   defaultModel: "opus",
-  defaultMode: "approve",
+  defaultMode: "manual",
+  effort: null,
   sandboxByDefault: false,
   timeZone: "Asia/Kolkata",
   browser: "chrome",
 };
+
+const shown = (name: string): string => selectedLabel(screen.getByRole("combobox", { name }));
 
 describe("SettingsPage", () => {
   it("loads settings and saves a change immediately", async () => {
@@ -38,7 +41,7 @@ describe("SettingsPage", () => {
     const sonnet = await screen.findByRole("radio", { name: "Sonnet" });
     expect(screen.getByRole("radio", { name: "Opus" })).toHaveAttribute("aria-checked", "true");
     expect(await screen.findByText("Signed in as simran")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Time zone" })).toHaveTextContent("Asia/Kolkata");
+    expect(shown("Time zone")).toBe("Asia/Kolkata");
     await expectAccessible(container);
 
     await userEvent.click(sonnet);
@@ -48,6 +51,13 @@ describe("SettingsPage", () => {
     expect(screen.getAllByText("Saved")).toHaveLength(1);
     await userEvent.click(screen.getByRole("switch", { name: /sandbox/i }));
     await expect.poll(() => saved.length).toBe(2);
+
+    // Model effort: "Default" leaves it to the CLI; a level is saved as-is.
+    expect(shown("Model effort")).toBe("Default");
+    await userEvent.click(screen.getByRole("combobox", { name: "Model effort" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Extra high" }));
+    await expect.poll(() => saved.at(-1)).toMatchObject({ effort: "xhigh" });
+    await expect.poll(() => shown("Model effort")).toBe("Extra high");
   });
 
   it("shows a failed save under the setting's description, not squeezed beside its control", async () => {

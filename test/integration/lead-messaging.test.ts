@@ -138,7 +138,7 @@ const start = async (): Promise<ServerContainer> => {
 
 const startRun = async (
   container: ServerContainer,
-  mode = "approve",
+  mode = "manual",
 ): Promise<{ id: string; statusCode: number }> => {
   const response = await container.http.inject({
     method: "POST",
@@ -219,14 +219,13 @@ describe("way A: agents talk only to their own run's Lead", () => {
 });
 
 describe("runs are independent teams", () => {
-  it("refuses a second run that could edit the same repos, but allows an investigation-only run", async () => {
+  it("refuses a second run in the same repos while one is running, in either mode", async () => {
     const container = await start();
-    const first = await startRun(container, "approve");
+    const first = await startRun(container, "manual");
     expect(first.statusCode).toBe(201);
-    expect((await startRun(container, "autoEdits")).statusCode).toBe(400);
-    const readOnly = await startRun(container, "investigate");
-    expect(readOnly.statusCode).toBe(201);
+    expect((await startRun(container, "auto")).statusCode).toBe(400);
+    expect((await startRun(container, "manual")).statusCode).toBe(400);
+    expect((await startRun(container, "investigate")).statusCode).toBe(400);
     await container.runs.settled(first.id);
-    await container.runs.settled(readOnly.id);
   });
 });

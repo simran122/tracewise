@@ -20,6 +20,7 @@ import {
 } from "../../../shared/schemas/api.js";
 import { type ProjectDto, projectSchema } from "../../../shared/schemas/project.js";
 import { type AppSettings, appSettingsSchema } from "../../../shared/schemas/settings.js";
+import type { RunMode } from "../../../shared/constants.js";
 import { RUN_STATUS } from "../lib/status.js";
 import { request, requestVoid } from "./http.js";
 import { queryKeys } from "./keys.js";
@@ -122,6 +123,16 @@ export const useChooseSandbox = (runId: string): UseMutationResult<void, Error, 
   return useMutation({
     mutationFn: (enabled: boolean) =>
       requestVoid(`/api/runs/${encodeURIComponent(runId)}/sandbox`, { method: "POST", body: { enabled } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
+  });
+};
+
+/** `/mode manual|auto`: the run's next permission prompts follow it. */
+export const useChangeMode = (runId: string): UseMutationResult<RunSummary, Error, RunMode> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (mode: RunMode) =>
+      request(`/api/runs/${encodeURIComponent(runId)}/mode`, runSummarySchema, { method: "POST", body: { mode } }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
   });
 };
