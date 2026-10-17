@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -44,6 +44,27 @@ describe("GitRepoChanges", () => {
     expect(diff).toContain("+export const total = (a, b) => a + b; // mine");
     expect(diff).toContain("+test('adds', () => {});");
     expect(diff).not.toContain("notes.md");
+  });
+
+  it("keeps a repo inside a bigger git repo to its own folder, with paths relative to it", async () => {
+    // Like the sample shop inside Tracewise, or one app of a monorepo: the parent's other changes aren't this fix's.
+    const root = repo();
+    const web = join(root, "shop-web");
+    mkdirSync(web);
+    writeFileSync(join(web, "cart.js"), "export const price = null;\n");
+    execFileSync("git", ["-C", root, "add", "."]);
+    execFileSync("git", ["-C", root, "commit", "-q", "-m", "web"]);
+    const changes = new GitRepoChanges();
+
+    const baseline = await changes.snapshot(web);
+    writeFileSync(join(web, "cart.js"), "export const price = 0;\n");
+    writeFileSync(join(root, "quote.js"), "// someone else's change in the parent repo\n");
+    const { diff, filesChanged } = await changes.since(baseline);
+
+    expect(filesChanged).toEqual(["cart.js"]);
+    expect(diff).toContain("+export const price = 0;");
+    expect(diff).not.toContain("quote.js");
+    expect(diff).not.toContain("shop-web/");
   });
 
   it("reports no diff for a folder that isn't a git repository", async () => {

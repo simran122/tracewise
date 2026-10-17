@@ -54,8 +54,12 @@ export class GitRepoChanges implements RepoChanges {
   async since(baseline: RepoBaseline): Promise<RepoDiff> {
     const { cwd, commit } = baseline;
     if (!commit) return { diff: null, filesChanged: [] };
-    const tracked = await this.git(cwd, ["diff", commit]);
-    const trackedFiles = (await this.git(cwd, ["diff", "--name-only", commit])).split("\n").filter(Boolean);
+    // Only this repo's folder, with paths relative to it: a repo can live inside a bigger git repo (a monorepo, or
+    // the sample shop inside Tracewise), whose other changes are not this fix's.
+    const tracked = await this.git(cwd, ["diff", "--relative", commit, "--", "."]);
+    const trackedFiles = (await this.git(cwd, ["diff", "--relative", "--name-only", commit, "--", "."]))
+      .split("\n")
+      .filter(Boolean);
     const added = (await this.untracked(cwd))
       .filter((file) => !baseline.untracked.has(file))
       .slice(0, MAX_NEW_FILES);
