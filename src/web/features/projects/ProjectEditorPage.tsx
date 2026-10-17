@@ -1,3 +1,7 @@
+"use no memo";
+// React Hook Form's `register` and `reset` keep field state outside React: the compiler would memoize `register(…)`
+// so a field never re-registers after `reset` and shows stale or empty values (e.g. the saved Jira key).
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
 import { type ChangeEvent, type ReactElement, useEffect } from "react";

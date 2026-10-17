@@ -1,3 +1,5 @@
+import babel from "@rolldown/plugin-babel";
+import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -26,6 +28,8 @@ export default defineConfig({
         },
       },
       {
+        // Same compilation as the shipped build (React Compiler), so tests see what you see.
+        plugins: [react(), babel({ presets: [reactCompilerPreset()] })],
         test: {
           name: "web",
           include: ["src/web/**/*.test.tsx", "src/web/**/*.test.ts"],
