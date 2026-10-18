@@ -185,7 +185,11 @@ export class RunOrchestrator {
       hypotheses: [solo.rootCause.mechanism],
       evidenceWindow: {},
       initialEvidence: [],
-      likelyCause: { statement: solo.rootCause.mechanism, location: solo.rootCause.location, confidence: solo.confidence },
+      likelyCause: {
+        statement: solo.rootCause.mechanism.slice(0, 400),
+        location: solo.rootCause.location,
+        confidence: solo.confidence,
+      },
     };
     run.recordTriage(plan, result.sessionId);
     run.setBrief(RunBrief.fromTriage(plan, environmentProfile(project, request.environment)));
