@@ -51,6 +51,8 @@ export const Dialog = ({
       onClose={onClose}
       onCancel={(event) => {
         event.preventDefault();
+        // Esc in an open dropdown closes the dropdown (its own key handler), not the dialog around it.
+        if (ref.current?.querySelector('[role="listbox"]')) return;
         onClose();
       }}
     >

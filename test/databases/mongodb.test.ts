@@ -167,7 +167,6 @@ describe("MongoDB connector (real database)", () => {
         name: "x",
         config: source("staging").body,
         hostKey: null,
-        logTargets: [],
       },
       { connectionString: url },
       { environment: "staging" },

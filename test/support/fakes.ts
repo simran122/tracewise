@@ -105,3 +105,6 @@ export const NO_SSH_KEYS = {
   exists: (): boolean => false,
   secretsFor: (): Promise<null> => Promise.resolve(null),
 };
+
+/** No API addresses confirmed in chat yet. */
+export const NO_API_ADDRESSES = { addressOf: (): null => null };

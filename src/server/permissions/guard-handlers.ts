@@ -143,6 +143,25 @@ export class JiraWriteBlockHandler extends PermissionHandler {
 }
 
 /**
+ * 3b. Confirmations change Tracewise's own settings (where an API key may be sent): they ask you in every
+ * environment, with the exact value, and the gate never answers them itself (not even in Auto mode).
+ */
+export class ConfirmationHandler extends PermissionHandler {
+  constructor(private readonly catalog: FixActionCatalog) {
+    super();
+  }
+
+  protected evaluate(request: PermissionRequest): Verdict | null {
+    if (!this.catalog.isConfirmation(request.toolName)) return null;
+    try {
+      return ask(this.catalog.confirmation(request.toolName, request.input));
+    } catch (error: unknown) {
+      return deny(errorMessage(error));
+    }
+  }
+}
+
+/**
  * 4. Fix actions change a machine: never in production. Everywhere else each one asks, showing the exact command
  * and how to undo it (Auto mode approves it without asking).
  */

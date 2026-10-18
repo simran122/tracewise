@@ -9,7 +9,7 @@ import { type Brand, BrandMark } from "./BrandLogo.js";
 import { Icon } from "./Icon.js";
 import type { IconName } from "./icons.js";
 
-/** Official logos where Simple Icons has one; Coroot and servers get neutral line icons (no imitation logos). */
+/** Official logos where Simple Icons has one; Coroot, servers and APIs get neutral line icons (no imitation logos). */
 const LOGOS: Readonly<Record<DataSourceKind, Brand | IconName>> = {
   postgres: { title: siPostgresql.title, hex: siPostgresql.hex, url: postgresql },
   mongodb: { title: siMongodb.title, hex: siMongodb.hex, url: mongodb },
@@ -17,6 +17,7 @@ const LOGOS: Readonly<Record<DataSourceKind, Brand | IconName>> = {
   coroot: "activity",
   server: "server",
   kubernetes: { title: siKubernetes.title, hex: siKubernetes.hex, url: kubernetes },
+  api: "plug",
 };
 
 export const DataSourceLogo = ({

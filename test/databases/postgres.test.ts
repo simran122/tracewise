@@ -160,7 +160,6 @@ describe("PostgreSQL connector (real database)", () => {
         environment: "staging",
         id: "x",
         hostKey: null,
-        logTargets: [],
         name: "x",
         config: { kind: "postgres", settings: { maskPii: true, piiFields: [] } },
       },

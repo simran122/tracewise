@@ -6,7 +6,7 @@ import { type DataTool, DataToolService, dataSourcesListTool } from "../../../sr
 import { DataSourceStore } from "../../../src/server/persistence/data-source-store.js";
 import { Database } from "../../../src/server/persistence/database.js";
 import { FixApprovals } from "../../../src/server/data/fix-actions.js";
-import { FixedClock, NO_SSH_KEYS } from "../../support/fakes.js";
+import { FixedClock, NO_API_ADDRESSES, NO_SSH_KEYS } from "../../support/fakes.js";
 
 const NO_AUDIT = { record: () => undefined };
 
@@ -20,6 +20,7 @@ const setup = async () => {
     projects,
     new FixedClock(),
     NO_SSH_KEYS,
+    NO_API_ADDRESSES,
   );
   const orders = service.create("shop", "staging", {
     name: "Orders DB",
@@ -53,7 +54,12 @@ const scope = { runId: "r1", projectId: "shop", environment: "staging" } as cons
 
 describe("DataToolService", () => {
   it("lists only the run's environment's sources, by name", async () => {
-    const tools = new DataToolService([dataSourcesListTool], await setup(), new FixApprovals(new FixedClock()), NO_AUDIT);
+    const tools = new DataToolService(
+      [dataSourcesListTool],
+      await setup(),
+      new FixApprovals(new FixedClock()),
+      NO_AUDIT,
+    );
     const result = await tools.call("data_sources_list", {}, scope);
     expect(result.isError).toBe(false);
     expect(JSON.parse(result.text)).toEqual([{ name: "orders-db", kind: "PostgreSQL", label: "Orders DB" }]);
@@ -61,7 +67,12 @@ describe("DataToolService", () => {
   });
 
   it("scrubs secrets from results and errors, caps size, and validates input", async () => {
-    const tools = new DataToolService([leakyTool], await setup(), new FixApprovals(new FixedClock()), NO_AUDIT);
+    const tools = new DataToolService(
+      [leakyTool],
+      await setup(),
+      new FixApprovals(new FixedClock()),
+      NO_AUDIT,
+    );
     const ok = await tools.call("leaky", { fail: false }, scope);
     expect(ok.text).not.toContain("very-secret-pw");
     expect(ok.text).not.toContain("hunter2");

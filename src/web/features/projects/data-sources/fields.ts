@@ -1,4 +1,8 @@
-import type { DataSourceConfig, DataSourceKind } from "../../../../shared/schemas/data-source.js";
+import {
+  type DataSourceConfig,
+  type DataSourceKind,
+  knownProvider,
+} from "../../../../shared/schemas/data-source.js";
 
 export interface SettingFieldSpec {
   readonly key: string;
@@ -25,6 +29,7 @@ export const SETTING_FIELDS: Readonly<Record<DataSourceKind, readonly SettingFie
     { key: "context", label: "Context", placeholder: "Current context in the kubeconfig" },
     { key: "namespace", label: "Default namespace", placeholder: "default" },
   ],
+  api: [{ key: "provider", label: "Provider", placeholder: "e.g. Meta Marketing API" }],
 };
 
 /** One line under the name, so you can tell sources apart without opening them. Never shows secrets. */
@@ -37,6 +42,10 @@ const SUMMARIES: {
   coroot: (s) => `${new URL(s.url).host} · ${s.project}`,
   server: (s) => `${s.username}@${s.host}:${s.port}`,
   kubernetes: (s) => `${s.context || "current context"} · ${s.namespace}`,
+  api: (s) => {
+    const known = knownProvider(s.provider);
+    return known ? `${known.label} · ${new URL(known.baseUrl).host}` : s.provider;
+  },
 };
 
 export const summary = (config: DataSourceConfig): string =>

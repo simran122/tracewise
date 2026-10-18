@@ -1,7 +1,12 @@
 import { errorWithCause } from "../core/errors.js";
 import { z } from "zod";
 import type { EnvironmentKind } from "../../shared/constants.js";
-import { DATA_SOURCE_LABELS } from "../../shared/schemas/data-source.js";
+import {
+  DATA_SOURCE_LABELS,
+  type DataSourceConfig,
+  knownProvider,
+  providerLabel,
+} from "../../shared/schemas/data-source.js";
 import type { PastFixLookup } from "../memory/fix-memory.js";
 import type { DataSourceService } from "./data-source-service.js";
 import { Redactor } from "./redactor.js";
@@ -23,13 +28,21 @@ export interface DataToolContext extends DataToolScope {
   readonly secretsFor: (source: StoredDataSource) => Promise<Readonly<Record<string, string>>>;
 }
 
-/** One tool agents can call through `dbg-data` (Strategy; connectors add their own). Read-only unless it has a preview. */
+/**
+ * One tool agents can call through `dbg-data` (Strategy; connectors add their own). Read-only unless it has a
+ * preview (a fix action) or a confirm (a confirmation).
+ */
 export interface DataTool {
   readonly name: string;
   readonly description: string;
   readonly input: z.ZodType;
   /** Only fix actions have one: what the user approves (gets parsed arguments; throws when they make no action). */
   readonly preview?: (args: unknown) => FixPreview;
+  /**
+   * Only confirmations have one: they change Tracewise's own settings (e.g. where an API key may be sent), so they
+   * ask you every time, in every environment and mode. The question you answer (gets parsed arguments).
+   */
+  readonly confirm?: (args: unknown) => string;
   run(args: unknown, context: DataToolContext): Promise<string>;
 }
 
@@ -53,12 +66,31 @@ export interface DataToolResult {
   readonly isError: boolean;
 }
 
+/** What an agent needs to use an API source: which API it is and where its docs are (never its address or key). */
+const apiFacts = (config: DataSourceConfig): Record<string, string> => {
+  if (config.kind !== "api") return {};
+  const provider = providerLabel(config.settings);
+  const known = knownProvider(provider);
+  return {
+    provider,
+    start: `Call api_docs first: its confirmed address and notes from earlier runs. No notes? Read ${known?.docsUrl ?? `${provider}'s API docs (search the web)`}, then api_docs_save.`,
+    ...(known
+      ? { key: "Added for you." }
+      : {
+          address:
+            "If api_docs has none, find the base URL in the docs and call api_set_address: the user confirms it.",
+          key: "Pass key_as on api_get (how the docs say to send it) until it's saved with api_docs_save.",
+        }),
+  };
+};
+
 /** Lists this run's sources by name: agents address data by name, never by host or credentials. */
 export const dataSourcesListTool: DataTool = {
   name: "data_sources_list",
   description:
-    "Lists the data sources you may read in this run's environment (databases, Coroot, servers), by name and kind. " +
-    "Use the name with the other data tools. You never get hosts or credentials.",
+    "Lists the data sources you may read in this run's environment (databases, Coroot, servers, HTTP APIs), by name " +
+    "and kind; APIs also give their provider and docs link. Use the name with the other data tools. You never get " +
+    "hosts or credentials.",
   input: z.strictObject({}),
   run: (_args, context) =>
     Promise.resolve(
@@ -69,6 +101,7 @@ export const dataSourcesListTool: DataTool = {
               name: s.id,
               kind: DATA_SOURCE_LABELS[s.config.kind],
               label: s.name,
+              ...apiFacts(s.config),
             })),
             null,
             2,
@@ -98,9 +131,27 @@ export class DataToolService implements FixActionCatalog {
     this.tools = new Map(tools.map((tool) => [tool.name, tool]));
   }
 
-  /** Tools agents may call without asking: every data tool except fix actions. */
+  /** Tools agents may call without asking: every data tool except fix actions and confirmations. */
   readOnlyNames(): string[] {
-    return [...this.tools.values()].filter((tool) => !tool.preview).map((tool) => tool.name);
+    return [...this.tools.values()].filter((tool) => !tool.preview && !tool.confirm).map((tool) => tool.name);
+  }
+
+  isConfirmation(toolName: string): boolean {
+    return Boolean(this.byQualifiedName(toolName)?.confirm);
+  }
+
+  confirmation(toolName: string, input: Readonly<Record<string, unknown>>): string {
+    const tool = this.byQualifiedName(toolName);
+    if (!tool?.confirm) throw new Error(`${toolName} isn't a confirmation.`);
+    const parsed = tool.input.safeParse(input);
+    if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.message}`);
+    return tool.confirm(parsed.data);
+  }
+
+  private byQualifiedName(toolName: string): DataTool | null {
+    return toolName.startsWith(DATA_TOOL_PREFIX)
+      ? (this.tools.get(toolName.slice(DATA_TOOL_PREFIX.length)) ?? null)
+      : null;
   }
 
   isFixAction(toolName: string): boolean {
@@ -116,8 +167,7 @@ export class DataToolService implements FixActionCatalog {
   }
 
   private fixTool(toolName: string): DataTool | null {
-    if (!toolName.startsWith(DATA_TOOL_PREFIX)) return null;
-    const tool = this.tools.get(toolName.slice(DATA_TOOL_PREFIX.length));
+    const tool = this.byQualifiedName(toolName);
     return tool?.preview ? tool : null;
   }
 
@@ -129,23 +179,26 @@ export class DataToolService implements FixActionCatalog {
     }));
   }
 
-  async call(
-    name: string,
-    args: unknown,
-    scope: DataToolScope,
-  ): Promise<DataToolResult> {
+  async call(name: string, args: unknown, scope: DataToolScope): Promise<DataToolResult> {
     const tool = this.tools.get(name);
     if (!tool) return { text: `Unknown data tool "${name}".`, isError: true };
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) return { text: `Invalid arguments: ${parsed.error.message}`, isError: true };
+    if (tool.confirm) return this.runConfirmed(tool, tool.confirm, name, args, parsed.data, scope);
     if (!tool.preview) return this.run(tool, parsed.data, scope);
 
     if (scope.environment === "production") {
-      return { text: "Production is read-only: put this fix in the RCA for the user to apply.", isError: true };
+      return {
+        text: "Production is read-only: put this fix in the RCA for the user to apply.",
+        isError: true,
+      };
     }
     const approval = this.fixes.take(scope.runId, dataToolName(name), args ?? {});
     if (!approval) {
-      return { text: "This fix action wasn't approved. Each one runs only after the user approves it.", isError: true };
+      return {
+        text: "This fix action wasn't approved. Each one runs only after the user approves it.",
+        isError: true,
+      };
     }
     const result = await this.run(tool, parsed.data, scope);
     this.audit.record({
@@ -162,11 +215,35 @@ export class DataToolService implements FixActionCatalog {
     return result;
   }
 
-  private async run(
+  /** A confirmation runs only against your answer to exactly this call (any environment), and is audited. */
+  private async runConfirmed(
     tool: DataTool,
+    confirm: (args: unknown) => string,
+    name: string,
     args: unknown,
+    parsed: unknown,
     scope: DataToolScope,
   ): Promise<DataToolResult> {
+    const approval = this.fixes.take(scope.runId, dataToolName(name), args ?? {});
+    if (!approval) {
+      return { text: "Not confirmed: this runs only after the user confirms it in the chat.", isError: true };
+    }
+    const result = await this.run(tool, parsed, scope);
+    this.audit.record({
+      actor: approval.via,
+      command: `confirm:${name}`,
+      payload: {
+        runId: scope.runId,
+        approvalId: approval.approvalId,
+        confirmed: confirm(parsed),
+        result: result.text.slice(0, MAX_AUDIT_CHARS),
+      },
+      outcome: result.isError ? "error" : "ok",
+    });
+    return result;
+  }
+
+  private async run(tool: DataTool, args: unknown, scope: DataToolScope): Promise<DataToolResult> {
     const sources = this.sources.forEnvironment(scope.projectId, scope.environment);
     const context: DataToolContext = { ...scope, sources, secretsFor: (s) => this.sources.secretsFor(s) };
     const redactor = new Redactor(
@@ -196,7 +273,12 @@ export const skillSuggestTool = (inbox: SkillSuggestionInbox): DataTool => ({
     "Asks the user for a debugging skill when you hit a gap (e.g. an unfamiliar framework or tool). The user " +
     "reviews it on the Skills page later; you never install anything. Continue your work without it.",
   input: z.strictObject({
-    query: z.string().trim().min(2).max(200).describe("What skill would help, e.g. 'angular change detection'"),
+    query: z
+      .string()
+      .trim()
+      .min(2)
+      .max(200)
+      .describe("What skill would help, e.g. 'angular change detection'"),
     reason: z.string().trim().min(5).max(500).describe("Why, in one sentence"),
   }),
   run: (raw, context) => {

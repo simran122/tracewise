@@ -224,9 +224,7 @@ export const redisConnector: Connector<"redis", RedisReader> = {
       summary: `Redis ${version} · user ${String(user)}`,
       warnings:
         canWrite && scope.environment !== "local"
-          ? [
-              "This user can write. Tracewise only sends read commands, but an ACL user with -@write makes writes impossible even if every app check failed.",
-            ]
+          ? ["This user can write: an ACL user with -@write would be safer."]
           : [],
     };
   },

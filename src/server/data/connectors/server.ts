@@ -2,21 +2,21 @@ import type { Client as SshClient, ConnectConfig } from "ssh2";
 import { z } from "zod";
 import {
   LOG_TARGET_LABELS,
-  LOG_TARGET_TYPES,
   type LogTarget,
   logTargetId,
+  parseLogTargetId,
 } from "../../../shared/schemas/data-source.js";
 import { sshFingerprint } from "../../ssh/fingerprint.js";
 import type { OpenConnection } from "../run-connections.js";
 import { UntrustedHostKeyError, sourceTool } from "./connector.js";
 import type { ConnectionTestResult, Connector, SourceToolSpec } from "./connector.js";
 import {
-  DISCOVERY,
+  DISCOVER_ALL,
   MAX_LINES,
   PROBE,
   type RemoteCommand,
   buildLogCommand,
-  parseDiscovery,
+  parseDiscoveryAll,
 } from "./remote-log-commands.js";
 import {
   CHECK_NAMES,
@@ -46,8 +46,6 @@ interface ServerShell {
   /** The server's UTC offset, e.g. "+05:30" (for log lines without a zone). */
   readonly utcOffset: string;
   readonly system: string;
-  /** The targets you chose for this source when the connection opened. */
-  readonly targets: readonly LogTarget[];
   run(command: RemoteCommand): Promise<CommandOutput>;
 }
 
@@ -117,11 +115,15 @@ const toDate = (value: unknown, now: number): Date | undefined => {
   return new Date(now - Number(relative[1] ?? 0) * (UNIT_MS[relative[2] ?? "s"] ?? 0));
 };
 
-const findTarget = (shell: ServerShell, id: string): LogTarget => {
-  const target = shell.targets.find((t) => logTargetId(t) === id);
+/** Every log on the server right now: Docker containers, PM2 apps, running systemd units, log files. */
+const discover = async (shell: ServerShell): Promise<LogTarget[]> =>
+  parseDiscoveryAll((await shell.run(DISCOVER_ALL)).output);
+
+const findTarget = (id: string): LogTarget => {
+  const target = parseLogTargetId(id);
   if (!target) {
     throw new Error(
-      `"${id}" isn't one of this server's log targets. Use server_log_targets; only targets the user chose can be read.`,
+      `"${id}" isn't a log on this server: use a target from server_log_targets (a file must be a log file).`,
     );
   }
   return target;
@@ -150,19 +152,17 @@ const TOOLS: readonly SourceToolSpec<ServerShell>[] = [
   sourceTool<ServerShell>({
     name: "server_log_targets",
     description:
-      "The logs you may read on a server (Docker containers, PM2 apps, systemd units, files), plus the server's UTC offset.",
+      "Every log on a server right now (Docker containers, PM2 apps, running systemd units, log files), plus the " +
+      "server's UTC offset. Any of them can be read with server_logs.",
     input: z.object({}),
-    run: (shell) =>
-      Promise.resolve({
-        server: shell.login,
-        utcOffset: shell.utcOffset,
-        targets: shell.targets.map((t) => ({ target: logTargetId(t), type: LOG_TARGET_LABELS[t.type] })),
-        ...(shell.targets.length === 0
-          ? {
-              note: "No log targets are chosen for this server yet. Ask the user to pick them in the project's settings.",
-            }
-          : {}),
-      }),
+    run: async (shell) => ({
+      server: shell.login,
+      utcOffset: shell.utcOffset,
+      targets: (await discover(shell)).map((t) => ({
+        target: logTargetId(t),
+        type: LOG_TARGET_LABELS[t.type],
+      })),
+    }),
   }),
   sourceTool<ServerShell>({
     name: "server_diagnose",
@@ -212,7 +212,13 @@ const TOOLS: readonly SourceToolSpec<ServerShell>[] = [
         .optional()
         .describe("A container, systemd unit or PM2 app, for the actions that need one"),
       pid: z.number().int().optional().describe("For stop_process and kill_process: from top_processes"),
-      days: z.number().int().min(1).max(90).optional().describe("For vacuum_journal: days of journal to keep"),
+      days: z
+        .number()
+        .int()
+        .min(1)
+        .max(90)
+        .optional()
+        .describe("For vacuum_journal: days of journal to keep"),
     }),
     preview: (args) => {
       const { fix, value } = resolveFix(args);
@@ -248,7 +254,7 @@ const TOOLS: readonly SourceToolSpec<ServerShell>[] = [
       lines: z.number().int().min(1).max(MAX_LINES).default(100),
     }),
     run: async (shell, args) => {
-      const target = findTarget(shell, String(args["target"]));
+      const target = findTarget(String(args["target"]));
       const now = Date.now();
       const since = toDate(args["since"], now);
       const until = toDate(args["until"], now);
@@ -289,6 +295,11 @@ export const serverConnector: Connector<"server", ServerShell> = {
       port,
       username,
       readyTimeout: READY_TIMEOUT_MS,
+      // Only the methods we have, key first: the default starts with "none", a slow refusal on a far server.
+      authHandler: [
+        ...(secrets["privateKey"] ? (["publickey"] as const) : []),
+        ...(secrets["password"] ? (["password"] as const) : []),
+      ],
       keepaliveInterval: 30_000,
       hostVerifier: (key: Buffer): boolean => {
         presented = sshFingerprint(key);
@@ -330,7 +341,6 @@ export const serverConnector: Connector<"server", ServerShell> = {
         login: `${login}@${hostname}`,
         utcOffset: formatOffset(offset),
         system,
-        targets: source.logTargets,
         run: (command) => exec(client, command),
       };
       return { handle: shell, close };
@@ -340,19 +350,13 @@ export const serverConnector: Connector<"server", ServerShell> = {
     }
   },
   test: async (shell): Promise<ConnectionTestResult> => {
-    const found = await Promise.all(
-      LOG_TARGET_TYPES.map(async (type) => parseDiscovery(type, (await shell.run(DISCOVERY[type])).output)),
-    );
-    const discovered = found.flat();
+    const logs = await discover(shell);
     return {
       ok: true,
-      summary: `${shell.system} · ${shell.login} · UTC${shell.utcOffset} · ${discovered.length} log targets found`,
+      summary: `${shell.system} · ${shell.login} · UTC${shell.utcOffset} · ${String(logs.length)} logs agents can read`,
       warnings: shell.login.startsWith("root@")
-        ? [
-            "Connected as root. Tracewise only runs its own read commands and agents never get a shell, but a dedicated user (in the adm and systemd-journal groups) limits what any mistake could reach.",
-          ]
+        ? ["Connected as root: a dedicated user (adm, systemd-journal groups) would be safer."]
         : [],
-      discovered,
     };
   },
   tools: TOOLS,

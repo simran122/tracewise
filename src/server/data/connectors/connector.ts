@@ -4,7 +4,6 @@ import {
   DATA_SOURCE_LABELS,
   type DataSourceConfig,
   type DataSourceKind,
-  type LogTarget,
   hasRequiredSecrets,
 } from "../../../shared/schemas/data-source.js";
 import type { StoredDataSource } from "../../persistence/data-source-store.js";
@@ -25,8 +24,6 @@ export interface ConnectionTestResult {
   readonly warnings: readonly string[];
   /** Servers: a host key to confirm (first connection) or that changed. */
   readonly hostKey?: { readonly fingerprint: string; readonly changed: boolean };
-  /** Servers: log targets found on the machine. */
-  readonly discovered?: readonly LogTarget[];
 }
 
 /** The server presented a host key you haven't trusted (or a different one): nothing was sent to it. */
@@ -48,14 +45,17 @@ export interface ToolScope {
 }
 
 /**
- * One operation on one kind of source. Inputs never include hosts or credentials. Read-only, unless it has a
- * `preview`: then it's a fix action, which runs only after the user approves that preview (never in production).
+ * One operation on one kind of source. Inputs never include credentials. Read-only, unless it has a `preview`: then
+ * it's a fix action, which runs only after the user approves that preview (never in production); or a `confirm`:
+ * then it changes Tracewise's own settings after the user confirms (any environment).
  */
 export interface SourceToolSpec<H> {
   readonly name: string;
   readonly description: string;
   readonly input: z.ZodObject;
   readonly preview?: (args: Record<string, unknown>) => FixPreview;
+  /** A confirmation: changes Tracewise's own settings after you confirm (gets the arguments, `source` included). */
+  readonly confirm?: (args: Record<string, unknown>) => string;
   run(handle: H, args: Record<string, unknown>, scope: ToolScope): Promise<unknown>;
 }
 
@@ -114,6 +114,7 @@ export const connectorTools = <K extends DataSourceKind, H>(
         .describe(`Name of a ${DATA_SOURCE_LABELS[connector.kind]} source from data_sources_list`),
     }),
     ...(spec.preview ? { preview: onSource(spec.preview) } : {}),
+    ...(spec.confirm ? { confirm: spec.confirm as (args: unknown) => string } : {}),
     run: async (raw, context) => {
       const args = raw as Record<string, unknown> & { readonly source: string };
       const source = context.sources.find((s) => s.id === args.source);

@@ -65,6 +65,7 @@ const DEFAULT_DOC_DOMAINS = [
   "redis.io",
   "docs.docker.com",
   "kubernetes.io",
+  "developers.facebook.com",
 ];
 
 /** Reads configuration from the environment once, at the composition root. */

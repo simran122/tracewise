@@ -279,7 +279,7 @@ export const corootConnector: Connector<"coroot", CorootSession> = {
         ? []
         : [
             role
-              ? `This key has the ${role} role, which can resolve alerts. Tracewise never offers that tool, but a Viewer key makes it impossible even if every app check failed.`
+              ? `This ${role} key can resolve alerts: a Viewer key would be safer.`
               : "Couldn't read this key's role. Use a Viewer service account so Coroot itself refuses writes.",
           ];
     return { ok: true, summary, warnings };

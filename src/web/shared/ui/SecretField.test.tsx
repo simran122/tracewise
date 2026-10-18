@@ -36,7 +36,8 @@ describe("SecretField", () => {
     const { container } = render(<Harness log={log} />);
     await expectAccessible(container);
     const input = screen.getByLabelText("Connection string");
-    expect(input).toHaveAttribute("type", "password");
+    // Not a password field (or masked like one): password managers mustn't offer to save API keys.
+    expect(input).not.toHaveAttribute("type", "password");
 
     await user.type(input, "postgres://app:s3cret@db/shop");
     await user.click(screen.getByRole("button", { name: "Save" }));

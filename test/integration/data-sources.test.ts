@@ -132,7 +132,7 @@ describe("data sources", () => {
       headers,
       payload: { fingerprint },
     });
-    expect(pinned.json<DataSourceDto>()).toMatchObject({ hostKey: fingerprint, logTargets: [] });
+    expect(pinned.json<DataSourceDto>()).toMatchObject({ hostKey: fingerprint });
     expect(
       (
         await s.http.inject({
@@ -144,40 +144,30 @@ describe("data sources", () => {
       ).statusCode,
     ).toBe(400);
 
-    const targets = [
-      { type: "docker", ref: "shop-api" },
-      { type: "file", ref: "/var/log/nginx/error.log" },
-    ];
-    const saved = await s.http.inject({
+    // Agents read any log on the server: there is no list to save.
+    const noList = await s.http.inject({
       method: "PUT",
       url: `${base}/web-box/log-targets`,
       headers,
-      payload: { targets },
+      payload: { targets: [{ type: "docker", ref: "shop-api" }] },
     });
-    expect(saved.json<DataSourceDto>().logTargets).toEqual(targets);
-    const secretFile = await s.http.inject({
-      method: "PUT",
-      url: `${base}/web-box/log-targets`,
-      headers,
-      payload: { targets: [{ type: "file", ref: "/root/.ssh/id_rsa" }] },
-    });
-    expect(secretFile.statusCode).toBe(400);
+    expect(noList.statusCode).toBe(404);
 
-    // Renaming keeps the pin and targets; a new host drops the pin (targets stay: they're names on the box).
+    // Renaming keeps the pin; a new host drops it.
     const renamed = await s.http.inject({
       method: "PUT",
       url: `${base}/web-box`,
       headers,
       payload: { name: "Web", kind: "server", settings },
     });
-    expect(renamed.json<DataSourceDto>()).toMatchObject({ hostKey: fingerprint, logTargets: targets });
+    expect(renamed.json<DataSourceDto>()).toMatchObject({ hostKey: fingerprint });
     const moved = await s.http.inject({
       method: "PUT",
       url: `${base}/web-box`,
       headers,
       payload: { name: "Web", kind: "server", settings: { ...settings, host: "10.0.0.6" } },
     });
-    expect(moved.json<DataSourceDto>()).toMatchObject({ hostKey: null, logTargets: targets });
+    expect(moved.json<DataSourceDto>()).toMatchObject({ hostKey: null });
 
     const audit = s.database
       .all(
@@ -188,7 +178,6 @@ describe("data sources", () => {
       .join("\n");
     expect(audit).toContain(`dataSource.hostKey.pin`);
     expect(audit).toContain(fingerprint);
-    expect(audit).toContain("docker:shop-api");
   });
 
   it("needs a session and a real environment", async () => {

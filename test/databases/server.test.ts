@@ -88,39 +88,32 @@ describe("server logs over SSH (real OpenSSH)", () => {
     h.service.pinHostKey("shop", "staging", "box", fingerprint);
     const ok = await tester.test("shop", "staging", "box");
     expect(ok.ok).toBe(true);
-    expect(ok.summary).toMatch(new RegExp(`^Linux .* · ${USER}@.* · UTC\\+05:30 · \\d+ log targets found$`));
-    expect(ok.warnings).toEqual([]);
-    expect(ok.discovered).toEqual(
-      expect.arrayContaining([
-        { type: "file", ref: "/var/log/nginx/error.log" },
-        { type: "pm2", ref: "worker" },
-      ]),
+    expect(ok.summary).toMatch(
+      new RegExp(`^Linux .* · ${USER}@.* · UTC\\+05:30 · \\d+ logs agents can read$`),
     );
+    expect(ok.warnings).toEqual([]);
   });
 
-  it("reads only chosen targets, with fixed text search that can't run commands, redacted and masked", async () => {
+  it("reads any log on the server (never other files), with fixed text search that can't run commands, redacted and masked", async () => {
     const h = await harness(serverConnector, [
       server("production", { privateKey: KEYS.private, password: PASSWORD }),
     ]);
     h.service.pinHostKey("shop", "production", "box", fingerprint);
 
-    const before = await h.call("production", "server_logs", {
-      source: "box",
-      target: "file:/var/log/nginx/error.log",
-    });
-    expect(before).toMatchObject({ isError: true });
-    expect(before.text).toMatch(/only targets the user chose/);
+    // Not a log: refused, whatever the agent asks for.
+    const notALog = await h.call("production", "server_logs", { source: "box", target: "file:/etc/passwd" });
+    expect(notALog).toMatchObject({ isError: true });
+    expect(notALog.text).toMatch(/isn't a log on this server/);
     await h.connections.closeAll();
 
-    h.service.setLogTargets("shop", "production", "box", [
-      { type: "file", ref: "/var/log/nginx/error.log" },
-      { type: "pm2", ref: "worker" },
-    ]);
+    // Every log the server has, found live: nothing to choose first.
     const targets = JSON.parse(
       (await h.call("production", "server_log_targets", { source: "box" }, "run-2")).text,
     ) as { utcOffset: string; targets: { target: string }[] };
     expect(targets.utcOffset).toBe("+05:30");
-    expect(targets.targets.map((t) => t.target)).toEqual(["file:/var/log/nginx/error.log", "pm2:worker"]);
+    expect(targets.targets.map((t) => t.target)).toEqual(
+      expect.arrayContaining(["file:/var/log/nginx/error.log", "pm2:worker"]),
+    );
 
     const all = await h.call(
       "production",
@@ -208,20 +201,31 @@ describe("server logs over SSH (real OpenSSH)", () => {
     approve(stop);
     const result = await h.call("staging", "server_fix", stop);
     expect(result.isError, result.text).toBe(false);
-    expect(JSON.parse(result.text)).toMatchObject({ action: "stop_process", ok: true, exitCode: 0, check: "top_processes" });
+    expect(JSON.parse(result.text)).toMatchObject({
+      action: "stop_process",
+      ok: true,
+      exitCode: 0,
+      check: "top_processes",
+    });
     expect(await sh(`kill -0 ${String(pid)} 2>/dev/null && echo alive || echo gone`)).toBe("gone");
     expect(h.audit).toEqual([expect.objectContaining({ command: "fix:server_fix", outcome: "ok" })]);
 
     // A failing action says so with its exit code (this server has no Docker).
     const restart = { source: "box", action: "restart_container", target: "shop-api" };
     approve(restart);
-    const failed = JSON.parse((await h.call("staging", "server_fix", restart)).text) as Record<string, unknown>;
+    const failed = JSON.parse((await h.call("staging", "server_fix", restart)).text) as Record<
+      string,
+      unknown
+    >;
     expect(failed).toMatchObject({ ok: false, exitCode: 127 });
     expect(String(failed["output"])).toMatch(/docker: command not found/);
 
     // Production never runs one, approved or not.
     const prod = await harness(serverConnector, [server("production", { password: PASSWORD })]);
-    prod.fixApprovals.grant("run-1", dataToolName("server_fix"), stop, { approvalId: "a2", via: "dashboard" });
+    prod.fixApprovals.grant("run-1", dataToolName("server_fix"), stop, {
+      approvalId: "a2",
+      via: "dashboard",
+    });
     expect((await prod.call("production", "server_fix", stop)).text).toMatch(/^Production is read-only/);
     await h.connections.closeAll();
   });

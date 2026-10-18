@@ -1,11 +1,10 @@
-import type { EnvironmentKind } from "../../shared/constants.js";
-import { type DataSourceDto, type LogTarget, logTargetId } from "../../shared/schemas/data-source.js";
+import type { DataSourceDto, DataSourceScope } from "../../shared/schemas/data-source.js";
 import type { Command } from "../application/command-bus.js";
 import type { DataSourceService } from "./data-source-service.js";
 
 interface SourceRef {
   readonly projectId: string;
-  readonly environment: EnvironmentKind;
+  readonly environment: DataSourceScope;
   readonly id: string;
 }
 
@@ -86,24 +85,5 @@ export class PinHostKeyCommand implements Command<DataSourceDto> {
 
   execute(): DataSourceDto {
     return this.service.pinHostKey(this.ref.projectId, this.ref.environment, this.ref.id, this.fingerprint);
-  }
-}
-
-/** Which logs agents may read on a server. */
-export class SaveLogTargetsCommand implements Command<DataSourceDto> {
-  readonly name = "dataSource.logTargets.save";
-
-  constructor(
-    private readonly service: DataSourceService,
-    private readonly ref: SourceRef,
-    private readonly targets: readonly LogTarget[],
-  ) {}
-
-  get audit(): Readonly<Record<string, unknown>> {
-    return { ...this.ref, targets: this.targets.map(logTargetId) };
-  }
-
-  execute(): DataSourceDto {
-    return this.service.setLogTargets(this.ref.projectId, this.ref.environment, this.ref.id, this.targets);
   }
 }

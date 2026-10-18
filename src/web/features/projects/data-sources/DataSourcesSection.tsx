@@ -1,8 +1,9 @@
-import { type ReactElement, useState } from "react";
-import type { EnvironmentKind } from "../../../../shared/constants.js";
+import { type ReactElement, useEffect, useState } from "react";
 import {
   DATA_SOURCE_LABELS,
   type DataSourceDto,
+  type DataSourceScope,
+  PROJECT_SCOPE,
   SECRET_FIELDS,
 } from "../../../../shared/schemas/data-source.js";
 import { errorText } from "../../../shared/api/http.js";
@@ -21,7 +22,10 @@ import { Pill } from "../../../shared/ui/Pill.js";
 import { SecretField } from "../../../shared/ui/SecretField.js";
 import { DataSourceDialog } from "./DataSourceDialog.js";
 import { summary } from "./fields.js";
-import { HostKeyPrompt, LogTargetsPanel } from "./ServerAccess.js";
+import { HostKeyPrompt } from "./ServerAccess.js";
+
+/** How long a passing Test connection result stays on the card. */
+const RESULT_SHOWN_MS = 10_000;
 
 const SourceCard = ({
   projectId,
@@ -36,7 +40,20 @@ const SourceCard = ({
   const clear = useClearCredential(projectId);
   const remove = useRemoveDataSource(projectId);
   const test = useTestConnection(projectId);
+  // A passing test (and its warnings) is a moment's report, not a banner: it clears. A failure stays until you act.
+  const passed = test.data?.ok === true && !test.data.hostKey;
+  useEffect(() => {
+    if (!passed) return;
+    const timer = setTimeout(() => {
+      test.reset();
+    }, RESULT_SHOWN_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [passed, test]);
   const [confirming, setConfirming] = useState(false);
+  // A provider Tracewise doesn't know has nowhere to test until a run finds its address and you confirm it.
+  const awaitingAddress = source.kind === "api" && source.apiAddress === null;
   const ref = { environment: source.environment, id: source.id };
   const keys = useSshKeys().data ?? [];
   const sshKeyId = source.kind === "server" ? source.settings.sshKeyId : null;
@@ -58,7 +75,7 @@ const SourceCard = ({
           size="sm"
           icon="activity"
           busy={test.isPending}
-          disabled={!source.ready}
+          disabled={!source.ready || awaitingAddress}
           onClick={() => {
             test.mutate(ref);
           }}
@@ -80,6 +97,18 @@ const SourceCard = ({
           {confirming ? "Remove" : undefined}
         </Button>
       </header>
+      {source.kind === "api" ? (
+        <span className="muted host-key-trusted">
+          <Icon name={awaitingAddress ? "search" : "shield-check"} size={14} />
+          {source.apiAddress ? (
+            <>
+              Key goes only to <code>{source.apiAddress}</code>
+            </>
+          ) : (
+            "Address: an agent finds it in the docs on its first run; you confirm it in chat."
+          )}
+        </span>
+      ) : null}
       {source.kind === "server" && source.hostKey ? (
         <span className="muted host-key-trusted">
           <Icon name="shield-check" size={14} /> Host key trusted · <code>{source.hostKey}</code>
@@ -115,9 +144,6 @@ const SourceCard = ({
           )}
         </div>
       ) : null}
-      {source.kind === "server" && source.hostKey ? (
-        <LogTargetsPanel projectId={projectId} source={source} discovered={test.data?.discovered ?? []} />
-      ) : null}
       {savedKey !== null ? (
         <span className="muted saved-key-line">
           <Icon name="key-round" size={14} /> SSH key: <b>{savedKey?.name ?? sshKeyId}</b>
@@ -146,30 +172,47 @@ const SourceCard = ({
   );
 };
 
-/** An environment's databases, Coroot and servers. Changes save right away (not with the project's Save). */
+const COPY = {
+  environment: {
+    label: "Data sources",
+    unsaved: "Save your changes to add data sources here.",
+    empty: "No data sources yet.",
+    add: "Add data source",
+  },
+  // The APIs tab shows its own centred empty and unsaved states.
+  project: { label: null, unsaved: "", empty: "", add: "Add API" },
+} as const;
+
+/**
+ * An environment's databases, Coroot and servers, or the project's APIs (every environment). Changes save right
+ * away (not with the project's Save).
+ */
 export const DataSourcesSection = ({
   projectId,
   environment,
   saved,
 }: {
   readonly projectId: string;
-  readonly environment: EnvironmentKind;
-  /** The environment exists in the saved project (data sources attach to saved environments only). */
+  readonly environment: DataSourceScope;
+  /** The environment (or project) is saved: data sources attach to saved ones only. */
   readonly saved: boolean;
 }): ReactElement => {
   const { data: all = [] } = useDataSources(projectId, saved);
   const sources = all.filter((s) => s.environment === environment);
   const [dialog, setDialog] = useState<{ readonly source?: DataSourceDto } | null>(null);
+  const copy = COPY[environment === PROJECT_SCOPE ? "project" : "environment"];
   return (
-    <section className="field-wide data-sources" aria-label="Data sources">
-      <div className="env-urls-head">
-        <span className="label">Data sources</span>
-      </div>
+    <section className="field-wide data-sources" aria-label={copy.label ?? "APIs"}>
+      {copy.label ? (
+        <div className="env-urls-head">
+          <span className="label">{copy.label}</span>
+        </div>
+      ) : null}
       {!saved ? (
-        <p className="muted">Save your changes to add data sources here.</p>
+        <p className="muted">{copy.unsaved}</p>
       ) : (
         <>
-          {sources.length === 0 ? <p className="muted">No data sources yet.</p> : null}
+          {sources.length === 0 ? <p className="muted">{copy.empty}</p> : null}
           {sources.map((source) => (
             <SourceCard
               key={source.id}
@@ -188,7 +231,7 @@ export const DataSourcesSection = ({
                 setDialog({});
               }}
             >
-              Add data source
+              {copy.add}
             </Button>
           </div>
         </>

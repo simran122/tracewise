@@ -20,6 +20,8 @@ import { SshKeyService } from "./ssh/ssh-keys.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
 import { type BrowserPolicy, ClaudeInChromePolicy, NO_BROWSER } from "./browser/browser-policy.js";
 import { connectorTools, testerFor } from "./data/connectors/connector.js";
+import { ApiDocsStore } from "./data/api-docs.js";
+import { apiConnector } from "./data/connectors/api.js";
 import { corootConnector } from "./data/connectors/coroot.js";
 import { mongodbConnector } from "./data/connectors/mongodb.js";
 import { postgresConnector } from "./data/connectors/postgres.js";
@@ -399,7 +401,16 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const commands = new CommandBus(audit, logger);
   const secrets = options.secrets ?? new MacKeychain(KEYCHAIN_SERVICE);
   const sshKeys = new SshKeyService(database, secrets, clock, config.sshDir);
-  const dataSources = new DataSourceService(new DataSourceStore(database), secrets, projects, clock, sshKeys);
+  const apiDocs = new ApiDocsStore(database, clock);
+  const dataSources = new DataSourceService(
+    new DataSourceStore(database),
+    secrets,
+    projects,
+    clock,
+    sshKeys,
+    apiDocs,
+  );
+  const api = apiConnector(apiDocs);
   const tester = new ConnectionTester(
     [
       testerFor(postgresConnector),
@@ -408,6 +419,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       testerFor(corootConnector),
       testerFor(serverConnector),
       testerFor(kubernetesConnector),
+      testerFor(api),
     ],
     dataSources,
   );
@@ -422,6 +434,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       ...connectorTools(corootConnector, connections),
       ...connectorTools(serverConnector, connections),
       ...connectorTools(kubernetesConnector, connections),
+      ...connectorTools(api, connections),
     ],
     dataSources,
     fixApprovals,

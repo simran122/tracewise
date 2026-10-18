@@ -176,9 +176,7 @@ export const postgresConnector: Connector<"postgres", PgClient> = {
       summary: `PostgreSQL ${String(info?.["version"])} · database ${String(info?.["database"])} · user ${String(info?.["user"])}`,
       warnings:
         canWrite && scope.environment !== "local"
-          ? [
-              "This user can write. Tracewise only reads (read-only transactions), but a read-only database user makes writes impossible even if every app check failed.",
-            ]
+          ? ["This user can write: a read-only database user would be safer."]
           : [],
     };
   },

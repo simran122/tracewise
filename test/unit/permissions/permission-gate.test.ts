@@ -16,6 +16,10 @@ const NO_FIXES = {
     preview: () => {
       throw new Error("not a fix action");
     },
+    isConfirmation: () => false,
+    confirmation: () => {
+      throw new Error("not a confirmation");
+    },
   },
   approvals: new FixApprovals(new FixedClock()),
 };

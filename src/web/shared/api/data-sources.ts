@@ -6,11 +6,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { z } from "zod";
-import type { EnvironmentKind } from "../../../shared/constants.js";
 import {
   type ConnectionTestResultDto,
   type DataSourceDto,
-  type LogTarget,
+  type DataSourceScope,
   type SaveDataSourceRequest,
   connectionTestResultSchema,
   dataSourceDtoSchema,
@@ -19,7 +18,7 @@ import { request, requestVoid } from "./http.js";
 
 const key = (projectId: string) => ["data-sources", projectId] as const;
 
-const sourcePath = (projectId: string, environment: EnvironmentKind, id?: string): string =>
+const sourcePath = (projectId: string, environment: DataSourceScope, id?: string): string =>
   `/api/projects/${encodeURIComponent(projectId)}/environments/${environment}/data-sources${id ? `/${encodeURIComponent(id)}` : ""}`;
 
 export const useDataSources = (projectId: string, enabled = true): UseQueryResult<DataSourceDto[]> =>
@@ -33,7 +32,7 @@ export const useDataSources = (projectId: string, enabled = true): UseQueryResul
   });
 
 interface SourceRef {
-  readonly environment: EnvironmentKind;
+  readonly environment: DataSourceScope;
   readonly id: string;
 }
 
@@ -54,7 +53,7 @@ export const useCreateDataSource = (
 ): UseMutationResult<
   DataSourceDto,
   Error,
-  { readonly environment: EnvironmentKind; readonly body: SaveDataSourceRequest }
+  { readonly environment: DataSourceScope; readonly body: SaveDataSourceRequest }
 > =>
   useSourceMutation(projectId, ({ environment, body }) =>
     request(sourcePath(projectId, environment), dataSourceDtoSchema, { method: "POST", body }),
@@ -111,16 +110,5 @@ export const usePinHostKey = (
     request(`${sourcePath(projectId, environment, id)}/host-key`, dataSourceDtoSchema, {
       method: "PUT",
       body: { fingerprint },
-    }),
-  );
-
-/** Which logs agents may read on a server. */
-export const useSaveLogTargets = (
-  projectId: string,
-): UseMutationResult<DataSourceDto, Error, SourceRef & { readonly targets: readonly LogTarget[] }> =>
-  useSourceMutation(projectId, ({ environment, id, targets }) =>
-    request(`${sourcePath(projectId, environment, id)}/log-targets`, dataSourceDtoSchema, {
-      method: "PUT",
-      body: { targets },
     }),
   );

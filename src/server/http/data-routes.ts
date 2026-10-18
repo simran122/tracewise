@@ -1,14 +1,13 @@
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { ENVIRONMENT_KINDS } from "../../shared/constants.js";
 import {
+  DATA_SOURCE_SCOPES,
   connectionTestResultSchema,
   dataSourceDtoSchema,
   pinHostKeyRequestSchema,
   saveCredentialRequestSchema,
   saveDataSourceRequestSchema,
-  saveLogTargetsRequestSchema,
 } from "../../shared/schemas/data-source.js";
 import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
@@ -17,13 +16,13 @@ import {
   PinHostKeyCommand,
   RemoveDataSourceCommand,
   SaveCredentialCommand,
-  SaveLogTargetsCommand,
 } from "../data/data-source-commands.js";
 import type { DataToolService } from "../data/data-tools.js";
 import type { ConnectionTester } from "../data/connection-tester.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 
-const envParams = z.strictObject({ projectId: z.string().min(1), environment: z.enum(ENVIRONMENT_KINDS) });
+/** `environment` is an environment, or "project" for sources every environment uses (APIs). */
+const envParams = z.strictObject({ projectId: z.string().min(1), environment: z.enum(DATA_SOURCE_SCOPES) });
 const sourceParams = envParams.extend({ id: z.string().min(1) });
 const credentialParams = sourceParams.extend({ field: z.string().min(1).max(40) });
 
@@ -88,12 +87,12 @@ export const registerDataSourceRoutes = (
     "/api/projects/:projectId/environments/:environment/data-sources/:id/test",
     { schema: { params: sourceParams, response: { 200: connectionTestResultSchema } } },
     async (request) => {
-      const { discovered, warnings, ...result } = await tester.test(
+      const { warnings, ...result } = await tester.test(
         request.params.projectId,
         request.params.environment,
         request.params.id,
       );
-      return { ...result, warnings: [...warnings], ...(discovered ? { discovered: [...discovered] } : {}) };
+      return { ...result, warnings: [...warnings] };
     },
   );
 
@@ -104,19 +103,6 @@ export const registerDataSourceRoutes = (
     },
     (request) =>
       commands.execute(new PinHostKeyCommand(sources, request.params, request.body.fingerprint), "dashboard"),
-  );
-
-  typed.put(
-    "/api/projects/:projectId/environments/:environment/data-sources/:id/log-targets",
-    {
-      schema: {
-        params: sourceParams,
-        body: saveLogTargetsRequestSchema,
-        response: { 200: dataSourceDtoSchema },
-      },
-    },
-    (request) =>
-      commands.execute(new SaveLogTargetsCommand(sources, request.params, request.body.targets), "dashboard"),
   );
 
   typed.put(

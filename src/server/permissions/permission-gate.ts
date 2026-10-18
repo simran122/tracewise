@@ -3,6 +3,7 @@ import type { ApprovalBroker } from "./approval-broker.js";
 import {
   BrowserScopeHandler,
   DangerousCommandHandler,
+  ConfirmationHandler,
   FixActionHandler,
   JiraWriteBlockHandler,
   PathScopeHandler,
@@ -45,6 +46,7 @@ export class PermissionGate {
       new SecretAccessHandler(),
       new RemoteAccessHandler(),
       new JiraWriteBlockHandler(),
+      new ConfirmationHandler(fixes.catalog),
       new FixActionHandler(fixes.catalog),
       new ProductionGuardHandler(),
       new BrowserScopeHandler(),
@@ -81,10 +83,16 @@ export class PermissionGate {
       reason: verdict.reason,
       toolUseId: request.toolUseId,
     } as const;
-    // Auto mode answers every question itself, on the record; Manual waits for you.
+    // Auto mode answers every question itself, on the record; Manual waits for you. Confirmations always wait.
+    const confirmation = this.fixes.catalog.isConfirmation(request.toolName);
     const resolution =
-      request.mode === "auto" ? this.approvals.approveAutomatically(approval) : await this.approvals.request(approval);
-    if (resolution.outcome === "approved" && this.fixes.catalog.isFixAction(request.toolName)) {
+      request.mode === "auto" && !confirmation
+        ? this.approvals.approveAutomatically(approval)
+        : await this.approvals.request(approval);
+    if (
+      resolution.outcome === "approved" &&
+      (confirmation || this.fixes.catalog.isFixAction(request.toolName))
+    ) {
       this.fixes.approvals.grant(request.runId, request.toolName, request.input, {
         approvalId: resolution.approvalId,
         via: resolution.via,

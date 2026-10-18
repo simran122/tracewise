@@ -1,12 +1,13 @@
 import { type ReactElement, useState } from "react";
-import type { EnvironmentKind } from "../../../../shared/constants.js";
 import {
-  DATA_SOURCE_KINDS,
   DATA_SOURCE_LABELS,
   DEFAULT_SETTINGS,
   type DataSourceDto,
   type DataSourceKind,
+  type DataSourceScope,
+  PROJECT_SCOPE,
   SECRET_FIELDS,
+  kindsForScope,
   saveDataSourceRequestSchema,
 } from "../../../../shared/schemas/data-source.js";
 import {
@@ -65,7 +66,8 @@ const piiOf = (source: DataSourceDto | undefined): PiiState =>
 
 export interface DataSourceDialogProps {
   readonly projectId: string;
-  readonly environment: EnvironmentKind;
+  /** An environment, or "project" for APIs every environment uses. */
+  readonly environment: DataSourceScope;
   /** Edit this source; omitted to add a new one. */
   readonly source?: DataSourceDto;
   readonly onClose: () => void;
@@ -81,9 +83,13 @@ export const DataSourceDialog = ({
   const create = useCreateDataSource(projectId);
   const update = useUpdateDataSource(projectId);
   const saveCredential = useSaveCredential(projectId);
-  const [kind, setKind] = useState<DataSourceKind>(source?.kind ?? "postgres");
+  const kinds = kindsForScope(environment);
+  const project = environment === PROJECT_SCOPE;
+  const firstKind = kinds[0] ?? "postgres";
+  // An API is called by its provider's name: no separate name to type.
+  const [kind, setKind] = useState<DataSourceKind>(source?.kind ?? firstKind);
   const [name, setName] = useState(source?.name ?? "");
-  const [values, setValues] = useState<Values>(asValues(source?.settings ?? DEFAULT_SETTINGS.postgres));
+  const [values, setValues] = useState<Values>(asValues(source?.settings ?? DEFAULT_SETTINGS[firstKind]));
   const [secrets, setSecrets] = useState<Values>({});
   const [pii, setPii] = useState<PiiState>(piiOf(source));
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
@@ -98,6 +104,7 @@ export const DataSourceDialog = ({
       : (sshKeys.find((k) => k.isDefault)?.id ?? OWN_KEY));
   const usesSavedKey = kind === "server" && sshKey !== OWN_KEY;
   const [addingKey, setAddingKey] = useState(false);
+  const named = kind === "api";
   const busy = create.isPending || update.isPending || saveCredential.isPending;
 
   const chooseKind = (next: DataSourceKind): void => {
@@ -111,7 +118,7 @@ export const DataSourceDialog = ({
 
   const submit = async (): Promise<void> => {
     const parsed = saveDataSourceRequestSchema.safeParse({
-      name,
+      name: named ? (values["provider"] ?? "") : name,
       kind,
       settings: toSettings(kind, values, pii, usesSavedKey ? sshKey : null),
     });
@@ -143,9 +150,13 @@ export const DataSourceDialog = ({
     <Dialog
       open
       onClose={onClose}
-      title={source ? `Edit ${source.name}` : "Add data source"}
-      width="lg"
-      description="Read-only for agents. Secrets go to the Keychain only."
+      title={source ? `Edit ${source.name}` : project ? "Add API" : "Add data source"}
+      width={named ? "sm" : "lg"}
+      description={
+        project
+          ? "Agents only GET from it. The key goes to the Keychain only."
+          : "Read-only for agents. Secrets go to the Keychain only."
+      }
       footer={
         <>
           <Button variant="quiet" onClick={onClose}>
@@ -158,32 +169,36 @@ export const DataSourceDialog = ({
       }
     >
       <div className="form-grid">
-        <FieldFrame label="Kind" hint={source ? "The kind can't change." : undefined}>
-          {({ id }) => (
-            <Select
-              id={id}
-              disabled={Boolean(source)}
-              options={DATA_SOURCE_KINDS.map((k) => ({
-                value: k,
-                label: DATA_SOURCE_LABELS[k],
-                icon: <DataSourceLogo kind={k} size={16} />,
-              }))}
-              value={kind}
-              onChange={chooseKind}
-            />
-          )}
-        </FieldFrame>
-        <TextField
-          label="Name"
-          placeholder="Orders DB"
-          value={name}
-          error={errors["name"]}
-          data-autofocus
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-        />
-        {SETTING_FIELDS[kind].map((field) => (
+        {kinds.length > 1 ? (
+          <FieldFrame label="Kind" hint={source ? "The kind can't change." : undefined}>
+            {({ id }) => (
+              <Select
+                id={id}
+                disabled={Boolean(source)}
+                options={kinds.map((k) => ({
+                  value: k,
+                  label: DATA_SOURCE_LABELS[k],
+                  icon: <DataSourceLogo kind={k} size={16} />,
+                }))}
+                value={kind}
+                onChange={chooseKind}
+              />
+            )}
+          </FieldFrame>
+        ) : null}
+        {named ? null : (
+          <TextField
+            label="Name"
+            placeholder="Orders DB"
+            value={name}
+            error={errors["name"]}
+            data-autofocus
+            onChange={(event) => {
+              setName(event.target.value);
+            }}
+          />
+        )}
+        {SETTING_FIELDS[kind].map((field, index) => (
           <TextField
             key={`${kind}-${field.key}`}
             label={field.label}
@@ -191,6 +206,9 @@ export const DataSourceDialog = ({
             inputMode={field.numeric ? "numeric" : undefined}
             value={values[field.key] ?? ""}
             error={errors[field.key]}
+            wide={named}
+            autoComplete="off"
+            {...(named && index === 0 ? { "data-autofocus": true } : {})}
             onChange={(event) => {
               setValues({ ...values, [field.key]: event.target.value });
             }}
@@ -235,7 +253,13 @@ export const DataSourceDialog = ({
           <div className="field-wide pii-row">
             <FieldFrame
               label="Mask personal data"
-              hint={environment === "production" ? "Always on in production." : undefined}
+              hint={
+                environment === "production"
+                  ? "Always on in production."
+                  : project
+                    ? "Always on in production runs."
+                    : undefined
+              }
             >
               {({ id }) => (
                 <Switch
@@ -283,13 +307,12 @@ export const DataSourceDialog = ({
                 <TextField
                   key={`${kind}-${spec.field}`}
                   label={spec.label}
-                  type="password"
                   className="mono"
                   placeholder={spec.placeholder}
-                  autoComplete="new-password"
+                  autoComplete="off"
                   spellCheck={false}
                   value={secrets[spec.field] ?? ""}
-                  wide={SECRET_FIELDS[kind].length === 1}
+                  wide={named || SECRET_FIELDS[kind].length === 1}
                   onChange={(event) => {
                     setSecrets({ ...secrets, [spec.field]: event.target.value });
                   }}

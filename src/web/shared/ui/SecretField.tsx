@@ -80,10 +80,9 @@ export const SecretField = ({
             <input
               id={id}
               className="input mono"
-              type="password"
               placeholder={placeholder}
               value={value}
-              autoComplete="new-password"
+              autoComplete="off"
               spellCheck={false}
               onChange={(event) => {
                 setValue(event.target.value);

@@ -1,12 +1,17 @@
 import type { EnvironmentKind } from "../../shared/constants.js";
 import {
+  PROJECT_SCOPE,
   type CredentialStatus,
+  DATA_SOURCE_LABELS,
+  type DataSourceScope,
   type DataSourceConfig,
   type DataSourceDto,
-  type LogTarget,
   SECRET_FIELDS,
   type SaveDataSourceRequest,
   hasRequiredSecrets,
+  kindFitsScope,
+  knownProvider,
+  providerLabel,
 } from "../../shared/schemas/data-source.js";
 import { uniqueSlug } from "../../shared/slug.js";
 import { NotFoundError, ValidationError } from "../core/errors.js";
@@ -18,6 +23,11 @@ import type { DataSourceStore, StoredDataSource } from "../persistence/data-sour
 export interface SshKeyLookup {
   exists(id: string): boolean;
   secretsFor(id: string): Promise<Readonly<Record<string, string>> | null>;
+}
+
+/** API addresses agents found in the docs and you confirmed in chat (shared per provider). */
+export interface ApiAddressLookup {
+  addressOf(provider: string): string | null;
 }
 
 /** Fields a saved SSH key provides in place of the server's own. */
@@ -55,6 +65,7 @@ export class DataSourceService {
     private readonly projects: ProjectLookup,
     private readonly clock: Clock,
     private readonly sshKeys: SshKeyLookup,
+    private readonly apiAddresses: ApiAddressLookup,
   ) {}
 
   list(projectId: string): DataSourceDto[] {
@@ -62,13 +73,20 @@ export class DataSourceService {
     return this.store.list(projectId).map((source) => this.toDto(source));
   }
 
-  /** The sources one run may use: its project's sources in its environment. */
+  /** The sources one run may use: its environment's, then the project's (APIs). */
   forEnvironment(projectId: string, environment: EnvironmentKind): StoredDataSource[] {
-    return this.store.list(projectId, environment);
+    return [...this.store.list(projectId, environment), ...this.store.list(projectId, PROJECT_SCOPE)];
   }
 
-  create(projectId: string, environment: EnvironmentKind, input: SaveDataSourceRequest): DataSourceDto {
-    this.requireEnvironment(projectId, environment);
+  create(projectId: string, environment: DataSourceScope, input: SaveDataSourceRequest): DataSourceDto {
+    this.requireScope(projectId, environment);
+    if (!kindFitsScope(input.kind, environment)) {
+      throw new ValidationError(
+        environment === PROJECT_SCOPE
+          ? `${DATA_SOURCE_LABELS[input.kind]} sources belong to an environment.`
+          : `${DATA_SOURCE_LABELS[input.kind]} sources belong to the whole project, not one environment.`,
+      );
+    }
     const taken = new Set(this.store.list(projectId, environment).map((s) => s.id));
     const id = uniqueSlug(input.name, taken);
     if (!id) throw new ValidationError("Use at least one letter or digit in the name.");
@@ -81,7 +99,6 @@ export class DataSourceService {
       name,
       config,
       hostKey: null,
-      logTargets: [],
     };
     this.store.save(source, this.clock.now());
     return this.toDto(source);
@@ -89,7 +106,7 @@ export class DataSourceService {
 
   update(
     projectId: string,
-    environment: EnvironmentKind,
+    environment: DataSourceScope,
     id: string,
     input: SaveDataSourceRequest,
   ): DataSourceDto {
@@ -107,7 +124,7 @@ export class DataSourceService {
   /** You confirmed this fingerprint is your server's (shown by Test connection). */
   pinHostKey(
     projectId: string,
-    environment: EnvironmentKind,
+    environment: DataSourceScope,
     id: string,
     fingerprint: string,
   ): DataSourceDto {
@@ -116,18 +133,7 @@ export class DataSourceService {
     return this.toDto({ ...source, hostKey: fingerprint });
   }
 
-  setLogTargets(
-    projectId: string,
-    environment: EnvironmentKind,
-    id: string,
-    targets: readonly LogTarget[],
-  ): DataSourceDto {
-    const source = this.requireServer(projectId, environment, id);
-    this.store.setLogTargets(source, targets);
-    return this.toDto({ ...source, logTargets: targets });
-  }
-
-  async remove(projectId: string, environment: EnvironmentKind, id: string): Promise<void> {
+  async remove(projectId: string, environment: DataSourceScope, id: string): Promise<void> {
     const source = this.require(projectId, environment, id);
     await Promise.all(SECRET_FIELDS[source.config.kind].map(({ field }) => this.clear(source, field)));
     this.store.delete(projectId, environment, id);
@@ -135,7 +141,7 @@ export class DataSourceService {
 
   async saveCredential(
     projectId: string,
-    environment: EnvironmentKind,
+    environment: DataSourceScope,
     id: string,
     field: string,
     value: string,
@@ -152,7 +158,7 @@ export class DataSourceService {
 
   async clearCredential(
     projectId: string,
-    environment: EnvironmentKind,
+    environment: DataSourceScope,
     id: string,
     field: string,
   ): Promise<DataSourceDto> {
@@ -162,7 +168,7 @@ export class DataSourceService {
     return this.toDto(source);
   }
 
-  find(projectId: string, environment: EnvironmentKind, id: string): StoredDataSource {
+  find(projectId: string, environment: DataSourceScope, id: string): StoredDataSource {
     return this.require(projectId, environment, id);
   }
 
@@ -204,9 +210,15 @@ export class DataSourceService {
           (credentials[field]?.saved ?? false) || (SHARED_KEY_FIELDS.has(field) && this.usesSavedKey(source)),
       ),
       hostKey: source.hostKey,
-      logTargets: [...source.logTargets],
+      apiAddress: this.apiAddressOf(source.config),
       ...source.config,
     };
+  }
+
+  private apiAddressOf(config: DataSourceConfig): string | null {
+    if (config.kind !== "api") return null;
+    const provider = providerLabel(config.settings);
+    return knownProvider(provider)?.baseUrl ?? this.apiAddresses.addressOf(provider);
   }
 
   private requireSavedKey(input: SaveDataSourceRequest): void {
@@ -231,13 +243,13 @@ export class DataSourceService {
     }
   }
 
-  private require(projectId: string, environment: EnvironmentKind, id: string): StoredDataSource {
+  private require(projectId: string, environment: DataSourceScope, id: string): StoredDataSource {
     const source = this.store.get(projectId, environment, id);
     if (!source) throw new NotFoundError(`No data source ${id} in ${environment}.`);
     return source;
   }
 
-  private requireServer(projectId: string, environment: EnvironmentKind, id: string): StoredDataSource {
+  private requireServer(projectId: string, environment: DataSourceScope, id: string): StoredDataSource {
     const source = this.require(projectId, environment, id);
     if (source.config.kind !== "server")
       throw new ValidationError("Only servers have host keys and log targets.");
@@ -248,9 +260,9 @@ export class DataSourceService {
     if (!this.projects.get(projectId)) throw new NotFoundError(`No project ${projectId}.`);
   }
 
-  private requireEnvironment(projectId: string, environment: EnvironmentKind): void {
+  private requireScope(projectId: string, scope: DataSourceScope): void {
     const project = this.projects.get(projectId);
     if (!project) throw new NotFoundError(`No project ${projectId}.`);
-    project.environment(environment);
+    if (scope !== PROJECT_SCOPE) project.environment(scope);
   }
 }

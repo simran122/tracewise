@@ -1,5 +1,6 @@
 import {
   LOG_TARGET_REFS,
+  LOG_TARGET_TYPES,
   type LogTarget,
   type LogTargetType,
   logTargetSchema,
@@ -89,17 +90,30 @@ export const buildLogCommand = (target: LogTarget, window: LogWindow): BuiltLogC
 /** Fixed commands, no inputs. */
 export const PROBE = fromTemplate('printf "%s\\n" "$(id -un)" "$(hostname)" "$(date +%z)" "$(uname -sr)"');
 
-/** Discovery (Test connection): what could be read. Each prints one candidate per line; errors are dropped. */
-export const DISCOVERY: Readonly<Record<LogTargetType, RemoteCommand>> = {
-  docker: fromTemplate("docker ps --format '{{.Names}}' 2>/dev/null"),
-  pm2: fromTemplate('ls -1 "$HOME"/.pm2/logs 2>/dev/null'),
-  journal: fromTemplate(
-    "systemctl list-units --type=service --state=running --no-legend --plain --no-pager 2>/dev/null",
-  ),
-  file: fromTemplate(
-    "ls -1 /var/log/nginx/*.log /var/log/apache2/*.log /var/log/httpd/*log /var/log/syslog /var/log/messages 2>/dev/null",
-  ),
+/** What each kind of log lists on the server: one candidate per line; errors are dropped. */
+const DISCOVERY_SCRIPTS: Readonly<Record<LogTargetType, string>> = {
+  docker: "docker ps --format '{{.Names}}' 2>/dev/null",
+  pm2: 'ls -1 "$HOME"/.pm2/logs 2>/dev/null',
+  journal: "systemctl list-units --type=service --state=running --no-legend --plain --no-pager 2>/dev/null",
+  file: "ls -1 /var/log/*.log /var/log/*/*.log /var/log/syslog /var/log/messages 2>/dev/null",
 };
+
+export const DISCOVERY: Readonly<Record<LogTargetType, RemoteCommand>> = {
+  docker: fromTemplate(DISCOVERY_SCRIPTS.docker),
+  pm2: fromTemplate(DISCOVERY_SCRIPTS.pm2),
+  journal: fromTemplate(DISCOVERY_SCRIPTS.journal),
+  file: fromTemplate(DISCOVERY_SCRIPTS.file),
+};
+
+const SECTION = /^@@ (\S+)$/;
+
+/**
+ * Every kind at once, each under an `@@ kind` line: one SSH session instead of four (a far server took 2 s to start
+ * four sessions, 0.5 s for one).
+ */
+export const DISCOVER_ALL: RemoteCommand = fromTemplate(
+  LOG_TARGET_TYPES.map((type) => `echo '@@ ${type}'; ${DISCOVERY_SCRIPTS[type]}`).join("; "),
+);
 
 /** Output of a discovery command → candidate refs (lookup map). */
 const DISCOVERY_PARSERS: Readonly<Record<LogTargetType, (lines: readonly string[]) => string[]>> = {
@@ -119,3 +133,18 @@ export const parseDiscovery = (type: LogTargetType, output: string): LogTarget[]
     const target = logTargetSchema.safeParse({ type, ref });
     return target.success ? [target.data] : [];
   });
+
+/** DISCOVER_ALL's output → every valid target, each section read by its kind's parser. */
+export const parseDiscoveryAll = (output: string): LogTarget[] => {
+  const sections = new Map<LogTargetType, string[]>();
+  let current: string[] | null = null;
+  for (const line of output.split("\n")) {
+    const kind = SECTION.exec(line.trim())?.[1];
+    if (kind !== undefined) {
+      const type = LOG_TARGET_TYPES.find((t) => t === kind);
+      current = type ? [] : null;
+      if (type && current) sections.set(type, current);
+    } else current?.push(line);
+  }
+  return [...sections].flatMap(([type, lines]) => parseDiscovery(type, lines.join("\n")));
+};

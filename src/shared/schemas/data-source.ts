@@ -2,11 +2,33 @@ import { z } from "zod";
 import { ENVIRONMENT_KINDS } from "../constants.js";
 
 /**
- * Data sources an environment's agents may read: databases, Coroot, servers (logs over SSH).
+ * Data sources an environment's agents may read: databases, Coroot, servers (logs over SSH), HTTP APIs.
  * Settings are plain config; secret fields are write-only (Keychain) and never returned by any API.
  */
-export const DATA_SOURCE_KINDS = ["postgres", "mongodb", "redis", "coroot", "server", "kubernetes"] as const;
+export const DATA_SOURCE_KINDS = ["postgres", "mongodb", "redis", "coroot", "server", "kubernetes", "api"] as const;
 export type DataSourceKind = (typeof DATA_SOURCE_KINDS)[number];
+
+/** Where a source is used: one environment's runs, or every run of the project ("project"). */
+export const PROJECT_SCOPE = "project";
+export const DATA_SOURCE_SCOPES = [...ENVIRONMENT_KINDS, PROJECT_SCOPE] as const;
+export type DataSourceScope = (typeof DATA_SOURCE_SCOPES)[number];
+
+/** An API key isn't tied to an environment: API sources are added once per project. */
+const KIND_SCOPE: Readonly<Record<DataSourceKind, "environment" | "project">> = {
+  postgres: "environment",
+  mongodb: "environment",
+  redis: "environment",
+  coroot: "environment",
+  server: "environment",
+  kubernetes: "environment",
+  api: "project",
+};
+
+export const kindFitsScope = (kind: DataSourceKind, scope: DataSourceScope): boolean =>
+  (KIND_SCOPE[kind] === "project") === (scope === PROJECT_SCOPE);
+
+export const kindsForScope = (scope: DataSourceScope): DataSourceKind[] =>
+  DATA_SOURCE_KINDS.filter((kind) => kindFitsScope(kind, scope));
 
 const hostSchema = z
   .string()
@@ -23,6 +45,89 @@ export const piiSettingsSchema = z.strictObject({
   maskPii: z.boolean().default(true),
   piiFields: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
 });
+
+/** Where an API takes its key: a header (`Authorization: Bearer …`) or a query parameter (`?access_token=…`). */
+export const API_KEY_PLACES = ["header", "query"] as const;
+export type ApiKeyPlace = (typeof API_KEY_PLACES)[number];
+
+/** How a request carries the key. */
+export const keyPlacementSchema = z.strictObject({
+  in: z.enum(API_KEY_PLACES),
+  name: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9_-]+$/, "A header or parameter name"),
+  /** Header value before the key, e.g. "Bearer". */
+  prefix: z
+    .string()
+    .max(20)
+    .regex(/^[A-Za-z0-9_-]*$/, "One word, e.g. Bearer")
+    .optional(),
+});
+export type KeyPlacement = z.infer<typeof keyPlacementSchema>;
+
+/** Everything needed to call an API, except the key. */
+export interface ApiEndpoint {
+  readonly label: string;
+  /** Requests go only under this URL (same origin, same path prefix). */
+  readonly baseUrl: string;
+  /** Known providers: from their docs. Others: null, and the agent says how per call, from the docs it finds. */
+  readonly key: KeyPlacement | null;
+  /** Where agents read how the API works; empty: they search for the provider's docs. */
+  readonly docsUrl: string;
+  /** A cheap read for Test connection, under the base URL. */
+  readonly testPath: string;
+}
+
+/**
+ * Providers you pick by name: address, key placement and docs come from the provider's documentation, so you only
+ * paste the key.
+ */
+export const API_PROVIDERS = {
+  // developers.facebook.com/docs/graph-api/overview: versioned paths (unversioned means the oldest version),
+  // key as the access_token query parameter. v26.0 released 2026-07-29.
+  meta: {
+    label: "Meta Marketing API",
+    baseUrl: "https://graph.facebook.com/v26.0",
+    key: { in: "query", name: "access_token" },
+    docsUrl: "https://developers.facebook.com/docs/marketing-api",
+    testPath: "/me?fields=id,name",
+  },
+} as const satisfies Readonly<Record<string, ApiEndpoint>>;
+
+/** The known provider you named (by its name, any case), or null for one Tracewise doesn't know. */
+export const knownProvider = (name: string): ApiEndpoint | null =>
+  Object.values(API_PROVIDERS).find((p) => p.label.toLowerCase() === name.trim().toLowerCase()) ?? null;
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** https only: the key travels with every request. Plain http is allowed on this machine (local services, tests). */
+export const isSafeApiUrl = (raw: string): boolean => {
+  if (!URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  return (
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname)))
+  );
+};
+
+/**
+ * Just the provider's name. A known provider brings its address and docs; for any other, an agent finds them in
+ * its docs and you confirm the address in chat before the key goes there. Personal data in answers is always
+ * masked.
+ */
+const apiSettingsSchema = piiSettingsSchema.extend({
+  provider: z.string().trim().min(1, "Enter the provider").max(60),
+});
+export type ApiSettings = z.infer<typeof apiSettingsSchema>;
+
+/** The provider's name as shown: a known provider's own spelling, else yours. */
+export const providerLabel = (settings: ApiSettings): string =>
+  knownProvider(settings.provider)?.label ?? settings.provider.trim();
 
 /** Non-secret settings per kind (discriminated by `kind`). */
 export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
@@ -70,13 +175,15 @@ export const dataSourceConfigSchema = z.discriminatedUnion("kind", [
         .default("default"),
     }),
   }),
+  z.strictObject({ kind: z.literal("api"), settings: apiSettingsSchema }),
 ]);
 
 export type DataSourceConfig = z.infer<typeof dataSourceConfigSchema>;
 
 /**
- * One log stream on a server that agents may read. Only targets you choose are readable: a Docker container, a PM2
- * app (its default log files), a systemd unit (journald), or one absolute file path. Refs are restricted to plain
+ * One log stream on a server: a Docker container, a PM2 app (its default log files), a systemd unit (journald), or a
+ * log file. Agents may read any of them (your call, 2026-10-18); a file must be a log, never any file. Refs are
+ * restricted to plain
  * names/paths here and are also shell-quoted when commands are built.
  */
 export const LOG_TARGET_TYPES = ["docker", "pm2", "journal", "file"] as const;
@@ -92,9 +199,10 @@ export const LOG_TARGET_REFS: Readonly<
     pattern: /^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,250}\.service$/,
     hint: "a systemd unit like nginx.service",
   },
+  // A log file, not any file: under /var/log, or named *.log (e.g. /srv/shop/logs/api.log).
   file: {
-    pattern: /^\/(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._@+/-]{1,1023}$/,
-    hint: "an absolute file path like /var/log/nginx/error.log",
+    pattern: /^(?=\/var\/log\/|.*\.log$)\/(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._@+/-]{1,1023}$/,
+    hint: "a log file under /var/log, or any *.log path",
   },
 };
 
@@ -124,12 +232,13 @@ export type LogTarget = z.infer<typeof logTargetSchema>;
 /** How agents name a target: `docker:api`, `pm2:worker`, `journal:nginx.service`, `file:/var/log/app.log`. */
 export const logTargetId = (target: LogTarget): string => `${target.type}:${target.ref}`;
 
-export const saveLogTargetsRequestSchema = z.strictObject({
-  targets: z
-    .array(logTargetSchema)
-    .max(100)
-    .refine((ts) => new Set(ts.map(logTargetId)).size === ts.length, "Each log target once"),
-});
+/** An agent's target name (`docker:api`) as a checked target; null when it isn't one. */
+export const parseLogTargetId = (id: string): LogTarget | null => {
+  const colon = id.indexOf(":");
+  if (colon < 1) return null;
+  const parsed = logTargetSchema.safeParse({ type: id.slice(0, colon), ref: id.slice(colon + 1) });
+  return parsed.success ? parsed.data : null;
+};
 
 /** An SSH host key fingerprint as `ssh-keygen -l` prints it (SHA-256, base64 without padding). */
 export const hostKeyFingerprintSchema = z
@@ -182,6 +291,7 @@ export const SECRET_FIELDS: Readonly<Record<DataSourceKind, readonly SecretField
       multiline: true,
     },
   ],
+  api: [{ field: "apiKey", label: "API key or token", placeholder: "Key from the provider", required: true }],
   server: [
     {
       field: "privateKey",
@@ -220,6 +330,7 @@ export const DEFAULT_SETTINGS: {
   coroot: { url: "", project: "", maskPii: true, piiFields: [] },
   server: { host: "", port: 22, username: "root", sshKeyId: null, maskPii: true, piiFields: [] },
   kubernetes: { context: "", namespace: "default", maskPii: true, piiFields: [] },
+  api: { provider: "", maskPii: true, piiFields: [] },
 };
 
 export const DATA_SOURCE_LABELS: Readonly<Record<DataSourceKind, string>> = {
@@ -229,6 +340,7 @@ export const DATA_SOURCE_LABELS: Readonly<Record<DataSourceKind, string>> = {
   coroot: "Coroot",
   server: "Server (SSH logs)",
   kubernetes: "Kubernetes",
+  api: "HTTP API",
 };
 
 /** Create / update body: a name plus the kind's settings. The id is generated from the name. */
@@ -245,14 +357,15 @@ export const dataSourceDtoSchema = z
   .object({
     id: z.string(),
     name: z.string(),
-    environment: z.enum(ENVIRONMENT_KINDS),
+    /** An environment, or "project" for every environment. */
+    environment: z.enum(DATA_SOURCE_SCOPES),
     credentials: z.record(z.string(), credentialStatusSchema),
     /** Every required secret is saved (for servers: a key or a password). */
     ready: z.boolean(),
     /** Servers: the pinned SSH host key fingerprint (not secret), null until you trust it. */
     hostKey: z.string().nullable(),
-    /** Servers: the log targets agents may read. */
-    logTargets: z.array(logTargetSchema),
+    /** APIs: where the key goes (a known provider's, or one you confirmed in chat); null until then. */
+    apiAddress: z.string().nullable().default(null),
   })
   .and(dataSourceConfigSchema);
 
@@ -263,8 +376,6 @@ export const connectionTestResultSchema = z.strictObject({
   warnings: z.array(z.string()),
   /** Servers: a host key that isn't trusted yet (first connection) or that changed since it was pinned. */
   hostKey: z.strictObject({ fingerprint: hostKeyFingerprintSchema, changed: z.boolean() }).optional(),
-  /** Servers: log targets found on the machine, to choose from. */
-  discovered: z.array(logTargetSchema).optional(),
 });
 
 export type ConnectionTestResultDto = z.infer<typeof connectionTestResultSchema>;

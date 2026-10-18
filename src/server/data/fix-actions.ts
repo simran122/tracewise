@@ -20,11 +20,15 @@ export interface FixPreview {
 export const previewText = (preview: FixPreview): string =>
   `${preview.action}: ${preview.command}. Undo: ${preview.undo}`;
 
-/** The permission chain's view of the fix tools (implemented by the data tool service). */
+/** The permission chain's view of the fix tools and confirmations (implemented by the data tool service). */
 export interface FixActionCatalog {
   isFixAction(toolName: string): boolean;
   /** Throws when the arguments don't make a valid action. */
   preview(toolName: string, input: Readonly<Record<string, unknown>>): FixPreview;
+  /** Changes to Tracewise's own settings that you confirm every time, in every environment and mode. */
+  isConfirmation(toolName: string): boolean;
+  /** The question to ask; throws when the arguments are invalid. */
+  confirmation(toolName: string, input: Readonly<Record<string, unknown>>): string;
 }
 
 export interface FixApproval {

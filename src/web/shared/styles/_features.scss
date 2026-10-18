@@ -776,6 +776,11 @@
 
 .editor-body {
   max-width: 980px;
+
+  // An empty tab centres its message in the whole page, not in the form's column.
+  &:has(> .empty) {
+    max-width: none;
+  }
 }
 
 .env-urls {

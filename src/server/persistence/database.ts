@@ -213,6 +213,28 @@ const MIGRATIONS: readonly Migration[] = [
     version: 16,
     sql: `ALTER TABLE runs ADD COLUMN chat_session_id TEXT;`,
   },
+  {
+    // Agents read any log on a server (your call, 2026-10-18): no list of chosen log targets any more.
+    version: 17,
+    sql: `ALTER TABLE data_sources DROP COLUMN log_targets_json;`,
+  },
+  {
+    // What agents learned from an API provider's docs, shared by every project using that provider.
+    version: 18,
+    sql: `
+      CREATE TABLE api_docs (
+        provider TEXT PRIMARY KEY,
+        notes TEXT NOT NULL,
+        key_as_json TEXT,
+        saved_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    // A provider's API address, found by an agent in its docs and confirmed by you in chat.
+    version: 19,
+    sql: `ALTER TABLE api_docs ADD COLUMN base_url TEXT;`,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

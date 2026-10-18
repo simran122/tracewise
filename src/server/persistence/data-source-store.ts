@@ -1,36 +1,33 @@
 import { z } from "zod";
-import { ENVIRONMENT_KINDS, type EnvironmentKind } from "../../shared/constants.js";
 import {
+  DATA_SOURCE_SCOPES,
   type DataSourceConfig,
-  type LogTarget,
+  type DataSourceScope,
   dataSourceConfigSchema,
-  logTargetSchema,
 } from "../../shared/schemas/data-source.js";
 import type { Database } from "./database.js";
 
 export interface StoredDataSource {
   readonly projectId: string;
-  readonly environment: EnvironmentKind;
+  /** The environment it belongs to, or "project": every environment of the project. */
+  readonly environment: DataSourceScope;
   readonly id: string;
   readonly name: string;
   readonly config: DataSourceConfig;
   /** Servers: the trusted SSH host key fingerprint. */
   readonly hostKey: string | null;
-  /** Servers: the log targets agents may read. */
-  readonly logTargets: readonly LogTarget[];
 }
 
 type SourceRef = Pick<StoredDataSource, "projectId" | "environment" | "id">;
 
 const row = z.object({
   project_id: z.string(),
-  environment: z.enum(ENVIRONMENT_KINDS),
+  environment: z.enum(DATA_SOURCE_SCOPES),
   id: z.string(),
   name: z.string(),
   kind: z.string(),
   settings_json: z.string(),
   host_key: z.string().nullable(),
-  log_targets_json: z.string(),
 });
 
 const toSource = (r: z.infer<typeof row>): StoredDataSource => ({
@@ -40,7 +37,6 @@ const toSource = (r: z.infer<typeof row>): StoredDataSource => ({
   name: r.name,
   config: dataSourceConfigSchema.parse({ kind: r.kind, settings: JSON.parse(r.settings_json) as unknown }),
   hostKey: r.host_key,
-  logTargets: z.array(logTargetSchema).parse(JSON.parse(r.log_targets_json)),
 });
 
 const refParams = (ref: SourceRef): Record<string, string> => ({
@@ -53,7 +49,7 @@ const refParams = (ref: SourceRef): Record<string, string> => ({
 export class DataSourceStore {
   constructor(private readonly db: Database) {}
 
-  list(projectId: string, environment?: EnvironmentKind): StoredDataSource[] {
+  list(projectId: string, environment?: DataSourceScope): StoredDataSource[] {
     return this.db
       .all(
         `SELECT * FROM data_sources WHERE project_id = :project AND (:env IS NULL OR environment = :env)
@@ -64,7 +60,7 @@ export class DataSourceStore {
       .map(toSource);
   }
 
-  get(projectId: string, environment: EnvironmentKind, id: string): StoredDataSource | null {
+  get(projectId: string, environment: DataSourceScope, id: string): StoredDataSource | null {
     const found = this.db.get(
       "SELECT * FROM data_sources WHERE project_id = :project AND environment = :env AND id = :id",
       row,
@@ -98,15 +94,7 @@ export class DataSourceStore {
     );
   }
 
-  setLogTargets(ref: SourceRef, targets: readonly LogTarget[]): void {
-    this.db.run(
-      `UPDATE data_sources SET log_targets_json = :targets
-       WHERE project_id = :project AND environment = :env AND id = :id`,
-      { ...refParams(ref), targets: JSON.stringify(targets) },
-    );
-  }
-
-  delete(projectId: string, environment: EnvironmentKind, id: string): void {
+  delete(projectId: string, environment: DataSourceScope, id: string): void {
     this.db.run("DELETE FROM data_sources WHERE project_id = :project AND environment = :env AND id = :id", {
       project: projectId,
       env: environment,

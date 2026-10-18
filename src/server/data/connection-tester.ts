@@ -1,6 +1,11 @@
 import { errorWithCause } from "../core/errors.js";
 import type { EnvironmentKind } from "../../shared/constants.js";
-import { DATA_SOURCE_LABELS, type DataSourceKind } from "../../shared/schemas/data-source.js";
+import {
+  DATA_SOURCE_LABELS,
+  type DataSourceKind,
+  type DataSourceScope,
+  PROJECT_SCOPE,
+} from "../../shared/schemas/data-source.js";
 import {
   type ConnectionTestResult,
   type SourceTester,
@@ -24,7 +29,7 @@ export class ConnectionTester {
     this.testers = new Map(testers.map((t) => [t.kind, t]));
   }
 
-  async test(projectId: string, environment: EnvironmentKind, id: string): Promise<ConnectionTestResult> {
+  async test(projectId: string, environment: DataSourceScope, id: string): Promise<ConnectionTestResult> {
     const source = this.sources.find(projectId, environment, id);
     const tester = this.testers.get(source.config.kind);
     if (!tester) {
@@ -38,7 +43,10 @@ export class ConnectionTester {
     if (missingSecrets(source, secrets))
       return { ok: false, summary: "Save the credentials first.", warnings: [] };
     const redactor = new Redactor(Object.values(secrets));
-    const scope = { environment };
+    // A project-wide source serves production runs too: test it under production's rules.
+    const scope: { readonly environment: EnvironmentKind } = {
+      environment: environment === PROJECT_SCOPE ? "production" : environment,
+    };
     try {
       return await tester.test(source, secrets, scope);
     } catch (error: unknown) {

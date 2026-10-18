@@ -14,7 +14,7 @@ export type RunTab = (typeof RUN_TABS)[number];
 export const runSearchSchema = z.object({ tab: z.enum(RUN_TABS).catch("conversation") });
 
 /** General holds the project and its repos; Environments its URLs and access. Old `?tab=repos` links fall back to General. */
-export const PROJECT_TABS = ["general", "environments"] as const;
+export const PROJECT_TABS = ["general", "environments", "apis"] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number];
 export const projectSearchSchema = z.object({ tab: z.enum(PROJECT_TABS).catch("general") });
 

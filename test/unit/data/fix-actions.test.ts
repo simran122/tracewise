@@ -15,7 +15,13 @@ import { Database } from "../../../src/server/persistence/database.js";
 import type { AuditEntry } from "../../../src/server/persistence/stores.js";
 import { ApprovalBroker } from "../../../src/server/permissions/approval-broker.js";
 import { PermissionGate } from "../../../src/server/permissions/permission-gate.js";
-import { FixedClock, NO_SSH_KEYS, SequentialIds, silentLogger } from "../../support/fakes.js";
+import {
+  FixedClock,
+  NO_API_ADDRESSES,
+  NO_SSH_KEYS,
+  SequentialIds,
+  silentLogger,
+} from "../../support/fakes.js";
 import { MemoryApprovalStore } from "../../support/memory-approval-store.js";
 import { permissionRequest } from "../../support/permissions.js";
 
@@ -45,6 +51,7 @@ const setup = () => {
     { get: () => ({ environment: () => ({}) }) },
     clock,
     NO_SSH_KEYS,
+    NO_API_ADDRESSES,
   );
   const connections = new RunConnections(clock);
   const approvals = new FixApprovals(clock);
@@ -88,22 +95,28 @@ describe("fix action catalog", () => {
   const k8s = dataToolName("k8s_fix");
 
   it("previews the exact command with every agent value quoted, and how to undo it", () => {
-    expect(tools.preview(server, { source: "web-1", action: "restart_container", target: "shop-api" })).toEqual({
+    expect(
+      tools.preview(server, { source: "web-1", action: "restart_container", target: "shop-api" }),
+    ).toEqual({
       action: "Restart container shop-api on web-1",
       command: "docker restart -- 'shop-api' 2>&1",
       undo: "not needed; the container keeps its configuration",
     });
-    expect(tools.preview(server, { source: "web-1", action: "restart_unit", target: "nginx.service" }).command).toBe(
+    expect(
+      tools.preview(server, { source: "web-1", action: "restart_unit", target: "nginx.service" }).command,
+    ).toBe(
       `if [ "$(id -u)" -eq 0 ]; then systemctl restart -- 'nginx.service'; else sudo -n systemctl restart -- 'nginx.service'; fi 2>&1`,
     );
     expect(tools.preview(server, { source: "web-1", action: "vacuum_journal", days: 7 }).command).toContain(
       "journalctl --vacuum-time=7d",
     );
-    expect(tools.preview(k8s, { source: "cluster", action: "scale", name: "shop-api", replicas: 3 })).toEqual({
-      action: "Scale deployment shop-api on cluster",
-      command: "kubectl scale deployment/shop-api --replicas=3 -n <source namespace>",
-      undo: "scale back to the replica count shown in the result",
-    });
+    expect(tools.preview(k8s, { source: "cluster", action: "scale", name: "shop-api", replicas: 3 })).toEqual(
+      {
+        action: "Scale deployment shop-api on cluster",
+        command: "kubectl scale deployment/shop-api --replicas=3 -n <source namespace>",
+        undo: "scale back to the replica count shown in the result",
+      },
+    );
   });
 
   it("refuses values that aren't a plain name, PID 1, and missing values", () => {
@@ -140,7 +153,10 @@ describe("fix actions: approval walls", () => {
     expect(asked?.reason).toBe("Restart shop-api: docker restart -- 'shop-api'. Undo: not needed");
     expect(decision.behavior).toBe("allow");
 
-    expect(await tools.call("restart", { target: "shop-api" }, scope)).toEqual({ text: "restarted", isError: false });
+    expect(await tools.call("restart", { target: "shop-api" }, scope)).toEqual({
+      text: "restarted",
+      isError: false,
+    });
     expect(ran).toEqual([{ target: "shop-api" }]);
     expect(audit).toEqual([
       expect.objectContaining({
@@ -168,7 +184,9 @@ describe("fix actions: approval walls", () => {
 
     await decide(permissionRequest(RESTART, { target: "shop-api" }), true);
     expect((await tools.call("restart", { target: "shop-web" }, scope)).isError).toBe(true);
-    expect((await tools.call("restart", { target: "shop-api" }, { ...scope, runId: "run-2" })).isError).toBe(true);
+    expect((await tools.call("restart", { target: "shop-api" }, { ...scope, runId: "run-2" })).isError).toBe(
+      true,
+    );
     expect(ran).toEqual([]);
   });
 
@@ -206,15 +224,26 @@ describe("fix actions: approval walls", () => {
     expect(auto.kind).toBe("deny");
 
     approvals.grant("run-1", RESTART, { target: "shop-api" }, { approvalId: "a1", via: "dashboard" });
-    const result = await tools.call("restart", { target: "shop-api" }, { ...scope, environment: "production" });
-    expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/^Production is read-only/) as unknown });
+    const result = await tools.call(
+      "restart",
+      { target: "shop-api" },
+      { ...scope, environment: "production" },
+    );
+    expect(result).toMatchObject({
+      isError: true,
+      text: expect.stringMatching(/^Production is read-only/) as unknown,
+    });
     expect(ran).toEqual([]);
   });
 
   it("runs a fix action in Auto mode without asking, recorded as approved by auto", async () => {
     const { gate, tools, audit } = setup();
     ran.length = 0;
-    const request = permissionRequest(RESTART, { target: "shop-api" }, { mode: "auto", environment: { kind: "staging" } });
+    const request = permissionRequest(
+      RESTART,
+      { target: "shop-api" },
+      { mode: "auto", environment: { kind: "staging" } },
+    );
     expect((await gate.decide(request)).behavior).toBe("allow");
     expect((await tools.call("restart", { target: "shop-api" }, scope)).isError).toBe(false);
     expect(ran).toEqual([{ target: "shop-api" }]);
@@ -224,8 +253,15 @@ describe("fix actions: approval walls", () => {
   it("denies a fix action whose arguments make no valid action, without asking", async () => {
     const { gate } = setup();
     const verdict = await gate.verdict(
-      permissionRequest(dataToolName("server_fix"), { source: "web-1", action: "restart_unit", target: "x; reboot" }),
+      permissionRequest(dataToolName("server_fix"), {
+        source: "web-1",
+        action: "restart_unit",
+        target: "x; reboot",
+      }),
     );
-    expect(verdict).toEqual({ kind: "deny", message: "restart_unit needs a systemd unit, e.g. nginx.service." });
+    expect(verdict).toEqual({
+      kind: "deny",
+      message: "restart_unit needs a systemd unit, e.g. nginx.service.",
+    });
   });
 });

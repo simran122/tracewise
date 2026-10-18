@@ -4,7 +4,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
-import { type ChangeEvent, type ReactElement, useEffect } from "react";
+import { type ChangeEvent, type ReactElement, useEffect, useState } from "react";
 import {
   type Control,
   Controller,
@@ -22,6 +22,7 @@ import {
   repoRoleSchema,
   repoStackSchema,
 } from "../../../shared/schemas/project.js";
+import { PROJECT_SCOPE } from "../../../shared/schemas/data-source.js";
 import { uniqueSlug } from "../../../shared/slug.js";
 import { NEW_PROJECT_ID, type ProjectTab } from "../../app/routes.js";
 import { errorText } from "../../shared/api/http.js";
@@ -29,14 +30,17 @@ import { useCreateProject, useProjects, useSaveProject } from "../../shared/api/
 import { BrandLogo } from "../../shared/ui/BrandLogo.js";
 import { Button } from "../../shared/ui/Button.js";
 import { FieldFrame, TextField } from "../../shared/ui/Field.js";
-import { PageHeader, Panel } from "../../shared/ui/Panel.js";
+import { EmptyState, PageHeader, Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
 import { Select } from "../../shared/ui/Select.js";
 import { Switch } from "../../shared/ui/Switch.js";
 import { Tabs } from "../../shared/ui/Tabs.js";
 import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
+import { DataSourceDialog } from "./data-sources/DataSourceDialog.js";
 import { DataSourcesSection } from "./data-sources/DataSourcesSection.js";
+import { useDataSources } from "../../shared/api/data-sources.js";
+import { Icon } from "../../shared/ui/Icon.js";
 import { ACCESS_LOCKED, ENV_ACCESS_LABEL, ENV_LABEL, ENV_TONE } from "./environments.js";
 
 type ProjectInput = z.input<typeof projectSchema>;
@@ -54,6 +58,7 @@ const BLANK: ProjectInput = {
 const TABS: readonly { readonly value: ProjectTab; readonly label: string }[] = [
   { value: "general", label: "General" },
   { value: "environments", label: "Environments" },
+  { value: "apis", label: "APIs" },
 ];
 
 /** Which tab holds each top-level field, so a failed save opens the tab with the first error. */
@@ -443,12 +448,66 @@ const EnvironmentsTab = ({ form }: { readonly form: Form }): ReactElement => (
   </div>
 );
 
+/** APIs belong to the project: every environment's runs can use them. */
+const ApisTab = ({ isNew }: { readonly isNew: boolean }): ReactElement | null => {
+  const { projectId } = projectRoute.useParams();
+  const projects = useProjects().data;
+  const saved = !isNew && (projects?.some((p) => p.id === projectId) ?? false);
+  const apis = useDataSources(projectId, saved).data?.filter((s) => s.environment === PROJECT_SCOPE);
+  const [adding, setAdding] = useState(false);
+  if (!saved) {
+    return (
+      <EmptyState title="Save the project first" art={<Icon name="plug" size={28} />}>
+        APIs attach to a saved project.
+      </EmptyState>
+    );
+  }
+  if (!apis) return null;
+  if (apis.length > 0) {
+    return (
+      <Panel title="APIs">
+        <DataSourcesSection projectId={projectId} environment={PROJECT_SCOPE} saved />
+      </Panel>
+    );
+  }
+  return (
+    <>
+      <EmptyState
+        title="No APIs yet"
+        art={<Icon name="plug" size={28} />}
+        action={
+          <Button
+            icon="plus"
+            onClick={() => {
+              setAdding(true);
+            }}
+          >
+            Add API
+          </Button>
+        }
+      >
+        Pick a provider and paste its key: every environment can use it.
+      </EmptyState>
+      {adding ? (
+        <DataSourceDialog
+          projectId={projectId}
+          environment={PROJECT_SCOPE}
+          onClose={() => {
+            setAdding(false);
+          }}
+        />
+      ) : null}
+    </>
+  );
+};
+
 // ---------------------------------------------------------------- Page
 const TAB_VIEWS: Readonly<
-  Record<ProjectTab, (props: { readonly form: Form; readonly isNew: boolean }) => ReactElement>
+  Record<ProjectTab, (props: { readonly form: Form; readonly isNew: boolean }) => ReactElement | null>
 > = {
   general: GeneralTab,
   environments: EnvironmentsTab,
+  apis: ApisTab,
 };
 
 export const ProjectEditorPage = (): ReactElement => {

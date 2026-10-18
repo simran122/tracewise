@@ -224,7 +224,7 @@ describe("Coroot through its own MCP server", () => {
     });
     coroot.role = "Editor";
     const editor = await tester.test("shop", "production", "coroot");
-    expect(editor.warnings[0]).toMatch(/Editor role, which can resolve alerts/);
+    expect(editor.warnings[0]).toBe("This Editor key can resolve alerts: a Viewer key would be safer.");
   });
 
   it("never calls Coroot's write tool", () => {

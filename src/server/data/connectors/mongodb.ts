@@ -196,9 +196,7 @@ export const mongodbConnector: Connector<"mongodb", MongoHandle> = {
       summary: `MongoDB ${String(build["version"])} · database ${h.db.databaseName} · user ${user}`,
       warnings:
         canWrite && scope.environment !== "local"
-          ? [
-              "This user can write. Tracewise only reads, but a user with only the read role makes writes impossible even if every app check failed.",
-            ]
+          ? ["This user can write: a user with only the read role would be safer."]
           : [],
     };
   },
