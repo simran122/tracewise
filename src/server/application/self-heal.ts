@@ -1,9 +1,10 @@
 import { openSync, readSync, statSync, closeSync } from "node:fs";
+import { SELF_HEAL_PROJECT_ID } from "../../shared/constants.js";
 import type { ProjectDto } from "../../shared/schemas/project.js";
 import type { ProjectStore } from "../persistence/stores.js";
 
 /** The built-in project self-heal runs against: Tracewise's own repository. */
-export const SELF_PROJECT_ID = "tracewise-self";
+export const SELF_PROJECT_ID = SELF_HEAL_PROJECT_ID;
 export const SELF_ENVIRONMENT = "local" as const;
 
 const LOG_TAIL_BYTES = 64 * 1024;

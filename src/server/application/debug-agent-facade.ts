@@ -53,6 +53,7 @@ import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
 import type { LeadSessions } from "./lead-sessions.js";
 import type { RunTitleWriter } from "./run-titles.js";
 import { SELF_ENVIRONMENT, SELF_PROJECT_ID, type SelfHealPlanner } from "./self-heal.js";
+import type { ServiceController } from "../ops/service-control.js";
 
 export interface FacadeDeps {
   readonly commands: CommandBus;
@@ -78,6 +79,8 @@ export interface FacadeDeps {
   readonly healthNotices: HealthNoticeStore;
   /** Prepares a self-heal run against Tracewise's own repo. */
   readonly selfHeal: SelfHealPlanner;
+  /** Rebuilds and restarts the service (to load a self-heal fix), after your explicit confirmation. */
+  readonly service: ServiceController;
   readonly logger: Logger;
 }
 
@@ -166,6 +169,12 @@ export class DebugAgentFacade {
       { projectId: SELF_PROJECT_ID, environment: SELF_ENVIRONMENT, problem: this.deps.selfHeal.problem() },
       actor,
     );
+  }
+
+  /** Load a self-heal fix: rebuild and restart the service. You confirm this; a failed build leaves the app up. */
+  async restartForSelfHeal(actor: Actor): Promise<void> {
+    this.deps.logger.info("Self-heal restart requested", { actor });
+    await this.deps.service.rebuildAndRestart();
   }
 
   async deleteRun(runId: string, actor: Actor): Promise<void> {

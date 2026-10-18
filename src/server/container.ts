@@ -39,6 +39,7 @@ import { SignInThrottle } from "./auth/sign-in-throttle.js";
 import { AccountStore } from "./persistence/account-store.js";
 import { DebugAgentFacade } from "./application/debug-agent-facade.js";
 import { SelfHealPlanner } from "./application/self-heal.js";
+import { LaunchdServiceController } from "./ops/service-control.js";
 import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
 import { RunManager } from "./application/run-manager.js";
 import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
@@ -497,6 +498,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       join(config.homeDir, "logs", "server.log"),
       `http://localhost:${String(config.port)}`,
     ),
+    service: new LaunchdServiceController(config.selfRepoPath, process.getuid?.() ?? 0),
     logger,
   });
   const dashboard = `http://localhost:${config.port}`;

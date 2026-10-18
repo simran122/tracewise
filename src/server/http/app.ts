@@ -205,6 +205,10 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       { schema: { response: { 201: runSummarySchema } } },
       async (_request, reply) => reply.code(201).send(await facade.startSelfHeal("dashboard")),
     );
+    api.post("/api/self-heal/restart", async (_request, reply) => {
+      await facade.restartForSelfHeal("dashboard");
+      return reply.code(202).send();
+    });
     registerAccountRoutes(plugin, options.auth);
     registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester, options.data.kms);
     registerSshKeyRoutes(plugin, options.sshKeys, options.data.commands);

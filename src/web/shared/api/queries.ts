@@ -139,6 +139,11 @@ export const useStartSelfHeal = (): UseMutationResult<RunSummary, Error, void> =
   });
 };
 
+export const useRestartForSelfHeal = (): UseMutationResult<void, Error, void> =>
+  useMutation({
+    mutationFn: () => requestVoid("/api/self-heal/restart", { method: "POST" }),
+  });
+
 export const useDismissHealthNotice = (): UseMutationResult<void, Error, number> => {
   const client = useQueryClient();
   return useMutation({
