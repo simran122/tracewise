@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { RunEventDto, StoredRunEvent } from "../../../shared/schemas/events.js";
-import { buildConversation, currentActivity, toolSummary, toolTarget, withNotes } from "./conversation.js";
+import {
+  EVERY_LANE,
+  buildConversation,
+  currentActivity,
+  toolSummary,
+  toolTarget,
+  withNotes,
+} from "./conversation.js";
 
 const AT = "2026-10-16T10:00:00.000Z";
 /** Omit distributed over the union, so each event type keeps its own fields. */
@@ -498,5 +505,21 @@ describe("the Lead answering you", () => {
       },
     };
     expect(currentActivity([terminal, started, inside])[0]?.since).toBe(AT);
+  });
+});
+
+describe("the problem you reported", () => {
+  it("opens the conversation as your first message, in every lane", () => {
+    const items = buildConversation([ev({ type: "status", phase: "run", status: "triage" })], {
+      problem: "Cart page crashes on null.toFixed",
+      at: AT,
+    });
+    expect(items[0]).toMatchObject({
+      kind: "message",
+      mine: true,
+      text: "Cart page crashes on null.toFixed",
+      at: AT,
+      lane: EVERY_LANE,
+    });
   });
 });

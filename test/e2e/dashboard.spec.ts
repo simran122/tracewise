@@ -415,6 +415,77 @@ test("a run started in another project shows in the run list: the project picker
   }
 });
 
+test("the run page works in a small window: nothing runs off the side, the message box stays on screen", async ({
+  page,
+}) => {
+  await signIn(page);
+  const created = await page.request.post("/api/runs", {
+    data: {
+      projectId: "sample-shop",
+      environment: "local",
+      problem: "Small window",
+      sandbox: false,
+      mode: "manual",
+    },
+  });
+  const { id } = z.object({ id: z.string() }).parse(await created.json());
+  const status = async (): Promise<string> =>
+    z.object({ status: z.string() }).parse(await (await page.request.get(`/api/runs/${id}`)).json()).status;
+  const sizes = [
+    { width: 760, height: 520 },
+    { width: 1280, height: 480 },
+  ];
+  const check = async (): Promise<void> => {
+    for (const size of sizes) {
+      await page.setViewportSize(size);
+      for (const tab of ["conversation", "rca", "evidence", "changes"]) {
+        await page.goto(`/runs/${id}?tab=${tab}`);
+        await expect(page.getByRole("tab", { selected: true })).toBeVisible();
+        const overflow = z
+          .number()
+          .parse(
+            await page.evaluate(
+              "document.documentElement.scrollWidth - document.documentElement.clientWidth",
+            ),
+          );
+        expect(overflow, `${tab} at ${String(size.width)}×${String(size.height)}`).toBeLessThanOrEqual(0);
+      }
+      await page.goto(`/runs/${id}?tab=conversation`);
+      await expect(page.getByPlaceholder(/Ask the Lead/)).toBeInViewport();
+      // The chat gets the room, not a sliver under the run list.
+      const chatHeight = z
+        .number()
+        .parse(await page.evaluate('document.querySelector(".virtual-scroll.messages").clientHeight'));
+      expect(chatHeight, `chat at ${String(size.width)}×${String(size.height)}`).toBeGreaterThan(150);
+    }
+  };
+  try {
+    // While it runs (waiting for your approval)…
+    await check();
+    // …and once it's finished, with the RCA, its side panel and the changes.
+    await expect
+      .poll(async () =>
+        z.array(z.unknown()).parse(await (await page.request.get("/api/approvals?status=pending")).json()),
+      )
+      .not.toEqual([]);
+    const pending = z
+      .array(z.object({ id: z.string() }))
+      .parse(await (await page.request.get("/api/approvals?status=pending")).json());
+    for (const approval of pending) {
+      await page.request.post(`/api/approvals/${approval.id}/decision`, { data: { approve: true } });
+    }
+    await page.request.post(`/api/runs/${id}/sandbox`, { data: { enabled: false } });
+    await expect.poll(status, { timeout: 20_000 }).toBe("succeeded");
+    await check();
+  } finally {
+    if ((await status()) !== "succeeded") {
+      // Free the project's repos: only one run may work in them at a time.
+      await page.request.post(`/api/runs/${id}/stop`);
+      await expect.poll(status).toBe("stopped");
+    }
+  }
+});
+
 test("the sidebar collapses to icons and the chat can be widened (and reset)", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Runs" }).first().click();

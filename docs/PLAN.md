@@ -4,15 +4,17 @@
 
 > Status: **approved 2026-10-16**.
 
-## ▶ Resume here (updated 2026-10-17)
+## ▶ Resume here (updated 2026-10-18)
 
 Read this block first in a new session; the detailed history follows under "Progress".
 
 **State:** everything is committed and pushed — run `git log -1` for the latest commit; the working tree should be clean. Green at that commit:
-`npm run check` (typecheck, lint, **461** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
-OpenSSH / k3s containers, bundle budget) and `npm run e2e` (**16** Playwright tests, fake Claude CLI). The app runs as a
-launchd service at http://localhost:4317 (`npm run service:restart` after every change; logs in
-`~/.debug-agent/logs/server.log`). Database at migration **15**.
+`npm run check` (typecheck, lint, **474** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
+OpenSSH / k3s containers, bundle budget) and `npm run e2e` (**22** Playwright tests, fake Claude CLI). The app runs as a
+launchd service at http://localhost:4317: `npm run service:install` once builds it and starts it at every login (it
+restarts if it crashes); `npm run service:restart` after every change; logs in `~/.debug-agent/logs/server.log`.
+Database at migration **16**. Your only project is **Parallel**: the Sample Shop project was removed on 2026-10-18 (backup:
+`~/.debug-agent/runs.db.bak-before-sample-shop-removal`); its fixture stays in `test/fixtures` for the automated tests only.
 
 | Phase | Status |
 |-------|--------|
@@ -24,7 +26,7 @@ launchd service at http://localhost:4317 (`npm run service:restart` after every 
 | P4b Machines, fixes, skills (M1–M5) | ✅ done (diagnostics, Kubernetes, fix actions, code fixes + FixReport, skills + own SKILL.md upload) |
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
 | Browser: any site on request (asks in Manual), Lead chat gets Chrome | ✅ done (§9.2 rule 3) |
-| **P4d Claude integration** | 🟡 **in progress** — steps 2 (login health) and 3 (run titles) done; the first real run with you (2026-10-17) led to the live-run and run-speed work below; step 1 continues |
+| **P4d Claude integration** | 🟡 **in progress** — steps 2 and 3 done, fast chat and the UX-test fixes done; only step 1's remaining real runs with you on Parallel are left |
 | P5 Jira + Bitbucket | ⬜ after P4d (§16 row, §9.3 Jira hard rule, §10 Jira / Bitbucket, backlog E5) |
 | P6 Slack | ⬜ not started |
 | P7 Ops + hardening | ⬜ not started |
@@ -108,16 +110,14 @@ and `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` stay stripped from every proces
     6. Measure.
     7. Compact chat Lead on Sonnet; only your message per turn.
   - Spike: one process handles several turns (warm turn: first token after 0.99 s), interrupt works, `--resume` works with stream-json input.
-- Not measured yet: a real run with the new flow, which needs the sample shop's planted bug back (your Fix it run fixed it in the working tree).
-- Still open from the UX test (2026-10-17): RCA text renders raw Markdown; the run page in short or narrow windows; the original problem isn't shown on the run page; the rest is in that report.
+- ✅ **From your use on 2026-10-17/18:** New run opens straight to its form (Settings load with the app; buttons in the pinned footer; large dialogs 600px); data-source copy for unsaved environments; every empty state centred; the project picker follows the run you open; chat answers get 80 tool calls and wrap up from what they found at the limit; GitHub-flavoured Markdown (tables, section headings) in chat and in the RCA; your report opens the conversation; in a narrow window an open run gets the whole height.
+- **Left in P4d (needs you, on Parallel):** a full RCA where agents use Claude in Chrome; Fix it in Manual and in Auto; an approved skill used by an agent; a fix action on staging (Parallel has production only: needs a staging environment).
 
 Then **P5**. Before it, spike #9 needs you: run `claude`, then `/mcp`, and authenticate **Atlassian** (and **Slack**
 for P6) so the Jira/Bitbucket tool names can be recorded.
 
 **Open items:**
-- **Acceptance run with you** (P3 + P4 M5; part of P4d step 1): a real RCA from the browser with Claude in Chrome. Start the fixture with
-  `npm run fixture:shop` (web :5180, API :3010). Your saved *Sample Shop* project still points at 5173/3000 — ask you
-  before changing it.
+- **Acceptance run with you** (P3 + P4 M5; part of P4d step 1): a real RCA from the browser with Claude in Chrome, on Parallel.
 - Optional, offered: a GitHub token for skill sources (5,000 requests/hour instead of 60).
 
 **Working rules to keep** (also in `CLAUDE.md` and memory):

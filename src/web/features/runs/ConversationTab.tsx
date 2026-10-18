@@ -64,7 +64,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const chatArea = useRef<HTMLDivElement>(null);
   const width = useChatWidth();
   const [notes, setNotes] = useState<readonly LocalNote[]>([]);
-  const built = buildConversation(events);
+  const built = buildConversation(events, { problem: run.problem, at: run.createdAt });
   const items = withNotes(built, notes);
   /** Answers and failures go into the chat where they happened, not into a pop-up. */
   const say = (text: string, tone: NoticeTone = "run"): void => {

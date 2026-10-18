@@ -46,3 +46,17 @@ export const Markdown = ({ children }: { readonly children: string }): ReactElem
     </ReactMarkdown>
   </div>
 );
+
+/** One line of agent text inside a list item, cell or sentence (an RCA's summary, steps, fixes): no paragraph. */
+export const InlineMarkdown = ({ children }: { readonly children: string }): ReactElement => (
+  <span className="markdown-inline">
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={[rehypeSanitize]}
+      disallowedElements={["p"]}
+      unwrapDisallowed
+    >
+      {children}
+    </ReactMarkdown>
+  </span>
+);

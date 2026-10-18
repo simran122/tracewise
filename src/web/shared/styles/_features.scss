@@ -10,6 +10,15 @@
   @media (width <= 900px) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 220px) minmax(0, 1fr);
+
+    // A narrow window shows the list or the open run, not both: the chat needs the height.
+    &.run-open {
+      grid-template-rows: minmax(0, 1fr);
+
+      > .run-list {
+        display: none;
+      }
+    }
   }
 }
 

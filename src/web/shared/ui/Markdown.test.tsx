@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Markdown } from "./Markdown.js";
+import { InlineMarkdown, Markdown } from "./Markdown.js";
 
 describe("Markdown", () => {
   it("renders the Lead's tables as tables, not as one line of pipes", () => {
@@ -32,5 +32,22 @@ describe("Markdown", () => {
     const { container } = render(<Markdown>{'<img src="x" onerror="alert(1)"> **bold**'}</Markdown>);
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("bold").tagName).toBe("STRONG");
+  });
+});
+
+describe("InlineMarkdown", () => {
+  it("renders an RCA line's bold and code instead of showing the asterisks and backticks", () => {
+    const { container } = render(
+      <ul>
+        <li>
+          <InlineMarkdown>{"**Root cause:** `quote.js` sends `quantity`"}</InlineMarkdown>
+        </li>
+      </ul>,
+    );
+    expect(screen.getByText("Root cause:").tagName).toBe("STRONG");
+    expect(screen.getByText("quote.js").tagName).toBe("CODE");
+    expect(container.textContent).not.toContain("**");
+    // Inline: no paragraph inside the list item.
+    expect(container.querySelector("li p")).toBeNull();
   });
 });

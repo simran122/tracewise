@@ -1,4 +1,4 @@
-import { Link, Outlet } from "@tanstack/react-router";
+import { Link, Outlet, useParams } from "@tanstack/react-router";
 import { type ReactElement, useId, useState } from "react";
 import type { RunSummary } from "../../../shared/schemas/api.js";
 import { ALL_PROJECTS, openNewRun, projectFilter } from "../../app/ui-state.js";
@@ -18,6 +18,7 @@ import {
 import { leadAgent } from "../../shared/lib/agents.js";
 import { timeAgo } from "../../shared/lib/format.js";
 import { RUN_STATUS } from "../../shared/lib/status.js";
+import { cx } from "../../shared/lib/cx.js";
 import { useStore } from "../../shared/lib/store.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { Button } from "../../shared/ui/Button.js";
@@ -116,6 +117,8 @@ const FilterPanel = ({ filters }: { readonly filters: HistoryFilters }): ReactEl
 };
 
 export const RunsLayout = (): ReactElement => {
+  // A run is open: in a narrow window it gets the whole height (the list is under Runs in the menu).
+  const runOpen = useParams({ strict: false }).runId !== undefined;
   const project = useStore(projectFilter);
   const filters = useStore(historyFilters);
   const [showFilters, setShowFilters] = useState(activeFilterCount(filters) > 0);
@@ -132,7 +135,7 @@ export const RunsLayout = (): ReactElement => {
     : runs;
   const filterCount = activeFilterCount(filters);
   return (
-    <div className="runs-layout">
+    <div className={cx("runs-layout", runOpen && "run-open")}>
       <section className="run-list" aria-label="Runs">
         <div className="run-search">
           <Icon name="search" size={16} className="muted" />

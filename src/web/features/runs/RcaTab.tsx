@@ -14,6 +14,7 @@ import { AgentIcon } from "../../shared/ui/AgentIcon.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { EmptyState, Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
+import { InlineMarkdown } from "../../shared/ui/Markdown.js";
 
 const Section = ({
   title,
@@ -32,7 +33,9 @@ const Bullets = ({ items }: { readonly items: readonly string[] }): ReactElement
   items.length === 0 ? null : (
     <ul>
       {items.map((item) => (
-        <li key={item}>{item}</li>
+        <li key={item}>
+          <InlineMarkdown>{item}</InlineMarkdown>
+        </li>
       ))}
     </ul>
   );
@@ -151,7 +154,9 @@ const FixReports = ({ run }: { readonly run: RunDetail }): ReactElement | null =
               {fix.filesChanged.length === 1 ? "1 file" : `${String(fix.filesChanged.length)} files`}
             </span>
           </span>
-          <p>{fix.summary}</p>
+          <p>
+            <InlineMarkdown>{fix.summary}</InlineMarkdown>
+          </p>
           <Bullets items={fix.rollback.map((step) => `Undo: ${step}`)} />
           <Bullets items={fix.risks.map((risk) => `Risk: ${risk}`)} />
         </li>
@@ -173,18 +178,24 @@ const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail
         </span>
       </div>
       <h2 className="doc-title">{rca.title}</h2>
-      <p>{rca.summary}</p>
+      <p>
+        <InlineMarkdown>{rca.summary}</InlineMarkdown>
+      </p>
     </header>
     <Section title="Root cause">
       <p className="mono root-cause">{rca.rootCause.location}</p>
-      <p>{rca.rootCause.mechanism}</p>
+      <p>
+        <InlineMarkdown>{rca.rootCause.mechanism}</InlineMarkdown>
+      </p>
     </Section>
     <Section title="Impact">
       <dl className="facts">
         <dt>Environment</dt>
         <dd>{rca.impact.environment}</dd>
         <dt>Affected</dt>
-        <dd>{rca.impact.affected}</dd>
+        <dd>
+          <InlineMarkdown>{rca.impact.affected}</InlineMarkdown>
+        </dd>
         {rca.impact.since ? (
           <>
             <dt>Since</dt>
@@ -197,7 +208,8 @@ const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail
       <ol className="timeline">
         {rca.timeline.map((entry) => (
           <li key={`${entry.at ?? ""}${entry.event}`}>
-            {entry.at ? <span className="mono muted">{entry.at}</span> : null} {entry.event}
+            {entry.at ? <span className="mono muted">{entry.at}</span> : null}{" "}
+            <InlineMarkdown>{entry.event}</InlineMarkdown>
           </li>
         ))}
       </ol>
@@ -205,10 +217,16 @@ const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail
     <Section title="Reproduction">
       <ol>
         {rca.reproduction.steps.map((step) => (
-          <li key={step}>{step}</li>
+          <li key={step}>
+            <InlineMarkdown>{step}</InlineMarkdown>
+          </li>
         ))}
       </ol>
-      {rca.reproduction.notes ? <p className="muted">{rca.reproduction.notes}</p> : null}
+      {rca.reproduction.notes ? (
+        <p className="muted">
+          <InlineMarkdown>{rca.reproduction.notes}</InlineMarkdown>
+        </p>
+      ) : null}
     </Section>
     {rca.contributingFactors.length > 0 ? (
       <Section title="Contributing factors">
@@ -233,7 +251,13 @@ const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail
         <ul>
           {rca.ruledOut.map((item) => (
             <li key={item.hypothesis}>
-              <b>{item.hypothesis}</b> — <span className="muted">{item.how}</span>
+              <b>
+                <InlineMarkdown>{item.hypothesis}</InlineMarkdown>
+              </b>{" "}
+              —{" "}
+              <span className="muted">
+                <InlineMarkdown>{item.how}</InlineMarkdown>
+              </span>
             </li>
           ))}
         </ul>

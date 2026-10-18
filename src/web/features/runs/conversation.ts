@@ -451,9 +451,28 @@ export const withNotes = (items: readonly ChatItem[], notes: readonly LocalNote[
 };
 
 /** O(n) over the events; items are new objects, so React can compare by identity. */
-export const buildConversation = (events: readonly StoredRunEvent[]): ChatItem[] => {
+/** The problem you reported when you started the run: the conversation opens with it, as your first message. */
+export interface RunOpening {
+  readonly problem: string;
+  readonly at: string;
+}
+
+export const buildConversation = (events: readonly StoredRunEvent[], opening?: RunOpening): ChatItem[] => {
   const builder: Builder = {
-    items: [],
+    items: opening
+      ? [
+          {
+            kind: "message",
+            id: "problem",
+            lane: EVERY_LANE,
+            agent: "you",
+            mine: true,
+            text: opening.problem,
+            at: opening.at,
+            toAgent: null,
+          },
+        ]
+      : [],
     specialists: new Map(),
     steps: new Map(),
     approvals: new Map(),
