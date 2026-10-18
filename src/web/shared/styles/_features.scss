@@ -1160,6 +1160,21 @@ kbd {
   color: var(--warn);
 }
 
+.kms-key-row {
+  .field-label:empty {
+    display: none;
+  }
+
+  .secret-edit {
+    flex-direction: row;
+    align-items: center;
+
+    .input {
+      flex: 1;
+    }
+  }
+}
+
 // ---------- servers: host key + log targets ----------
 .host-key {
   display: flex;

@@ -38,9 +38,18 @@ const KmsKeyField = ({
   const clear = useClearKmsKey(projectId);
   if (!status) return null;
   return (
-    <div className="kms-key-row">
+    <div className="kms-key-row source-card">
+      <div className="row">
+        <Icon name="key-round" size={16} />
+        <span className="grow"><b>KMS key</b> <span className="muted">Decrypt credentials from the database</span></span>
+        {status.saved ? (
+          <Pill tone="ok" dot>Saved</Pill>
+        ) : (
+          <Pill tone="warn" dot>Not set</Pill>
+        )}
+      </div>
       <SecretField
-        label="KMS key"
+        label=""
         placeholder="64-character hex master key"
         saved={status.saved}
         updatedAt={status.updatedAt}
