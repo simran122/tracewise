@@ -826,51 +826,48 @@ a.list-item:hover {
   }
 
   // Text never touches a table: room above and below it (a table right under its heading stays close to it).
-  > * + table,
-  > table + * {
+  > * + .md-table,
+  > .md-table + * {
     margin-top: 16px;
   }
 
-  > :is(h1, h2, h3, h4) + table {
+  > :is(h1, h2, h3, h4) + .md-table {
     margin-top: 10px;
   }
 
-  // Tables (reports, metrics): a card of their own, as wide as their content, scrolling sideways when wider.
-  table {
+  // Tables (reports, metrics): a card as wide as their content, scrolling sideways when wider. The table inside
+  // keeps its own layout, so columns never squeeze to fit.
+  .md-table {
     display: block;
-    width: max-content;
+    width: fit-content;
     max-width: 100%;
     overflow-x: auto;
     border: 1px solid var(--hairline);
     border-radius: 12px;
-    border-collapse: separate;
-    border-spacing: 0;
     background: var(--sunken);
+  }
+
+  table {
+    border-collapse: collapse;
     font-size: 13px;
     font-variant-numeric: tabular-nums;
     overflow-wrap: normal;
+    line-height: 1.45;
   }
 
   th,
   td {
-    padding: 9px 18px;
+    padding: 8px 14px;
     border-bottom: 1px solid var(--hairline);
-    vertical-align: middle;
-  }
-
-  // Columns the text aligns (e.g. numbers to the right) keep it.
-  th:not([align]),
-  td:not([align]) {
     text-align: left;
+    vertical-align: top;
   }
 
   th {
     background: color-mix(in srgb, var(--fg) 4%, transparent);
     color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
     white-space: nowrap;
   }
 
@@ -878,10 +875,38 @@ a.list-item:hover {
     color: var(--fg-soft);
   }
 
-  // The row's name (a node, an app).
+  // The row's name (a day, a node, an app).
   td:first-child {
     color: var(--fg);
     font-weight: 500;
+  }
+
+  // Column kinds come from rehype-tables: numbers line up on the right, short values stay on one line.
+  .num,
+  .nowrap {
+    white-space: nowrap;
+  }
+
+  .num {
+    text-align: right;
+  }
+
+  .wrap {
+    min-width: 24ch;
+    max-width: 60ch;
+  }
+
+  // Columns the writer aligned (|:---|, |---:|) keep it.
+  [align="left"] {
+    text-align: left;
+  }
+
+  [align="center"] {
+    text-align: center;
+  }
+
+  [align="right"] {
+    text-align: right;
   }
 
   tbody tr:hover {

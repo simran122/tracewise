@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { rehypeTables } from "./rehype-tables.js";
 
 /** The text after a section title, without the line break that ended the title. */
 const afterTitle = (rest: readonly PhrasingContent[]): PhrasingContent[] => {
@@ -41,7 +42,7 @@ const remarkSectionTitles =
  */
 export const Markdown = ({ children }: { readonly children: string }): ReactElement => (
   <div className="markdown">
-    <ReactMarkdown remarkPlugins={[remarkGfm, remarkSectionTitles]} rehypePlugins={[rehypeSanitize]}>
+    <ReactMarkdown remarkPlugins={[remarkGfm, remarkSectionTitles]} rehypePlugins={[rehypeSanitize, rehypeTables]}>
       {children}
     </ReactMarkdown>
   </div>

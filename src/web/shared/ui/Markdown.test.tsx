@@ -10,6 +10,25 @@ describe("Markdown", () => {
     expect(screen.getByRole("cell", { name: "25%" })).toBeInTheDocument();
   });
 
+  it("lines report columns up: numbers right, short values on one line, prose wrapping", () => {
+    const { container } = render(
+      <Markdown>
+        {[
+          "| Day | Impressions | Spend (SGD) | Note |",
+          "|---|---|---|---|",
+          "| 14 Oct | 377,054 | 120.00 | Last written on 16 Oct and not refreshed on the later syncs |",
+          "| 15 Oct | 716,608 | — | ok |",
+        ].join("\n")}
+      </Markdown>,
+    );
+    expect(container.querySelector(".md-table > table")).not.toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Impressions" })).toHaveClass("num");
+    expect(screen.getByRole("cell", { name: "716,608" })).toHaveClass("num");
+    expect(screen.getByRole("cell", { name: "—" })).toHaveClass("num");
+    expect(screen.getByRole("cell", { name: "14 Oct" })).toHaveClass("nowrap");
+    expect(screen.getByRole("cell", { name: "ok" })).toHaveClass("wrap");
+  });
+
   it("makes a bold line above its text a section heading, so a report's sections stand apart", () => {
     render(<Markdown>{"**Nodes (4 nodes, all up)**\nFour nodes, 2 vCPU each.\n\n**Findings**"}</Markdown>);
     expect(screen.getByRole("heading", { level: 3, name: "Nodes (4 nodes, all up)" })).toBeInTheDocument();
