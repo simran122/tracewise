@@ -31,6 +31,7 @@ import {
   LEAD_LANE,
   type LocalNote,
   type NoticeTone,
+  WAITING_FOR_APPROVAL,
   buildConversation,
   currentActivity,
   draftItems,
@@ -41,10 +42,20 @@ const SANDBOX_ANSWERS: Readonly<Record<string, boolean>> = { on: true, yes: true
 
 const ALL_LANES = "all";
 
-const LaneLabel = ({ agent, name }: { readonly agent: string; readonly name: string }): ReactElement => (
+const LaneLabel = ({
+  agent,
+  name,
+  waiting = false,
+}: {
+  readonly agent: string;
+  readonly name: string;
+  /** This lane is blocked on your approval: show a dot so it reads as "needs you", not "slow". */
+  readonly waiting?: boolean;
+}): ReactElement => (
   <>
     <AgentIcon agent={agentMeta(agent)} size={14} />
     {name}
+    {waiting ? <span className="lane-needs-you" aria-label="waiting for your approval" /> : null}
   </>
 );
 
@@ -91,12 +102,24 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const inLane =
     lane === ALL_LANES ? visible : visible.filter((item) => item.lane === lane || item.lane === EVERY_LANE);
   const rows = inLane;
+  // Lanes blocked on your approval: their tab gets a "needs you" dot, so a waiting lane never looks merely slow.
+  const waitingLanes = new Set(
+    working.filter((entry) => entry.doing === WAITING_FOR_APPROVAL).map((entry) => entry.lane),
+  );
   const lanes: SegmentOption<string>[] = [
-    { value: ALL_LANES, label: "All" },
-    { value: LEAD_LANE, label: <LaneLabel agent="lead" name="Lead" /> },
+    {
+      value: ALL_LANES,
+      label: (
+        <>
+          All
+          {waitingLanes.size > 0 ? <span className="lane-needs-you" aria-label="waiting for your approval" /> : null}
+        </>
+      ),
+    },
+    { value: LEAD_LANE, label: <LaneLabel agent="lead" name="Lead" waiting={waitingLanes.has(LEAD_LANE)} /> },
     ...run.investigations.map((inv) => ({
       value: inv.repoId,
-      label: <LaneLabel agent={inv.specialist} name={inv.repoId} />,
+      label: <LaneLabel agent={inv.specialist} name={inv.repoId} waiting={waitingLanes.has(inv.repoId)} />,
     })),
   ];
   const latestPending = items.findLast((item) => item.kind === "approval" && item.decision === "pending");

@@ -88,6 +88,8 @@ export interface LocalNote {
 /** Lanes: the Lead's, one per repo investigation, or every lane (hand-offs, the RCA, run-level notices). */
 export const LEAD_LANE = "lead";
 export const EVERY_LANE = "*";
+/** A lane's activity label when it is blocked on your approval, so a waiting lane is never mistaken for a slow one. */
+export const WAITING_FOR_APPROVAL = "Waiting for your approval";
 
 export type ChatItem = ChatItemBody & { readonly lane: string };
 
@@ -586,7 +588,7 @@ export const currentActivity = (events: readonly StoredRunEvent[]): Activity[] =
       toolCall: () => (event.type === "toolCall" ? toolActivity(event.phase, event.toolName) : thinking),
       approvalRequested: () => {
         beforeApproval.set(lane, current?.doing ?? thinking);
-        return "Waiting for your approval";
+        return WAITING_FOR_APPROVAL;
       },
       approvalResolved: () => beforeApproval.get(lane) ?? thinking,
     };
