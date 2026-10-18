@@ -7,7 +7,7 @@ import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
-import { KmsService, kmsDecryptTool, kmsFetchTool } from "./data/kms.js";
+import { KmsService, kmsAllowHostTool, kmsFetchTool, kmsVerifyTool } from "./data/kms.js";
 import {
   DataToolService,
   dataSourcesListTool,
@@ -412,7 +412,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     sshKeys,
     apiDocs,
   );
-  const kms = new KmsService(secrets, dataSourceStore, clock);
+  const kms = new KmsService(secrets, dataSourceStore, database, clock);
   const api = apiConnector(apiDocs);
   const tester = new ConnectionTester(
     [
@@ -429,7 +429,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const dataTools = new DataToolService(
     [
       dataSourcesListTool,
-      kmsDecryptTool(kms),
+      kmsVerifyTool(kms),
+      kmsAllowHostTool(kms),
       kmsFetchTool(kms),
       memorySearchTool(memory),
       skillSuggestTool(skills),

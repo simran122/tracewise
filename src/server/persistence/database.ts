@@ -235,6 +235,18 @@ const MIGRATIONS: readonly Migration[] = [
     version: 19,
     sql: `ALTER TABLE api_docs ADD COLUMN base_url TEXT;`,
   },
+  {
+    // Hosts you confirmed in chat: the only places kms_fetch may send a decrypted credential.
+    version: 20,
+    sql: `
+      CREATE TABLE kms_hosts (
+        project_id TEXT NOT NULL,
+        host TEXT NOT NULL,
+        confirmed_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, host)
+      );
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

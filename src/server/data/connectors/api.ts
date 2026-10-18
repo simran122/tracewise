@@ -71,7 +71,7 @@ const parseBody = (text: string): unknown => {
   }
 };
 
-interface ApiAnswer {
+export interface ApiAnswer {
   readonly status: number;
   readonly body: unknown;
 }
@@ -96,7 +96,7 @@ const send = (request: ApiRequest): Promise<Response> =>
     signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
   });
 
-const getOnce = async (request: ApiRequest): Promise<ApiAnswer> => {
+export const getOnce = async (request: ApiRequest): Promise<ApiAnswer> => {
   const response = await send(request);
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
