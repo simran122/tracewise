@@ -106,6 +106,14 @@ export const chatMessageRequestSchema = z.strictObject({ text: z.string().trim()
 
 export const sandboxChoiceRequestSchema = z.strictObject({ enabled: z.boolean() });
 
+export const HEALTH_NOTICE_KINDS = ["crash"] as const;
+export const healthNoticeSchema = z.strictObject({
+  id: z.number(),
+  kind: z.enum(HEALTH_NOTICE_KINDS),
+  detail: z.string(),
+  createdAt: z.string(),
+});
+
 export const errorResponseSchema = z.strictObject({
   error: z.string(),
   code: z.string(),
@@ -123,3 +131,4 @@ export type DecisionRequest = z.infer<typeof decisionRequestSchema>;
 export type PermissionPrompt = z.infer<typeof permissionPromptSchema>;
 export type SandboxChoiceRequest = z.infer<typeof sandboxChoiceRequestSchema>;
 export type ChatMessageRequest = z.infer<typeof chatMessageRequestSchema>;
+export type HealthNotice = z.infer<typeof healthNoticeSchema>;

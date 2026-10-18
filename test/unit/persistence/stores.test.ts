@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { Database } from "../../../src/server/persistence/database.js";
 import {
+  HealthNoticeStore,
   RunEventLog,
   RunStore,
   SettingsStore,
@@ -294,5 +295,19 @@ describe("SqliteApprovalStore", () => {
     store.save(approval.snapshot());
     expect(store.list({ status: "pending" })).toHaveLength(0);
     expect(store.list({ runId: "run-1" })[0]).toMatchObject({ status: "approved", decidedVia: "dashboard" });
+  });
+});
+
+describe("HealthNoticeStore", () => {
+  it("records, lists active, and dismisses notices", () => {
+    const { db, clock } = setup();
+    const store = new HealthNoticeStore(db, clock);
+    expect(store.active()).toHaveLength(0);
+    store.record("crash", "Tracewise restarted after an unexpected shutdown.");
+    const active = store.active();
+    expect(active).toHaveLength(1);
+    expect(active[0]).toMatchObject({ kind: "crash" });
+    store.dismiss(active[0]?.id ?? 0);
+    expect(store.active()).toHaveLength(0);
   });
 });

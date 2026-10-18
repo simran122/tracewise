@@ -10,6 +10,8 @@ import {
   type ApprovalDto,
   approvalDtoSchema,
   type DecisionRequest,
+  type HealthNotice,
+  healthNoticeSchema,
   type RunDetail,
   type RunListQuery,
   runDetailSchema,
@@ -120,6 +122,21 @@ export const useDeleteRun = (): UseMutationResult<void, Error, string> => {
       client.removeQueries({ queryKey: queryKeys.run(id) });
       void client.invalidateQueries({ queryKey: queryKeys.runs() });
     },
+  });
+};
+
+export const useHealthNotices = (): UseQueryResult<HealthNotice[]> =>
+  useQuery({
+    queryKey: queryKeys.healthNotices,
+    queryFn: ({ signal }) => request("/api/health-notices", z.array(healthNoticeSchema), { signal }),
+  });
+
+export const useDismissHealthNotice = (): UseMutationResult<void, Error, number> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      requestVoid(`/api/health-notices/${String(id)}/dismiss`, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.healthNotices }),
   });
 };
 

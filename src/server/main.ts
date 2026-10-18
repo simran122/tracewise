@@ -6,7 +6,7 @@ const container = createServerContainer({
   env: process.env,
   logSink: { write: (line) => process.stderr.write(line) },
 });
-const { config, http, logger, runs, database, skills, claude, leadSessions } = container;
+const { config, http, logger, runs, database, skills, claude, leadSessions, crashSentinel } = container;
 
 // Claude Code's sign-in (PLAN §10b): checked now and every 5 minutes (no model call, so no usage), and before
 // every run.
@@ -31,6 +31,8 @@ setInterval(checkSkillUpdates, DAY_MS).unref();
 
 const shutdown = async (signal: string): Promise<void> => {
   logger.info("Shutting down", { signal });
+  // A clean exit: clear the marker so the next start doesn't report a crash.
+  crashSentinel.disarm();
   stopClaudeChecks();
   leadSessions.closeAll();
   await runs.stopAll();

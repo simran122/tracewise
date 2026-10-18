@@ -9,6 +9,7 @@ import { newRunDialog, railCollapsed } from "./ui-state.js";
 import { useShortcuts } from "../features/palette/useShortcuts.js";
 import { cx } from "../shared/lib/cx.js";
 import { Button } from "../shared/ui/Button.js";
+import { HealthBanner } from "./HealthBanner.js";
 import { Rail } from "./Rail.js";
 
 // Opened on demand, so their code (forms, palette) stays out of the first load.
@@ -65,6 +66,7 @@ export const Shell = (): ReactElement => {
           />
           <span className="brand-name">{APP_NAME}</span>
         </div>
+        <HealthBanner />
         <Outlet />
       </main>
       <Suspense fallback={null}>

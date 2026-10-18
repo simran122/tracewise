@@ -83,12 +83,14 @@ import { PermissionSessionRegistry } from "./permissions/permission-sessions.js"
 import { Database } from "./persistence/database.js";
 import {
   AuditLog,
+  HealthNoticeStore,
   ProjectStore,
   RunEventLog,
   RunStore,
   SettingsStore,
   SqliteApprovalStore,
 } from "./persistence/stores.js";
+import { type CrashSentinel, fileCrashSentinel } from "./core/crash-sentinel.js";
 import { DEFAULT_SKILL_SOURCES } from "../shared/schemas/skills.js";
 import { MarkdownRcaRenderer } from "./reporting/markdown-rca-renderer.js";
 
@@ -241,6 +243,8 @@ export interface ServerContainer {
   readonly claude: ClaudeAuthMonitor;
   /** Finished runs' Leads kept open between your messages; closed on shutdown. */
   readonly leadSessions: LeadSessions;
+  /** The crash marker: disarm it on a clean shutdown so the next start doesn't report a crash. */
+  readonly crashSentinel: CrashSentinel;
 }
 
 /** The approval bridge runs as `node --import tsx <bridge>`; both paths are absolute so any cwd works. */
@@ -264,6 +268,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
 
   const projects = new ProjectStore(database, clock);
   const runStore = new RunStore(database, clock);
+  const healthNotices = new HealthNoticeStore(database, clock);
+  const crashSentinel = fileCrashSentinel(config.homeDir);
   const approvalStore = new SqliteApprovalStore(database);
   const eventLog = new RunEventLog(database, clock);
   const memory = new FixMemory(database);
@@ -394,6 +400,20 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
 
   const interrupted = runStore.failInterrupted("The app stopped while this run was in progress.");
   if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
+  // A marker left behind means the previous run crashed (unhandled error, OOM, kill) rather than shutting down.
+  const lastExit = crashSentinel.checkAndArm();
+  if (lastExit.unclean) {
+    const ranAt = lastExit.startedAt ? ` (started ${lastExit.startedAt})` : "";
+    const runs =
+      interrupted > 0
+        ? ` ${String(interrupted)} in-progress run${interrupted === 1 ? "" : "s"} were marked failed.`
+        : "";
+    healthNotices.record(
+      "crash",
+      `Tracewise restarted after an unexpected shutdown${ranAt}.${runs} Run Self-heal to diagnose it.`,
+    );
+    logger.warn("Recovered from an unclean shutdown", { startedAt: lastExit.startedAt, interrupted });
+  }
   // A Lead answer cut off by the app stopping would otherwise show "Thinking…" forever.
   for (const runId of eventLog.openLeadTurns())
     events.publish(new LeadTurnEnded(runId, clock.now(), { phase: "triage" }, "interrupted"));
@@ -469,6 +489,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     ),
     markdown: new MarkdownRcaRenderer(),
     leadSessions,
+    healthNotices,
     logger,
   });
   const dashboard = `http://localhost:${config.port}`;
@@ -499,5 +520,5 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     logger,
     webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
   });
-  return { config, logger, http, facade, runs, database, skills, claude, leadSessions };
+  return { config, logger, http, facade, runs, database, skills, claude, leadSessions, crashSentinel };
 };

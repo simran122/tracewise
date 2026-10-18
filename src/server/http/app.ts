@@ -14,6 +14,7 @@ import {
   chatMessageRequestSchema,
   sandboxChoiceRequestSchema,
   changeModeRequestSchema,
+  healthNoticeSchema,
   runListQuerySchema,
   decisionRequestSchema,
   permissionPromptSchema,
@@ -184,6 +185,20 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     api.addHook("onRequest", apiGuards);
 
     api.get("/api/health", () => ({ ok: true }));
+
+    api.get(
+      "/api/health-notices",
+      { schema: { response: { 200: z.array(healthNoticeSchema) } } },
+      () => facade.healthNotices(),
+    );
+    api.post(
+      "/api/health-notices/:id/dismiss",
+      { schema: { params: z.strictObject({ id: z.coerce.number().int() }) } },
+      (request, reply) => {
+        facade.dismissHealthNotice(request.params.id);
+        return reply.code(204).send();
+      },
+    );
     registerAccountRoutes(plugin, options.auth);
     registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester, options.data.kms);
     registerSshKeyRoutes(plugin, options.sshKeys, options.data.commands);

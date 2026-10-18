@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EFFORT_LEVELS, ENVIRONMENT_KINDS, RUN_MODES, SPECIALIST_NAMES } from "../../shared/constants.js";
-import type { ApprovalDto, RunDetail, RunSummary } from "../../shared/schemas/api.js";
-import { approvalDtoSchema } from "../../shared/schemas/api.js";
+import type { ApprovalDto, HealthNotice, RunDetail, RunSummary } from "../../shared/schemas/api.js";
+import { HEALTH_NOTICE_KINDS, approvalDtoSchema } from "../../shared/schemas/api.js";
 import { runEventDtoSchema, runStatusSchema, type StoredRunEvent } from "../../shared/schemas/events.js";
 import { type ProjectDto, projectSchema } from "../../shared/schemas/project.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "../../shared/schemas/rca.js";
@@ -515,5 +515,42 @@ export class SettingsStore {
        ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json`,
       { value: JSON.stringify(settings) },
     );
+  }
+}
+
+// ---------------------------------------------------------------- health notices
+
+const healthNoticeRow = z.object({
+  id: z.number(),
+  kind: z.enum(HEALTH_NOTICE_KINDS),
+  detail: z.string(),
+  created_at: z.string(),
+});
+
+/** Operational notices for the user (e.g. a crash), shown in the dashboard until dismissed. */
+export class HealthNoticeStore {
+  constructor(
+    private readonly db: Database,
+    private readonly clock: Clock,
+  ) {}
+
+  record(kind: HealthNotice["kind"], detail: string): void {
+    this.db.run(
+      "INSERT INTO health_notices (kind, detail, created_at) VALUES (:kind, :detail, :at)",
+      { kind, detail, at: this.clock.now().toISOString() },
+    );
+  }
+
+  active(): HealthNotice[] {
+    return this.db
+      .all(
+        "SELECT id, kind, detail, created_at FROM health_notices WHERE dismissed = 0 ORDER BY created_at DESC LIMIT 20",
+        healthNoticeRow,
+      )
+      .map((row) => ({ id: row.id, kind: row.kind, detail: row.detail, createdAt: row.created_at }));
+  }
+
+  dismiss(id: number): void {
+    this.db.run("UPDATE health_notices SET dismissed = 1 WHERE id = :id", { id });
   }
 }

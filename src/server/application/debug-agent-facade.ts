@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import type {
   ApprovalDto,
   DecisionRequest,
+  HealthNotice,
   PermissionPrompt,
   RunDetail,
   RunListQuery,
@@ -23,6 +24,7 @@ import type { PermissionGate, PromptToolDecision } from "../permissions/permissi
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import type { ApprovalBroker } from "../permissions/approval-broker.js";
 import type {
+  HealthNoticeStore,
   ProjectStore,
   RunEventLog,
   RunStore,
@@ -71,6 +73,8 @@ export interface FacadeDeps {
   readonly titles: Pick<RunTitleWriter, "write">;
   /** Finished runs' Leads kept open between your messages; closed before Fix it starts. */
   readonly leadSessions: Pick<LeadSessions, "close">;
+  /** Operational notices for the user (e.g. a crash), shown until dismissed. */
+  readonly healthNotices: HealthNoticeStore;
   readonly logger: Logger;
 }
 
@@ -159,6 +163,14 @@ export class DebugAgentFacade {
     );
     this.deps.leadSessions.close(runId);
     this.deps.events.forget(runId);
+  }
+
+  healthNotices(): HealthNotice[] {
+    return this.deps.healthNotices.active();
+  }
+
+  dismissHealthNotice(id: number): void {
+    this.deps.healthNotices.dismiss(id);
   }
 
   listApprovals(status?: ApprovalDto["status"]): ApprovalDto[] {

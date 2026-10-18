@@ -247,6 +247,19 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Operational notices for you (e.g. "Tracewise restarted after a crash"), shown until you dismiss them.
+    version: 21,
+    sql: `
+      CREATE TABLE health_notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        dismissed INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;
