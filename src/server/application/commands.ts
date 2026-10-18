@@ -8,6 +8,7 @@ import { NotFoundError, ValidationError } from "../core/errors.js";
 import type { ApprovalBroker } from "../permissions/approval-broker.js";
 import type { ProjectStore, RunStore, SettingsStore } from "../persistence/stores.js";
 import type { Command } from "./command-bus.js";
+import type { ProjectRemover } from "./project-remover.js";
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { SandboxChoiceChannel } from "../domain/run/run-events.js";
@@ -69,6 +70,23 @@ export class DeleteRunCommand implements Command<void> {
   execute(): void {
     if (this.runs.isActive(this.runId)) throw new ValidationError("Stop the run before deleting it.");
     if (!this.store.delete(this.runId)) throw new NotFoundError(`No run ${this.runId}`);
+  }
+}
+
+export class DeleteProjectCommand implements Command<void> {
+  readonly name = "project.delete";
+
+  constructor(
+    private readonly remover: ProjectRemover,
+    private readonly projectId: string,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { projectId: this.projectId };
+  }
+
+  async execute(): Promise<void> {
+    if (!(await this.remover.remove(this.projectId))) throw new NotFoundError(`No project ${this.projectId}`);
   }
 }
 

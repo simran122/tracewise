@@ -248,6 +248,10 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
         return reply.code(204).send();
       },
     );
+    api.delete("/api/projects/:id", { schema: { params: idParams } }, async (request, reply) => {
+      await facade.deleteProject(request.params.id, "dashboard");
+      return reply.code(204).send();
+    });
 
     // ----------------------------------------------------------- runs
     api.post(

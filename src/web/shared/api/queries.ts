@@ -228,6 +228,17 @@ export const useSaveProject = (): UseMutationResult<void, Error, ProjectDto> => 
   });
 };
 
+export const useDeleteProject = (): UseMutationResult<void, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => requestVoid(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.projects });
+      void client.invalidateQueries({ queryKey: queryKeys.runs() });
+    },
+  });
+};
+
 export const useSaveSettings = (): UseMutationResult<AppSettings, Error, AppSettings> => {
   const client = useQueryClient();
   return useMutation({

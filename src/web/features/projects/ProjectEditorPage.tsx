@@ -26,7 +26,12 @@ import { PROJECT_SCOPE } from "../../../shared/schemas/data-source.js";
 import { uniqueSlug } from "../../../shared/slug.js";
 import { NEW_PROJECT_ID, type ProjectTab } from "../../app/routes.js";
 import { errorText } from "../../shared/api/http.js";
-import { useCreateProject, useProjects, useSaveProject } from "../../shared/api/queries.js";
+import {
+  useCreateProject,
+  useDeleteProject,
+  useProjects,
+  useSaveProject,
+} from "../../shared/api/queries.js";
 import { BrandLogo } from "../../shared/ui/BrandLogo.js";
 import { Button } from "../../shared/ui/Button.js";
 import { FieldFrame, TextField } from "../../shared/ui/Field.js";
@@ -519,6 +524,8 @@ export const ProjectEditorPage = (): ReactElement => {
   const [note, setNote] = useNote();
   const update = useSaveProject();
   const create = useCreateProject();
+  const remove = useDeleteProject();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const existing = projects?.find((p) => p.id === projectId);
 
   const form: Form = useForm<ProjectInput, unknown, ProjectDto>({
@@ -586,6 +593,31 @@ export const ProjectEditorPage = (): ReactElement => {
         actions={
           <>
             <InlineNote note={note} />
+            {!isNew ? (
+              <Button
+                type="button"
+                variant={confirmDelete ? "danger" : "ghost"}
+                icon="trash-2"
+                busy={remove.isPending}
+                onClick={() => {
+                  if (!confirmDelete) {
+                    setConfirmDelete(true);
+                    return;
+                  }
+                  remove.mutate(projectId, {
+                    onSuccess: () => {
+                      void navigate({ to: "/projects" });
+                    },
+                    onError: (error) => {
+                      setConfirmDelete(false);
+                      setNote({ tone: "err", text: errorText(error) });
+                    },
+                  });
+                }}
+              >
+                {confirmDelete ? "Delete project and all its runs" : "Delete"}
+              </Button>
+            ) : null}
             <Link to="/projects" className="btn btn-quiet">
               Cancel
             </Link>

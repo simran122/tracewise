@@ -88,6 +88,12 @@ export class KmsService {
     return this.secrets.get(kmsAccount(projectId, environment));
   }
 
+  /** Clears every KMS key and approved host for a project (used when the project is deleted). */
+  async removeProject(projectId: string, environments: readonly EnvironmentKind[]): Promise<void> {
+    for (const environment of environments) await this.clearKey(projectId, environment);
+    this.db.run("DELETE FROM kms_hosts WHERE project_id = :projectId", { projectId });
+  }
+
   async decrypt(projectId: string, environment: EnvironmentKind, input: KmsDecryptInput): Promise<string> {
     const hex = await this.getKey(projectId, environment);
     if (!hex) {

@@ -36,6 +36,7 @@ import type { Actor, CommandBus } from "./command-bus.js";
 import type { LeadChannel } from "./lead-channel.js";
 import {
   DecideApprovalCommand,
+  DeleteProjectCommand,
   DeleteRunCommand,
   SaveProjectCommand,
   SaveSettingsCommand,
@@ -53,6 +54,7 @@ import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
 import type { LeadSessions } from "./lead-sessions.js";
 import type { RunTitleWriter } from "./run-titles.js";
 import { SELF_ENVIRONMENT, SELF_PROJECT_ID, type SelfHealPlanner } from "./self-heal.js";
+import type { ProjectRemover } from "./project-remover.js";
 import type { ServiceController } from "../ops/service-control.js";
 
 export interface FacadeDeps {
@@ -79,6 +81,8 @@ export interface FacadeDeps {
   readonly healthNotices: HealthNoticeStore;
   /** Prepares a self-heal run against Tracewise's own repo. */
   readonly selfHeal: SelfHealPlanner;
+  /** Deletes a project with its runs, data sources, credentials and KMS state. */
+  readonly projectRemover: ProjectRemover;
   /** Rebuilds and restarts the service (to load a self-heal fix), after your explicit confirmation. */
   readonly service: ServiceController;
   readonly logger: Logger;
@@ -117,6 +121,10 @@ export class DebugAgentFacade {
     const invalid = problems.filter((problem): problem is string => problem !== null);
     if (invalid.length > 0) throw new ValidationError(`Invalid repo paths: ${invalid.join("; ")}`);
     await this.deps.commands.execute(new SaveProjectCommand(this.deps.projects, project), actor);
+  }
+
+  async deleteProject(projectId: string, actor: Actor): Promise<void> {
+    await this.deps.commands.execute(new DeleteProjectCommand(this.deps.projectRemover, projectId), actor);
   }
 
   async startRun(input: StartRunRequest, actor: Actor): Promise<RunSummary> {

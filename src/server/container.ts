@@ -39,6 +39,7 @@ import { SignInThrottle } from "./auth/sign-in-throttle.js";
 import { AccountStore } from "./persistence/account-store.js";
 import { DebugAgentFacade } from "./application/debug-agent-facade.js";
 import { SelfHealPlanner } from "./application/self-heal.js";
+import { ProjectRemover } from "./application/project-remover.js";
 import { LaunchdServiceController } from "./ops/service-control.js";
 import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
 import { RunManager } from "./application/run-manager.js";
@@ -499,6 +500,17 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       `http://localhost:${String(config.port)}`,
     ),
     service: new LaunchdServiceController(config.selfRepoPath, process.getuid?.() ?? 0),
+    projectRemover: new ProjectRemover({
+      projects,
+      runStore,
+      runs,
+      dataSources,
+      dataSourceStore,
+      kms,
+      leadSessions,
+      events: eventLog,
+      logger,
+    }),
     logger,
   });
   const dashboard = `http://localhost:${config.port}`;

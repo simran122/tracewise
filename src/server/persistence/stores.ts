@@ -65,6 +65,11 @@ export class ProjectStore {
     const row = this.db.get("SELECT definition_json FROM projects WHERE id = :id", projectRow, { id });
     return row ? new Project(row.definition_json) : null;
   }
+
+  /** Removes the project row. Its runs, data sources, credentials and KMS state are cleaned up by ProjectRemover. */
+  delete(id: string): void {
+    this.db.run("DELETE FROM projects WHERE id = :id", { id });
+  }
 }
 
 // ---------------------------------------------------------------- runs
@@ -324,6 +329,13 @@ export class RunStore {
       });
     }
     return active.length;
+  }
+
+  /** Just the run ids of a project, without parsing the rows — safe to call even if a stored run row is malformed. */
+  idsForProject(projectId: string): string[] {
+    return this.db
+      .all("SELECT id FROM runs WHERE project_id = :projectId", idRow, { projectId })
+      .map((row) => row.id);
   }
 
   /** Removes a run and everything hanging off it (events and approvals have no FK, so delete them too). False if it didn't exist. */
