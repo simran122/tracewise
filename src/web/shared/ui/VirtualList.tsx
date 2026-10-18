@@ -55,7 +55,6 @@ export const VirtualList = <T,>({
     directDomUpdates: true,
   });
 
-  const totalSize = virtualizer.getTotalSize();
   /**
    * Always through the virtualizer, never a raw `scrollTop` write: TanStack Virtual takes any other scroll for yours
    * and doesn't measure rows that mount during it, so a new row was painted at its estimate for a frame (a tall card
@@ -64,10 +63,17 @@ export const VirtualList = <T,>({
   const scrollToEnd = (): void => {
     virtualizer.scrollToEnd();
   };
-  // Before paint, after every new row and every change of the measured total, while you're at the bottom.
+  // Jump to the end only when a new message is appended (or follow turns on), while you're at the bottom. Streaming
+  // growth of the last row is held at the bottom by `anchorTo: "end"`; re-scrolling on every re-measure (totalSize)
+  // fought that anchor and bounced the view up ~60px when a tall row (card, table) measured shorter than its estimate.
+  const lastCount = useRef(items.length);
   useLayoutEffect(() => {
-    if (followOutput && atBottom && items.length > 0 && !virtualizer.isAtEnd()) virtualizer.scrollToEnd();
-  }, [followOutput, atBottom, items.length, totalSize, virtualizer]);
+    const appended = items.length > lastCount.current;
+    lastCount.current = items.length;
+    if (followOutput && atBottom && items.length > 0 && appended && !virtualizer.isAtEnd()) {
+      virtualizer.scrollToEnd();
+    }
+  }, [followOutput, atBottom, items.length, virtualizer]);
   const unseen = followOutput ? items.length - seen : 0;
 
   return (
