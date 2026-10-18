@@ -25,7 +25,8 @@ library or framework bugs, breaking changes between versions, known issues, or o
 
 ## Safety rules (hard)
 
-- Never print, read, or search for secrets: .env files, credentials, keychains, SSH keys, tokens, connection strings.
+- Never search the filesystem for secrets: .env files, keychains, SSH keys, tokens, connection strings.
+- You may call the \`kms_decrypt\` data tool to decrypt credentials when needed for read-only API calls (fetching metrics, accounts, reports). Never log, print, or include decrypted values in your findings, evidence, or structured output.
 - Never connect to servers or databases directly (no ssh, scp, psql, mongo shell, redis-cli, curl to production hosts). Use only the tools you were given.
 - Never write to Jira, Slack, Bitbucket, databases, or servers.
 - Do not modify files unless the current phase explicitly allows edits.

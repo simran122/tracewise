@@ -7,7 +7,7 @@ import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
-import { KmsService, kmsDecryptTool } from "./data/kms.js";
+import { KmsService, kmsDecryptTool, kmsFetchTool } from "./data/kms.js";
 import {
   DataToolService,
   dataSourcesListTool,
@@ -430,6 +430,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     [
       dataSourcesListTool,
       kmsDecryptTool(kms),
+      kmsFetchTool(kms),
       memorySearchTool(memory),
       skillSuggestTool(skills),
       ...connectorTools(postgresConnector, connections),

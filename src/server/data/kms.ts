@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import type { EnvironmentKind } from "../../shared/constants.js";
 import {
+  KMS_ALGORITHMS,
   KMS_KEY_LENGTHS,
   type KmsAlgorithm,
   type KmsKeyStatus,
@@ -98,5 +99,99 @@ export const kmsDecryptTool = (kms: KmsService): DataTool => ({
     const ciphertext = Buffer.from(args.ciphertext, "base64");
     const plaintext = decryptAes256Gcm(masterKey, ciphertext, args.aad);
     return plaintext;
+  },
+});
+
+const FETCH_TIMEOUT_MS = 30_000;
+const MAX_RESPONSE_BYTES = 5_000_000;
+
+const querySchema = z
+  .record(z.string().min(1).max(100), z.union([z.string().max(4000), z.number(), z.boolean()]))
+  .optional()
+  .describe("Additional query parameters");
+
+export const kmsFetchTool = (kms: KmsService): DataTool => ({
+  name: "kms_fetch",
+  description:
+    "Decrypts a credential with this environment's KMS key and GETs an HTTPS API with it — in one step. " +
+    "The decrypted token stays server-side and never appears in your conversation. " +
+    "Flow: mongo_find → read the ciphertext field → kms_fetch with ciphertext, the API URL, and auth placement. " +
+    "Works with any API (Meta, Google Ads, DV360, etc.).",
+  input: z.strictObject({
+    ciphertext: z.string().min(1).describe("Base64-encoded ciphertext (iv || encrypted || authTag)"),
+    algorithm: z.enum(KMS_ALGORITHMS).default("aes-256-gcm"),
+    aad: z.string().max(1000).optional().describe("Additional authenticated data (AAD)"),
+    url: z.string().min(1).max(2000).describe("Full HTTPS URL to GET, e.g. https://graph.facebook.com/v21.0/act_123/insights"),
+    auth_in: z
+      .enum(["header", "query"])
+      .default("header")
+      .describe("Where to place the token: 'header' or 'query'"),
+    auth_name: z
+      .string()
+      .max(100)
+      .default("Authorization")
+      .describe("Header name or query param name, e.g. 'Authorization' or 'access_token'"),
+    auth_prefix: z
+      .string()
+      .max(50)
+      .default("Bearer")
+      .describe("Prefix in the header value (e.g. 'Bearer'). Ignored when auth_in is 'query'."),
+    query: querySchema,
+  }),
+  run: async (raw, context) => {
+    const args = raw as {
+      readonly ciphertext: string;
+      readonly algorithm: KmsAlgorithm;
+      readonly aad?: string;
+      readonly url: string;
+      readonly auth_in: "header" | "query";
+      readonly auth_name: string;
+      readonly auth_prefix: string;
+      readonly query?: Readonly<Record<string, string | number | boolean>>;
+    };
+
+    const hex = await kms.getKey(context.projectId, context.environment);
+    if (!hex) {
+      throw new Error(
+        `No KMS key saved for the ${context.environment} environment. Ask the user to add one in the project settings.`,
+      );
+    }
+    const masterKey = parseKey(hex, args.algorithm);
+    const token = decryptAes256Gcm(masterKey, Buffer.from(args.ciphertext, "base64"), args.aad);
+
+    const url = new URL(args.url);
+    if (url.protocol !== "https:") throw new Error("Only HTTPS URLs are allowed.");
+    if (args.query) {
+      for (const [k, v] of Object.entries(args.query)) url.searchParams.set(k, String(v));
+    }
+
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (args.auth_in === "query") {
+      url.searchParams.set(args.auth_name, token);
+    } else {
+      headers[args.auth_name] = args.auth_prefix ? `${args.auth_prefix} ${token}` : token;
+    }
+
+    const response = await fetch(url, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      throw new Error(`The API redirected (HTTP ${response.status}); redirects aren't followed to protect the token.`);
+    }
+    if (Number(response.headers.get("content-length") ?? 0) > MAX_RESPONSE_BYTES) {
+      await response.body?.cancel();
+      throw new Error("Response over 5 MB: ask for fewer fields or a smaller page.");
+    }
+
+    const text = await response.text();
+    const scrubbed = text.replaceAll(token, "[REDACTED]");
+
+    if (!response.ok) throw new Error(`HTTP ${response.status}: ${scrubbed.slice(0, 500)}`);
+    return scrubbed;
   },
 });
