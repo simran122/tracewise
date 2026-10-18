@@ -31,7 +31,18 @@ const send = async (path: string, options: RequestOptions): Promise<Response> =>
     init.headers = { "content-type": "application/json" };
     init.body = JSON.stringify(options.body);
   }
-  const response = await fetch(path, init);
+  let response: Response;
+  try {
+    response = await fetch(path, init);
+  } catch (error: unknown) {
+    // No answer at all (the service is restarting or stopped): the browser only says "Failed to fetch".
+    if (options.signal?.aborted) throw error;
+    throw new ApiError(
+      0,
+      "UNREACHABLE",
+      "Can't reach Tracewise (it may be restarting). Try again in a moment.",
+    );
+  }
   if (response.ok) return response;
   const parsed = errorResponseSchema.safeParse(await response.json().catch(() => null));
   throw parsed.success

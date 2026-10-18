@@ -210,7 +210,10 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
         }
         actions={actions}
         onSend={(text) => {
-          send.mutate(text, { onError: fail });
+          return send.mutateAsync(text).catch((error: unknown) => {
+            fail(error);
+            throw error;
+          });
         }}
         onUnknownCommand={(name) => {
           say(`Unknown command /${name}. Type / to see the commands.`, "err");

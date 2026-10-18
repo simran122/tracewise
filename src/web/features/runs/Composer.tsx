@@ -4,7 +4,8 @@ import { Button } from "../../shared/ui/Button.js";
 import { type ChatCommand, type CommandActions, parseInput, slashOptions } from "./commands.js";
 
 export interface ComposerProps {
-  readonly onSend: (text: string) => void;
+  /** Rejects when the message wasn't taken: it comes back into the box. */
+  readonly onSend: (text: string) => Promise<void>;
   /** While the Lead is answering you: stops the answer (offered when the box is empty, so you can still queue more). */
   readonly onStop?: (() => void) | undefined;
   readonly actions: CommandActions;
@@ -58,8 +59,12 @@ export const Composer = ({
   const submit = (): void => {
     const parsed = parseInput(text);
     if (parsed.kind === "message" && !parsed.text) return;
-    if (parsed.kind === "message") onSend(parsed.text);
-    else if (parsed.kind === "command") parsed.command.run(actions, parsed.argument);
+    if (parsed.kind === "message") {
+      const message = parsed.text;
+      void onSend(message).catch(() => {
+        setText((current) => (current === "" ? message : current));
+      });
+    } else if (parsed.kind === "command") parsed.command.run(actions, parsed.argument);
     else {
       onUnknownCommand(parsed.name);
       return;

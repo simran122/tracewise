@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { expectAccessible } from "../../test/render.js";
@@ -16,7 +16,7 @@ const setup = () => {
     mode: vi.fn(),
     fix: vi.fn(),
   };
-  const onSend = vi.fn();
+  const onSend = vi.fn(() => Promise.resolve());
   const view = render(
     <Composer onSend={onSend} actions={actions} busy={false} placeholder="Ask" onUnknownCommand={vi.fn()} />,
   );
@@ -93,7 +93,7 @@ describe("Composer: stopping the Lead's answer", () => {
 
   it("offers Stop while the Lead answers, and Send again once you type the next message", async () => {
     const onStop = vi.fn();
-    const onSend = vi.fn();
+    const onSend = vi.fn(() => Promise.resolve());
     render(
       <Composer
         onSend={onSend}
@@ -112,7 +112,44 @@ describe("Composer: stopping the Lead's answer", () => {
   });
 
   it("has no Stop when the Lead isn't answering", () => {
-    render(<Composer onSend={vi.fn()} actions={actions()} busy={false} placeholder="Ask" onUnknownCommand={vi.fn()} />);
+    render(
+      <Composer
+        onSend={vi.fn()}
+        actions={actions()}
+        busy={false}
+        placeholder="Ask"
+        onUnknownCommand={vi.fn()}
+      />,
+    );
     expect(screen.queryByRole("button", { name: "Stop the answer" })).toBeNull();
+  });
+});
+
+describe("Composer: a message that couldn't be sent", () => {
+  it("comes back into the box, so you can send it again", async () => {
+    const onSend = vi.fn(() => Promise.reject(new Error("Can't reach Tracewise")));
+    render(
+      <Composer
+        onSend={onSend}
+        actions={{
+          stop: vi.fn(),
+          approve: vi.fn(),
+          deny: vi.fn(),
+          openRca: vi.fn(),
+          status: vi.fn(),
+          sandbox: vi.fn(),
+          mode: vi.fn(),
+          fix: vi.fn(),
+        }}
+        busy={false}
+        placeholder="Ask"
+        onUnknownCommand={vi.fn()}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: "Message the Lead" });
+    await userEvent.type(input, "is the fix safe?{Enter}");
+    await waitFor(() => {
+      expect(input).toHaveValue("is the fix safe?");
+    });
   });
 });
