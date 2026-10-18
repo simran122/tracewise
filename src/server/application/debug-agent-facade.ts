@@ -34,6 +34,7 @@ import type { Actor, CommandBus } from "./command-bus.js";
 import type { LeadChannel } from "./lead-channel.js";
 import {
   DecideApprovalCommand,
+  DeleteRunCommand,
   SaveProjectCommand,
   SaveSettingsCommand,
   SendChatMessageCommand,
@@ -149,6 +150,15 @@ export class DebugAgentFacade {
 
   async stopRun(runId: string, actor: Actor): Promise<void> {
     await this.deps.commands.execute(new StopRunCommand(this.deps.runs, runId), actor);
+  }
+
+  async deleteRun(runId: string, actor: Actor): Promise<void> {
+    await this.deps.commands.execute(
+      new DeleteRunCommand(this.deps.runs, this.deps.runStore, runId),
+      actor,
+    );
+    this.deps.leadSessions.close(runId);
+    this.deps.events.forget(runId);
   }
 
   listApprovals(status?: ApprovalDto["status"]): ApprovalDto[] {

@@ -4,8 +4,9 @@ import type { AppSettings } from "../../shared/schemas/settings.js";
 import type { ApprovalSnapshot, DecisionChannel } from "../domain/approval/approval.js";
 import type { RunRequest } from "../domain/run/run-request.js";
 import type { Run } from "../domain/run/run.js";
+import { NotFoundError, ValidationError } from "../core/errors.js";
 import type { ApprovalBroker } from "../permissions/approval-broker.js";
-import type { ProjectStore, SettingsStore } from "../persistence/stores.js";
+import type { ProjectStore, RunStore, SettingsStore } from "../persistence/stores.js";
 import type { Command } from "./command-bus.js";
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
@@ -49,6 +50,25 @@ export class StopRunCommand implements Command<void> {
 
   execute(): void {
     this.runs.stop(this.runId);
+  }
+}
+
+export class DeleteRunCommand implements Command<void> {
+  readonly name = "run.delete";
+
+  constructor(
+    private readonly runs: RunManager,
+    private readonly store: RunStore,
+    private readonly runId: string,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId };
+  }
+
+  execute(): void {
+    if (this.runs.isActive(this.runId)) throw new ValidationError("Stop the run before deleting it.");
+    if (!this.store.delete(this.runId)) throw new NotFoundError(`No run ${this.runId}`);
   }
 }
 

@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { Database } from "../../../src/server/persistence/database.js";
 import {
   RunEventLog,
@@ -172,7 +173,32 @@ describe("RunStore", () => {
     expect(store.failInterrupted("restarted")).toBe(1);
     expect(store.get("run-2")).toMatchObject({ status: "failed", failure: "restarted" });
   });
+
+  it("deletes a run with its events and leaves other runs alone", () => {
+    const { db, clock } = setup();
+    const store = new RunStore(db, clock);
+    const kept = new Run("keep", sampleRequest(), clock.now());
+    const gone = new Run("gone", sampleRequest(), clock.now());
+    gone.startTriage();
+    store.save(kept);
+    store.save(gone);
+    db.run(
+      "INSERT INTO run_events (run_id, seq, type, payload_json, created_at) VALUES (:id, 1, 't', '{}', :at)",
+      { id: "gone", at: clock.now().toISOString() },
+    );
+
+    expect(store.delete("gone")).toBe(true);
+    expect(store.get("gone")).toBeNull();
+    expect(
+      db.get("SELECT COUNT(*) AS n FROM run_events WHERE run_id = :id", countRow, { id: "gone" })?.n,
+    ).toBe(0);
+    expect(store.get("keep")).not.toBeNull();
+    // A run that isn't there deletes to false.
+    expect(store.delete("ghost")).toBe(false);
+  });
 });
+
+const countRow = z.object({ n: z.number() });
 
 describe("SettingsStore", () => {
   it("returns defaults until saved, then the saved settings", () => {

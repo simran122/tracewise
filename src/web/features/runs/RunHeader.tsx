@@ -1,7 +1,7 @@
-import { Link } from "@tanstack/react-router";
-import type { ReactElement } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type ReactElement, useState } from "react";
 import type { RunDetail } from "../../../shared/schemas/api.js";
-import { useProjects, useStopRun } from "../../shared/api/queries.js";
+import { useDeleteRun, useProjects, useStopRun } from "../../shared/api/queries.js";
 import { leadAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
 import { EFFORT_LABELS, MODE_LABELS } from "../../shared/lib/run-modes.js";
@@ -15,6 +15,9 @@ import { runTitle } from "./run-title.js";
 export const RunHeader = ({ run }: { readonly run: RunDetail }): ReactElement => {
   const project = useProjects().data?.find((p) => p.id === run.projectId);
   const stop = useStopRun();
+  const remove = useDeleteRun();
+  const navigate = useNavigate();
+  const [confirming, setConfirming] = useState(false);
   const status = RUN_STATUS[run.status];
   // A finished or failed run keeps the furthest phase it reached.
   const reached = run.rca ? 3 : run.investigations.length > 0 ? 1 : run.triage ? 0 : -1;
@@ -63,7 +66,26 @@ export const RunHeader = ({ run }: { readonly run: RunDetail }): ReactElement =>
         >
           Stop
         </Button>
-      ) : null}
+      ) : (
+        <Button
+          variant={confirming ? "danger" : "ghost"}
+          size="sm"
+          icon="trash-2"
+          busy={remove.isPending}
+          aria-label={confirming ? "Confirm deleting this run" : "Delete this run"}
+          onClick={() => {
+            if (!confirming) {
+              setConfirming(true);
+              return;
+            }
+            // Leave the run's page first, so its detail query can't refetch the now-deleted run and 404.
+            void navigate({ to: "/runs" });
+            remove.mutate(run.id);
+          }}
+        >
+          {confirming ? "Delete run" : undefined}
+        </Button>
+      )}
     </header>
   );
 };

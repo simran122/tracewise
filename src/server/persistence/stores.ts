@@ -325,7 +325,21 @@ export class RunStore {
     }
     return active.length;
   }
+
+  /** Removes a run and everything hanging off it (events and approvals have no FK, so delete them too). False if it didn't exist. */
+  delete(runId: string): boolean {
+    const existed = this.db.get("SELECT id FROM runs WHERE id = :id", idRow, { id: runId }) !== null;
+    this.db.transaction(() => {
+      this.db.run("DELETE FROM approvals WHERE run_id = :id", { id: runId });
+      this.db.run("DELETE FROM run_events WHERE run_id = :id", { id: runId });
+      this.db.run("DELETE FROM repo_investigations WHERE run_id = :id", { id: runId });
+      this.db.run("DELETE FROM runs WHERE id = :id", { id: runId });
+    });
+    return existed;
+  }
 }
+
+const idRow = z.object({ id: z.string() });
 
 // ---------------------------------------------------------------- events
 
@@ -341,6 +355,11 @@ export class RunEventLog {
     private readonly db: Database,
     private readonly clock: Clock,
   ) {}
+
+  /** Drops a deleted run's sequence counter; its rows are already gone. */
+  forget(runId: string): void {
+    this.nextSeq.delete(runId);
+  }
 
   notify(event: RunEvent): void {
     const dto = TimelineDtoVisitor.toDto(event);

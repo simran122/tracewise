@@ -111,6 +111,18 @@ export const useStopRun = (): UseMutationResult<void, Error, string> => {
   });
 };
 
+export const useDeleteRun = (): UseMutationResult<void, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => requestVoid(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onSuccess: (_void, id) => {
+      // Drop the deleted run's cached detail and events so nothing tries to refetch a gone run.
+      client.removeQueries({ queryKey: queryKeys.run(id) });
+      void client.invalidateQueries({ queryKey: queryKeys.runs() });
+    },
+  });
+};
+
 export const useDecideApproval = (): UseMutationResult<ApprovalDto, Error, DecideApproval> => {
   const client = useQueryClient();
   return useMutation({

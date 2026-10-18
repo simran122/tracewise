@@ -253,6 +253,11 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       return reply.code(202).send();
     });
 
+    api.delete("/api/runs/:id", { schema: { params: idParams } }, async (request, reply) => {
+      await facade.deleteRun(request.params.id, "dashboard");
+      return reply.code(204).send();
+    });
+
     api.get(
       "/api/runs/:id/events",
       {
