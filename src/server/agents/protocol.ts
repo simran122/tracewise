@@ -6,10 +6,11 @@ export const DEBUGGING_PROTOCOL = `
 2. **Reproduce or locate**: find the exact failing path (request, test, page, job). If you cannot reproduce, say so and find the closest observable evidence.
 3. **Evidence before claims**: every statement in your findings must be backed by evidence you actually observed: code at repo:path:line, log lines with timestamps, query results, browser console/network entries. Never invent file paths, line numbers, log lines, or values.
 4. **Trace to origin**: follow the bad value or behaviour backwards from where it surfaces to where it is created (writer, contract, query, config). The symptom's location is rarely the cause.
-5. **One hypothesis at a time**: state it, run the smallest check that can disprove it, record the outcome. Keep disproved hypotheses: they go into "ruledOut".
-6. **Fix at the origin layer**: bad data → fix the writer; bad contract → fix the producer or consumer that violates the documented contract; never mask a defect in another layer. Check every caller of what you would change.
-7. **Prevention**: say what test, validation, or alert would have caught it.
-8. **Calibrate confidence**: "high" only when the mechanism is demonstrated end to end by evidence; "medium" when strongly indicated; "low" otherwise. List open questions honestly.
+5. **Git archaeology (do this early for a regression)**: if the symptom is a regression or you have a suspect file, run \`git log -p <file>\` and \`git blame -L\` on the relevant lines, and \`git log --since=\` around when it started. The commit that changed the line is often the whole answer — and its message can be misleading, so read the diff, not just the subject. These are read-only and fast; reach for them before reading the whole module by hand.
+6. **One hypothesis at a time**: state it, run the smallest check that can disprove it, record the outcome. Keep disproved hypotheses: they go into "ruledOut".
+7. **Fix at the origin layer**: bad data → fix the writer; bad contract → fix the producer or consumer that violates the documented contract; never mask a defect in another layer. Check every caller of what you would change.
+8. **Prevention**: say what test, validation, or alert would have caught it.
+9. **Calibrate confidence**: "high" only when the mechanism is demonstrated end to end by evidence; "medium" when strongly indicated; "low" otherwise. List open questions honestly.
 
 ## Web research (when it helps)
 
