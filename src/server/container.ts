@@ -38,6 +38,7 @@ import { type PasswordHasher, ScryptPasswordHasher } from "./auth/password-hashe
 import { SignInThrottle } from "./auth/sign-in-throttle.js";
 import { AccountStore } from "./persistence/account-store.js";
 import { DebugAgentFacade } from "./application/debug-agent-facade.js";
+import { SelfHealPlanner } from "./application/self-heal.js";
 import { LeadChannel, LeadInbox } from "./application/lead-channel.js";
 import { RunManager } from "./application/run-manager.js";
 import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
@@ -490,6 +491,12 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     markdown: new MarkdownRcaRenderer(),
     leadSessions,
     healthNotices,
+    selfHeal: new SelfHealPlanner(
+      projects,
+      config.selfRepoPath,
+      join(config.homeDir, "logs", "server.log"),
+      `http://localhost:${String(config.port)}`,
+    ),
     logger,
   });
   const dashboard = `http://localhost:${config.port}`;

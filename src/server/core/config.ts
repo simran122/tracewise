@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { RunPhase } from "../../shared/constants.js";
 import { ValidationError } from "./errors.js";
@@ -14,6 +15,8 @@ const appConfigSchema = z.strictObject({
   homeDir: z.string().min(1),
   /** Where "Import from ~/.ssh" looks for key files. */
   sshDir: z.string().min(1),
+  /** Tracewise's own repository: the target self-heal reads and fixes. */
+  selfRepoPath: z.string().min(1),
   defaultModel: z.string().min(1),
   logLevel: z.enum(["debug", "info", "warn", "error"]),
   investigationConcurrency: positiveInt.max(4),
@@ -74,6 +77,8 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
     claudeBin: env["DEBUG_AGENT_CLAUDE_BIN"] ?? "claude",
     homeDir: env["DEBUG_AGENT_HOME"] ?? join(homedir(), ".debug-agent"),
     sshDir: env["DEBUG_AGENT_SSH_DIR"] ?? join(homedir(), ".ssh"),
+    // This file is src/server/core/config.ts, so the repo root is three levels up.
+    selfRepoPath: env["DEBUG_AGENT_SELF_REPO"] ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
     defaultModel: env["DEBUG_AGENT_MODEL"] ?? "opus",
     logLevel: env["DEBUG_AGENT_LOG_LEVEL"] ?? "info",
     investigationConcurrency: env["DEBUG_AGENT_CONCURRENCY"] ?? 2,

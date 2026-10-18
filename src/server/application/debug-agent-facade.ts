@@ -52,6 +52,7 @@ import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js"
 import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
 import type { LeadSessions } from "./lead-sessions.js";
 import type { RunTitleWriter } from "./run-titles.js";
+import { SELF_ENVIRONMENT, SELF_PROJECT_ID, type SelfHealPlanner } from "./self-heal.js";
 
 export interface FacadeDeps {
   readonly commands: CommandBus;
@@ -75,6 +76,8 @@ export interface FacadeDeps {
   readonly leadSessions: Pick<LeadSessions, "close">;
   /** Operational notices for the user (e.g. a crash), shown until dismissed. */
   readonly healthNotices: HealthNoticeStore;
+  /** Prepares a self-heal run against Tracewise's own repo. */
+  readonly selfHeal: SelfHealPlanner;
   readonly logger: Logger;
 }
 
@@ -154,6 +157,15 @@ export class DebugAgentFacade {
 
   async stopRun(runId: string, actor: Actor): Promise<void> {
     await this.deps.commands.execute(new StopRunCommand(this.deps.runs, runId), actor);
+  }
+
+  /** Diagnose Tracewise's own last failure: a run against its repo, with its server log as the problem. */
+  async startSelfHeal(actor: Actor): Promise<RunSummary> {
+    this.deps.selfHeal.ensureProject();
+    return this.startRun(
+      { projectId: SELF_PROJECT_ID, environment: SELF_ENVIRONMENT, problem: this.deps.selfHeal.problem() },
+      actor,
+    );
   }
 
   async deleteRun(runId: string, actor: Actor): Promise<void> {

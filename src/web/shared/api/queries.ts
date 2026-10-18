@@ -131,6 +131,14 @@ export const useHealthNotices = (): UseQueryResult<HealthNotice[]> =>
     queryFn: ({ signal }) => request("/api/health-notices", z.array(healthNoticeSchema), { signal }),
   });
 
+export const useStartSelfHeal = (): UseMutationResult<RunSummary, Error, void> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request("/api/self-heal", runSummarySchema, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.runs() }),
+  });
+};
+
 export const useDismissHealthNotice = (): UseMutationResult<void, Error, number> => {
   const client = useQueryClient();
   return useMutation({
