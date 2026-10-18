@@ -31,7 +31,8 @@ const signedIn: ClaudeStatus = {
 const shown = (name: string): string => selectedLabel(screen.getByRole("combobox", { name }));
 
 describe("SettingsPage", () => {
-  it("loads settings and saves a change immediately", async () => {
+  /** The settings API: GETs answer with SETTINGS; each PUT is recorded in `saved` and echoed back. */
+  const serve = (): unknown[] => {
     const saved: unknown[] = [];
     server.use(
       http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
@@ -50,40 +51,54 @@ describe("SettingsPage", () => {
         return HttpResponse.json(body as AppSettings);
       }),
     );
+    return saved;
+  };
+
+  it("loads your settings and passes the accessibility checks", async () => {
+    serve();
     const { container } = renderWithQuery(<SettingsPage />);
     const defaultModel = within(await screen.findByRole("radiogroup", { name: "Default model" }));
-    const sonnet = defaultModel.getByRole("radio", { name: "Sonnet" });
     expect(defaultModel.getByRole("radio", { name: "Opus" })).toHaveAttribute("aria-checked", "true");
     expect(await screen.findByText("Signed in as simran")).toBeInTheDocument();
     expect(shown("Time zone")).toBe("Asia/Kolkata");
     await expectAccessible(container);
+  });
 
-    await userEvent.click(sonnet);
+  it("saves a change immediately and confirms it on that row", async () => {
+    const saved = serve();
+    renderWithQuery(<SettingsPage />);
+    const defaultModel = within(await screen.findByRole("radiogroup", { name: "Default model" }));
+    await userEvent.click(defaultModel.getByRole("radio", { name: "Sonnet" }));
     await expect.poll(() => saved).toEqual([{ ...SETTINGS, defaultModel: "sonnet" }]);
     // Confirmation shows inline on the changed row, not as a pop-up.
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     expect(screen.getAllByText("Saved")).toHaveLength(1);
     await userEvent.click(screen.getByRole("switch", { name: /sandbox/i }));
     await expect.poll(() => saved.length).toBe(2);
+  });
 
-    // Model effort: "Default" leaves it to the CLI; a level is saved as-is.
+  it("saves the model effort: Default leaves it to the CLI, a level is saved as-is", async () => {
+    const saved = serve();
+    renderWithQuery(<SettingsPage />);
+    await screen.findByRole("radiogroup", { name: "Default model" });
     expect(shown("Model effort")).toBe("Default");
     await userEvent.click(screen.getByRole("combobox", { name: "Model effort" }));
     await userEvent.click(await screen.findByRole("option", { name: "Extra high" }));
     await expect.poll(() => saved.at(-1)).toMatchObject({ effort: "xhigh" });
+    await expect.poll(() => shown("Model effort")).toBe("Extra high");
+  });
 
-    // Chat model: Sonnet by default (faster first word).
-    const chatModel = within(screen.getByRole("radiogroup", { name: "Chat model" }));
+  it("saves the chat's model (Sonnet by default) and effort (Low by default)", async () => {
+    const saved = serve();
+    renderWithQuery(<SettingsPage />);
+    const chatModel = within(await screen.findByRole("radiogroup", { name: "Chat model" }));
     expect(chatModel.getByRole("radio", { name: "Sonnet" })).toHaveAttribute("aria-checked", "true");
     await userEvent.click(chatModel.getByRole("radio", { name: "Opus" }));
     await expect.poll(() => saved.at(-1)).toMatchObject({ chatModel: "opus" });
-
-    // Chat effort: your chat with a run's Lead, Low by default.
     expect(shown("Chat effort")).toBe("Low");
     await userEvent.click(screen.getByRole("combobox", { name: "Chat effort" }));
     await userEvent.click(await screen.findByRole("option", { name: "Medium" }));
     await expect.poll(() => saved.at(-1)).toMatchObject({ chatEffort: "medium" });
-    await expect.poll(() => shown("Model effort")).toBe("Extra high");
   });
 
   it("shows a failed save under the setting's description, not squeezed beside its control", async () => {

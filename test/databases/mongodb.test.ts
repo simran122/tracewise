@@ -20,7 +20,8 @@ beforeAll(async () => {
   container = await new GenericContainer("mongo:7")
     .withEnvironment({ MONGO_INITDB_ROOT_USERNAME: "root", MONGO_INITDB_ROOT_PASSWORD: PASSWORD })
     .withExposedPorts(27017)
-    .withWaitStrategy(Wait.forLogMessage(/Waiting for connections/))
+    // The image starts mongod once to create the root user, then restarts it: wait for the second start.
+    .withWaitStrategy(Wait.forLogMessage(/Waiting for connections/, 2))
     .start();
   // root on purpose: the app's own walls must hold even when the database would allow writes.
   url = `mongodb://root:${PASSWORD}@${container.getHost()}:${container.getMappedPort(27017)}/?authSource=admin`;
