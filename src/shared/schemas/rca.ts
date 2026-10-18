@@ -175,6 +175,13 @@ export const repoFindingsOutputSchema = z.strictObject({
     .describe("Questions another repository's specialist could settle from its code; empty if none"),
 });
 
+/** An independent agent's check of the RCA's root cause: did a fresh look confirm it? */
+export const rcaVerdictSchema = z.strictObject({
+  verified: z.boolean().describe("True only if a fresh look confirmed the stated root cause with evidence"),
+  confidence: confidenceSchema,
+  note: text.describe("What was confirmed, or why it couldn't be / was refuted"),
+});
+
 export const rcaReportSchema = z.strictObject({
   title: z.string().min(1).max(160),
   summary: text,
@@ -203,6 +210,8 @@ export const rcaReportSchema = z.strictObject({
   evidenceGaps: z.array(text),
   confidence: confidenceSchema,
   openQuestions: z.array(text),
+  /** Set by the independent verify step; absent on runs from before it existed. */
+  verification: rcaVerdictSchema.optional(),
 });
 
 /**
@@ -239,6 +248,15 @@ export const rcaNarrativeSchema = z.strictObject({
     .describe("Your own open questions; the specialists' are added for you"),
 });
 
+/**
+ * What a single-repo solo investigation writes: the full RCA in one session (the narrative plus the evidence it
+ * gathered itself). Used when the whole problem is in one repo, so no separate specialist/synthesis split is needed.
+ */
+export const soloRcaOutputSchema = rcaNarrativeSchema.extend({
+  evidence: z.array(evidenceItemOutputSchema).min(1).max(40),
+});
+
+export type SoloRcaOutput = z.infer<typeof soloRcaOutputSchema>;
 export type EvidenceKind = z.infer<typeof evidenceKindSchema>;
 export type EvidenceItem = z.infer<typeof evidenceItemSchema>;
 export type CodeLocation = z.infer<typeof codeLocationSchema>;
@@ -246,6 +264,7 @@ export type RuledOut = z.infer<typeof ruledOutSchema>;
 export type TriagePlan = z.infer<typeof triagePlanSchema>;
 export type RepoFindings = z.infer<typeof repoFindingsSchema>;
 export type RcaReport = z.infer<typeof rcaReportSchema>;
+export type RcaVerdict = z.infer<typeof rcaVerdictSchema>;
 export type RcaNarrative = z.infer<typeof rcaNarrativeSchema>;
 export type RepoFindingsOutput = z.infer<typeof repoFindingsOutputSchema>;
 export type LikelyCause = z.infer<typeof likelyCauseSchema>;

@@ -1,12 +1,16 @@
 import type { SandboxGate } from "./sandbox-gate.js";
 import type { z } from "zod";
-import { type RunPhase, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
+import { type RunPhase, type SpecialistName, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import {
   type RcaReport,
+  type RcaVerdict,
+  type RepoFindings,
   type RepoFindingsOutput,
   type TriagePlan,
   rcaNarrativeSchema,
+  rcaVerdictSchema,
   repoFindingsOutputSchema,
+  soloRcaOutputSchema,
   triagePlanOutputSchema,
 } from "../../shared/schemas/rca.js";
 import { assembleRca } from "../reporting/rca-assembler.js";
@@ -83,6 +87,20 @@ export const withSkillsUsed = (rca: RcaReport, used: readonly string[], skills: 
 /** No skills installed (the CLI has none). */
 export const NO_SKILLS: PinnedSkills = { pinned: () => null };
 
+/**
+ * Folds the independent verdict into the RCA. Confirmed: the RCA stands with the verdict attached. Not confirmed:
+ * confidence drops to "low" and the doubt is recorded in evidenceGaps, so a shaky RCA is never shown as solid.
+ */
+export const applyVerdict = (rca: RcaReport, verdict: RcaVerdict): RcaReport =>
+  verdict.verified
+    ? { ...rca, verification: verdict }
+    : {
+        ...rca,
+        verification: verdict,
+        confidence: "low",
+        evidenceGaps: [`Independent verification did not confirm the root cause: ${verdict.note}`, ...rca.evidenceGaps],
+      };
+
 const RUN_SOURCE: EventSource = { phase: "run" };
 
 /**
@@ -100,9 +118,12 @@ export class RunOrchestrator {
   async execute(run: Run, signal: AbortSignal): Promise<Run> {
     try {
       await this.deps.sandboxGate.ask(run, signal);
-      const plan = await this.triage(run, signal);
-      await this.investigate(run, plan, signal);
-      const rca = this.withSkillsUsed(run, await this.synthesize(run, signal));
+      // One repo → one investigation session + an independent verify (fast, like a single agent, still verified).
+      // Many repos → the Lead fans out to parallel specialists that verify each other, then synthesises.
+      const rca =
+        run.request.project.repos.length === 1
+          ? await this.soloPath(run, signal)
+          : await this.fullPath(run, signal);
       this.transition(run, () => {
         run.succeed(rca);
       });
@@ -111,6 +132,102 @@ export class RunOrchestrator {
       this.terminate(run, error);
     }
     return run;
+  }
+
+  /** Multi-repo: triage → parallel specialists (+ cross-check) → synthesis. The specialists verify each other. */
+  private async fullPath(run: Run, signal: AbortSignal): Promise<RcaReport> {
+    const plan = await this.triage(run, signal);
+    await this.investigate(run, plan, signal);
+    return this.withSkillsUsed(run, await this.synthesize(run, signal));
+  }
+
+  /**
+   * Single-repo: one session does recon + the full investigation + writes the RCA (no triage/specialist/synthesis
+   * split, so no redundant re-reading), then a fresh agent independently verifies the root cause. Faster, still
+   * verified. The run state and UI are populated as if it were a one-specialist run.
+   */
+  private async soloPath(run: Run, signal: AbortSignal): Promise<RcaReport> {
+    const { request } = run;
+    const project = request.project;
+    const repo = project.primaryRepo;
+    const specialist: SpecialistName = "dbg-debugger";
+    const focus = "Find and explain the reported symptom in this repository.";
+
+    this.transition(run, () => {
+      run.startTriage();
+    });
+    const browser = this.deps.browser.access(request, { phase: "triage" });
+    const builder = new ClaudeCommandBuilder(
+      repo.localPath,
+      this.deps.prompts.soloInvestigation(
+        request,
+        this.deps.memory.search(project.id, request.problem, { limit: 3, excludeRunId: run.id }),
+        browser,
+      ),
+      request.model,
+    )
+      .asAgent(specialist, this.deps.catalog.definitions(request.model))
+      .useBrowser(browser?.tools ?? null);
+
+    const source: EventSource = { phase: "repoInvestigation", repoId: repo.id };
+    const result = await this.deps.structured.execute(
+      this.deps.policy.apply(builder, { run, source }).value,
+      soloRcaOutputSchema,
+      soloRcaOutputSchema,
+      this.context(run, source, signal),
+    );
+    const solo = result.value;
+
+    const plan: TriagePlan = {
+      summary: solo.summary,
+      symptomClass: "unknown",
+      assignments: [{ repoId: repo.id, specialist, focus }],
+      hypotheses: [solo.rootCause.mechanism],
+      evidenceWindow: {},
+      initialEvidence: [],
+      likelyCause: { statement: solo.rootCause.mechanism, location: solo.rootCause.location, confidence: solo.confidence },
+    };
+    run.recordTriage(plan, result.sessionId);
+    run.setBrief(RunBrief.fromTriage(plan, environmentProfile(project, request.environment)));
+    if (plan.likelyCause)
+      this.publish(
+        new LikelyCauseFound(run.id, this.deps.clock.now(), { phase: "triage" }, plan.likelyCause),
+      );
+
+    const investigation = new RepoInvestigation(repo.id, specialist, focus, repo.localPath);
+    this.transition(run, () => {
+      run.beginInvestigation([investigation]);
+    });
+    investigation.start();
+    this.publish(
+      new InvestigationStarted(run.id, this.deps.clock.now(), source, repo.id, specialist, focus),
+    );
+    const finding: RepoFindings = {
+      repoId: repo.id,
+      specialist,
+      rootCauseCandidate: solo.rootCause,
+      confidence: solo.confidence,
+      summary: solo.summary,
+      evidence: solo.evidence.slice(0, 25),
+      proposedFix: null,
+      ruledOut: solo.ruledOut,
+      openQuestions: solo.openQuestions,
+      askOtherRepos: [],
+    };
+    investigation.attachSession(result.sessionId);
+    investigation.complete(finding);
+    this.publishCompleted(run, source, repo.id, finding);
+
+    this.transition(run, () => {
+      run.beginSynthesis();
+    });
+    const triagePlan = run.triagePlan;
+    if (!triagePlan) throw new Error("The triage plan is missing");
+    const drafted = this.withSkillsUsed(
+      run,
+      assembleRca(solo, { triage: triagePlan, findings: [finding], failed: [] }),
+    );
+    return this.verifyRca(run, drafted, signal);
   }
 
   private async triage(run: Run, signal: AbortSignal): Promise<TriagePlan> {
@@ -355,12 +472,41 @@ export class RunOrchestrator {
     });
   }
 
+  /**
+   * Independent verification: a fresh agent (new session, not resumed) confirms or refutes the RCA's root cause from
+   * the code. Confirmed → the RCA stands. Refuted or unsure → confidence drops to low and the doubt is recorded. A
+   * failed verify never fails the run: the RCA stays as drafted, just unverified.
+   */
+  private async verifyRca(run: Run, rca: RcaReport, signal: AbortSignal): Promise<RcaReport> {
+    const { request } = run;
+    const builder = new ClaudeCommandBuilder(
+      request.project.primaryRepo.localPath,
+      this.deps.prompts.verify(request, rca),
+      request.model,
+    )
+      .asAgent(TRIAGE_AGENT_NAME, this.deps.catalog.definitions(request.model))
+      .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true);
+    try {
+      const result = await this.deps.structured.execute(
+        this.deps.policy.apply(builder, { run, source: { phase: "rcaSynthesis" } }).value,
+        rcaVerdictSchema,
+        rcaVerdictSchema,
+        this.context(run, { phase: "rcaSynthesis" }, signal),
+      );
+      return applyVerdict(rca, result.value);
+    } catch (error: unknown) {
+      if (signal.aborted) throw error instanceof Error ? error : new RunStoppedError("Run was stopped");
+      this.deps.logger.warn("RCA verification could not run", { runId: run.id, error: errorMessage(error) });
+      return rca;
+    }
+  }
+
   /** A specialist's conclusion goes to the chat as soon as it's in, not only inside the final RCA. */
   private publishCompleted(
     run: Run,
     source: EventSource,
     repoId: string,
-    findings: RepoFindingsOutput,
+    findings: Pick<RepoFindings, "summary" | "rootCauseCandidate" | "confidence">,
   ): void {
     this.publish(
       new InvestigationCompleted(run.id, this.deps.clock.now(), source, repoId, findings.summary, {

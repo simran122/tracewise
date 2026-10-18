@@ -171,6 +171,11 @@ const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail
       <div className="row">
         <Pill tone={SEVERITY_TONE[rca.impact.severity]}>{rca.impact.severity.toUpperCase()}</Pill>
         <Pill tone={CONFIDENCE_TONE[rca.confidence]}>{rca.confidence} confidence</Pill>
+        {rca.verification ? (
+          <Pill tone={rca.verification.verified ? "ok" : "warn"} dot>
+            {rca.verification.verified ? "verified" : "unverified"}
+          </Pill>
+        ) : null}
         <Pill>fix {rca.fix.status}</Pill>
         <span className="doc-actions">
           <CopyMarkdown runId={run.id} />
