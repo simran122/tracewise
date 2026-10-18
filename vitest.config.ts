@@ -4,6 +4,8 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // Two workers, not one per core: the suite shares this Mac with your other work.
+    maxWorkers: 2,
     projects: [
       {
         test: {
