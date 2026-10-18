@@ -287,6 +287,10 @@ export const serverConnector: Connector<"server", ServerShell> = {
     // Loaded on first use.
     const { Client } = await import("ssh2");
     const client = new Client();
+    // A permanent listener for the client's whole life: a lost connection can emit 'error' more than once (the
+    // socket tears down after "connection lost before handshake"), and a second emit with no listener crashes the
+    // whole process (Node throws on an unhandled 'error'). The connect promise's own once("error") still rejects.
+    client.on("error", () => undefined);
     const pinned = source.hostKey;
     let presented: string | null = null;
     const { host, port, username } = source.config.settings;
@@ -328,7 +332,6 @@ export const serverConnector: Connector<"server", ServerShell> = {
         ? new Error("The saved private key can't be used: it isn't a valid key, or the passphrase is wrong.")
         : error;
     });
-    client.on("error", () => undefined);
     const close = (): Promise<void> => {
       client.end();
       return Promise.resolve();
