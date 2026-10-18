@@ -849,4 +849,23 @@ test("skills: find in a full-height table, review in a fixed-height modal, insta
     installed.getByRole("row", { name: /deploy-runbook/ }).getByRole("button", { name: "Infra Debugger" }),
   ).toBeVisible();
   await expect(installed.getByText(/^Uploaded file@/)).toBeVisible();
+
+  // Changing its agents: a small dialog, as tall as its one field, whose list still opens in full.
+  await installed
+    .getByRole("row", { name: /deploy-runbook/ })
+    .getByRole("button", { name: "Infra Debugger" })
+    .click();
+  const agents = page.getByRole("dialog", { name: "Agents for deploy-runbook" });
+  await expect(agents.getByLabel("Agents")).toBeVisible();
+  const gap = z.number().parse(
+    await page.evaluate(`(() => {
+      const body = document.querySelector("dialog[open] .dialog-content");
+      const last = body.lastElementChild;
+      return body.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom;
+    })()`),
+  );
+  expect(gap).toBeLessThan(60);
+  await agents.getByLabel("Agents").click();
+  await expect(page.getByRole("option", { name: /Lead/ })).toBeInViewport();
+  await page.keyboard.press("Escape");
 });

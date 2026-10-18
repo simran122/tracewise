@@ -645,6 +645,12 @@ a.list-item:hover {
   }
 }
 
+// One or two fields (e.g. a skill's agents): their list opens over the page, so the dialog stays short.
+.dialog-sm {
+  width: min(480px, calc(100vw - 32px));
+  height: min(240px, calc(100dvh - 48px));
+}
+
 // As tall as the New run form, the largest one that shouldn't scroll; longer bodies scroll.
 .dialog-lg {
   width: min(820px, calc(100vw - 32px));

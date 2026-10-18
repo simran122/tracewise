@@ -9,7 +9,8 @@ export interface DialogProps {
   readonly description?: ReactNode;
   readonly children: ReactNode;
   readonly footer?: ReactNode;
-  readonly width?: "md" | "lg";
+  /** sm: one or two fields · md: a form · lg: long content (each a fixed height). */
+  readonly width?: "sm" | "md" | "lg";
 }
 
 /**

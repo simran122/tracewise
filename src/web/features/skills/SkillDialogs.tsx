@@ -152,6 +152,7 @@ export const AssignSkillDialog = ({
       open={skill !== null}
       onClose={close}
       title={`Agents for ${skill?.name ?? ""}`}
+      width="sm"
       footer={
         <>
           <Button variant="quiet" onClick={close}>
