@@ -43,6 +43,11 @@ export interface DataTool {
    * ask you every time, in every environment and mode. The question you answer (gets parsed arguments).
    */
   readonly confirm?: (args: unknown) => string;
+  /**
+   * Only confirmations may have one: true when the change this call asks for is already in place for the project, so
+   * it runs without asking again (gets parsed arguments). Keeps two agents from both prompting for the same thing.
+   */
+  readonly settled?: (args: unknown, scope: { readonly projectId: string }) => boolean;
   run(args: unknown, context: DataToolContext): Promise<string>;
 }
 
@@ -148,6 +153,13 @@ export class DataToolService implements FixActionCatalog {
     return tool.confirm(parsed.data);
   }
 
+  confirmationSettled(toolName: string, input: Readonly<Record<string, unknown>>, projectId: string): boolean {
+    const tool = this.byQualifiedName(toolName);
+    if (!tool?.confirm || !tool.settled) return false;
+    const parsed = tool.input.safeParse(input);
+    return parsed.success && tool.settled(parsed.data, { projectId });
+  }
+
   private byQualifiedName(toolName: string): DataTool | null {
     return toolName.startsWith(DATA_TOOL_PREFIX)
       ? (this.tools.get(toolName.slice(DATA_TOOL_PREFIX.length)) ?? null)
@@ -184,7 +196,12 @@ export class DataToolService implements FixActionCatalog {
     if (!tool) return { text: `Unknown data tool "${name}".`, isError: true };
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) return { text: `Invalid arguments: ${parsed.error.message}`, isError: true };
-    if (tool.confirm) return this.runConfirmed(tool, tool.confirm, name, args, parsed.data, scope);
+    if (tool.confirm) {
+      // Already in place for this project (host already approved): run it, don't ask again — matches the gate,
+      // which allows a settled confirmation without a grant.
+      if (tool.settled?.(parsed.data, { projectId: scope.projectId })) return this.run(tool, parsed.data, scope);
+      return this.runConfirmed(tool, tool.confirm, name, args, parsed.data, scope);
+    }
     if (!tool.preview) return this.run(tool, parsed.data, scope);
 
     if (scope.environment === "production") {

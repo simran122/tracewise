@@ -29,6 +29,11 @@ export interface FixActionCatalog {
   isConfirmation(toolName: string): boolean;
   /** The question to ask; throws when the arguments are invalid. */
   confirmation(toolName: string, input: Readonly<Record<string, unknown>>): string;
+  /**
+   * A confirmation whose effect is already in place for this project (e.g. the host is already approved): it runs
+   * without asking again, so two agents don't both prompt for the same thing. False when it isn't, or on bad input.
+   */
+  confirmationSettled(toolName: string, input: Readonly<Record<string, unknown>>, projectId: string): boolean;
 }
 
 export interface FixApproval {

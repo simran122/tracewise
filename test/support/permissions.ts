@@ -22,6 +22,7 @@ export const permissionRequest = (
   options: { mode?: RunMode; environment?: Partial<EnvironmentProfile> } = {},
 ): PermissionRequest => ({
   runId: "run-1",
+  projectId: "shop",
   source: { phase: "repoInvestigation", repoId: "shop-web" },
   toolName,
   input,

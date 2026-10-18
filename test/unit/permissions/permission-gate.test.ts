@@ -20,6 +20,7 @@ const NO_FIXES = {
     confirmation: () => {
       throw new Error("not a confirmation");
     },
+    confirmationSettled: () => false,
   },
   approvals: new FixApprovals(new FixedClock()),
 };

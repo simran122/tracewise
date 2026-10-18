@@ -133,6 +133,17 @@ describe("kms_allow_host", () => {
     await tool.run(args, context);
     expect(kms.allowedHosts("proj")).toEqual(["graph.facebook.com"]);
   });
+
+  it("is settled once the host is approved, so a second agent doesn't re-prompt", () => {
+    const kms = newKms();
+    const tool = kmsAllowHostTool(kms);
+    const args = tool.input.parse({ host: "graph.facebook.com", reason: "Meta insights" });
+    expect(tool.settled?.(args, { projectId: "proj" })).toBe(false);
+    kms.allowHost("proj", "graph.facebook.com");
+    expect(tool.settled?.(args, { projectId: "proj" })).toBe(true);
+    // Per project: another project still has to approve it.
+    expect(tool.settled?.(args, { projectId: "other" })).toBe(false);
+  });
 });
 
 describe("kms_fetch", () => {

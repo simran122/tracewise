@@ -5,6 +5,8 @@ import type { EventSource } from "../domain/run/run-events.js";
 /** One tool call Claude Code wants to make, plus everything needed to judge it. */
 export interface PermissionRequest {
   readonly runId: string;
+  /** The run's project: a confirmation can check project-scoped state (e.g. a host already approved). */
+  readonly projectId: string;
   readonly source: EventSource;
   readonly toolName: string;
   readonly input: Readonly<Record<string, unknown>>;

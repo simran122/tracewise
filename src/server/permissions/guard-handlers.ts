@@ -8,6 +8,7 @@ import {
   type PermissionRequest,
   PermissionHandler,
   type Verdict,
+  allow,
   ask,
   deny,
   isBash,
@@ -154,6 +155,9 @@ export class ConfirmationHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (!this.catalog.isConfirmation(request.toolName)) return null;
     try {
+      // Already in place for this project (e.g. the host is already approved): allow it without asking again, so a
+      // second agent doesn't re-prompt for the same thing.
+      if (this.catalog.confirmationSettled(request.toolName, request.input, request.projectId)) return allow();
       return ask(this.catalog.confirmation(request.toolName, request.input));
     } catch (error: unknown) {
       return deny(errorMessage(error));

@@ -162,6 +162,11 @@ export const kmsAllowHostTool = (kms: KmsService): DataTool => ({
     const { host, reason } = raw as { readonly host: string; readonly reason: string };
     return `Let agents send decrypted credentials from your database to ${parseHost(host) ?? host}? ${reason}`;
   },
+  // Already approved for this project (another agent asked first): don't ask again.
+  settled: (raw, scope) => {
+    const host = parseHost((raw as { readonly host: string }).host);
+    return host !== null && kms.allowedHosts(scope.projectId).includes(host);
+  },
   run: (raw, context) => {
     const host = parseHost((raw as { readonly host: string }).host) ?? "";
     kms.allowHost(context.projectId, host);
