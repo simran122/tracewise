@@ -39,6 +39,7 @@ import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
 import type { DataToolService } from "../data/data-tools.js";
 import type { ConnectionTester } from "../data/connection-tester.js";
+import type { KmsService } from "../data/kms.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
 import { openEventStream } from "./sse.js";
 import type { MemoryCatalog } from "../memory/fix-memory.js";
@@ -64,6 +65,7 @@ export interface HttpOptions {
     readonly tester: ConnectionTester;
     readonly sessions: PermissionSessionRegistry;
     readonly commands: CommandBus;
+    readonly kms: KmsService;
   };
   /** Page requests to 127.0.0.1 move to this origin (passkeys need a host name, not an IP). */
   readonly canonicalOrigin?: string;
@@ -183,7 +185,7 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
 
     api.get("/api/health", () => ({ ok: true }));
     registerAccountRoutes(plugin, options.auth);
-    registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester);
+    registerDataSourceRoutes(plugin, options.data.sources, options.data.commands, options.data.tester, options.data.kms);
     registerSshKeyRoutes(plugin, options.sshKeys, options.data.commands);
     registerSkillRoutes(plugin, options.skills, options.data.commands);
 

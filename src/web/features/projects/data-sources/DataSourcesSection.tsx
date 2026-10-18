@@ -1,4 +1,5 @@
 import { type ReactElement, useEffect, useState } from "react";
+import type { EnvironmentKind } from "../../../../shared/constants.js";
 import {
   DATA_SOURCE_LABELS,
   type DataSourceDto,
@@ -7,6 +8,7 @@ import {
   SECRET_FIELDS,
 } from "../../../../shared/schemas/data-source.js";
 import { errorText } from "../../../shared/api/http.js";
+import { useClearKmsKey, useKmsStatus, useSaveKmsKey } from "../../../shared/api/kms.js";
 import { useSshKeys } from "../../../shared/api/ssh-keys.js";
 import { Icon } from "../../../shared/ui/Icon.js";
 import {
@@ -23,6 +25,31 @@ import { SecretField } from "../../../shared/ui/SecretField.js";
 import { DataSourceDialog } from "./DataSourceDialog.js";
 import { summary } from "./fields.js";
 import { HostKeyPrompt } from "./ServerAccess.js";
+
+const KmsKeyField = ({
+  projectId,
+  environment,
+}: {
+  readonly projectId: string;
+  readonly environment: EnvironmentKind;
+}): ReactElement | null => {
+  const { data: status } = useKmsStatus(projectId, environment);
+  const save = useSaveKmsKey(projectId);
+  const clear = useClearKmsKey(projectId);
+  if (!status) return null;
+  return (
+    <div className="kms-key-row">
+      <SecretField
+        label="KMS key"
+        placeholder="64-character hex master key"
+        saved={status.saved}
+        updatedAt={status.updatedAt}
+        onSave={(value) => save.mutateAsync({ environment, value })}
+        onClear={() => clear.mutateAsync({ environment })}
+      />
+    </div>
+  );
+};
 
 /** How long a passing Test connection result stays on the card. */
 const RESULT_SHOWN_MS = 10_000;
@@ -212,6 +239,9 @@ export const DataSourcesSection = ({
         <p className="muted">{copy.unsaved}</p>
       ) : (
         <>
+          {environment !== PROJECT_SCOPE ? (
+            <KmsKeyField projectId={projectId} environment={environment} />
+          ) : null}
           {sources.length === 0 ? <p className="muted">{copy.empty}</p> : null}
           {sources.map((source) => (
             <SourceCard

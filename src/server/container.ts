@@ -7,6 +7,7 @@ import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
 import { DataSourceService } from "./data/data-source-service.js";
+import { KmsService, kmsDecryptTool } from "./data/kms.js";
 import {
   DataToolService,
   dataSourcesListTool,
@@ -402,14 +403,16 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const secrets = options.secrets ?? new MacKeychain(KEYCHAIN_SERVICE);
   const sshKeys = new SshKeyService(database, secrets, clock, config.sshDir);
   const apiDocs = new ApiDocsStore(database, clock);
+  const dataSourceStore = new DataSourceStore(database);
   const dataSources = new DataSourceService(
-    new DataSourceStore(database),
+    dataSourceStore,
     secrets,
     projects,
     clock,
     sshKeys,
     apiDocs,
   );
+  const kms = new KmsService(secrets, dataSourceStore, clock);
   const api = apiConnector(apiDocs);
   const tester = new ConnectionTester(
     [
@@ -426,6 +429,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const dataTools = new DataToolService(
     [
       dataSourcesListTool,
+      kmsDecryptTool(kms),
       memorySearchTool(memory),
       skillSuggestTool(skills),
       ...connectorTools(postgresConnector, connections),
@@ -486,7 +490,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     skills,
     claude,
     drafts,
-    data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands },
+    data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands, kms },
     auth,
     canonicalOrigin: dashboard,
     allowedOrigins: [`http://127.0.0.1:${config.port}`, dashboard, devServer],

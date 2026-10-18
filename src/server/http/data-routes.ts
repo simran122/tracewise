@@ -1,6 +1,7 @@
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { ENVIRONMENT_KINDS } from "../../shared/constants.js";
 import {
   DATA_SOURCE_SCOPES,
   connectionTestResultSchema,
@@ -9,6 +10,7 @@ import {
   saveCredentialRequestSchema,
   saveDataSourceRequestSchema,
 } from "../../shared/schemas/data-source.js";
+import { kmsKeyStatusSchema, saveKmsKeyRequestSchema } from "../../shared/schemas/kms.js";
 import type { CommandBus } from "../application/command-bus.js";
 import type { DataSourceService } from "../data/data-source-service.js";
 import {
@@ -17,6 +19,8 @@ import {
   RemoveDataSourceCommand,
   SaveCredentialCommand,
 } from "../data/data-source-commands.js";
+import { ClearKmsKeyCommand, SaveKmsKeyCommand } from "../data/kms-commands.js";
+import type { KmsService } from "../data/kms.js";
 import type { DataToolService } from "../data/data-tools.js";
 import type { ConnectionTester } from "../data/connection-tester.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
@@ -26,12 +30,18 @@ const envParams = z.strictObject({ projectId: z.string().min(1), environment: z.
 const sourceParams = envParams.extend({ id: z.string().min(1) });
 const credentialParams = sourceParams.extend({ field: z.string().min(1).max(40) });
 
+const kmsParams = z.strictObject({
+  projectId: z.string().min(1),
+  environment: z.enum(ENVIRONMENT_KINDS),
+});
+
 /** Dashboard routes (inside the signed-in API). Credentials are write-only: no route returns a value. */
 export const registerDataSourceRoutes = (
   api: FastifyInstance,
   sources: DataSourceService,
   commands: CommandBus,
   tester: ConnectionTester,
+  kms: KmsService,
 ): void => {
   const typed = api.withTypeProvider<ZodTypeProvider>();
 
@@ -130,6 +140,38 @@ export const registerDataSourceRoutes = (
       const { field, ...ref } = request.params;
       return commands.execute(new ClearCredentialCommand(sources, ref, field), "dashboard");
     },
+  );
+
+  typed.get(
+    "/api/projects/:projectId/environments/:environment/kms-key",
+    { schema: { params: kmsParams, response: { 200: kmsKeyStatusSchema } } },
+    (request) => kms.status(request.params.projectId, request.params.environment),
+  );
+
+  typed.put(
+    "/api/projects/:projectId/environments/:environment/kms-key",
+    {
+      schema: {
+        params: kmsParams,
+        body: saveKmsKeyRequestSchema,
+        response: { 200: kmsKeyStatusSchema },
+      },
+    },
+    (request) =>
+      commands.execute(
+        new SaveKmsKeyCommand(kms, request.params.projectId, request.params.environment, request.body.value),
+        "dashboard",
+      ),
+  );
+
+  typed.delete(
+    "/api/projects/:projectId/environments/:environment/kms-key",
+    { schema: { params: kmsParams, response: { 200: kmsKeyStatusSchema } } },
+    (request) =>
+      commands.execute(
+        new ClearKmsKeyCommand(kms, request.params.projectId, request.params.environment),
+        "dashboard",
+      ),
   );
 };
 
