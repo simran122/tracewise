@@ -4,6 +4,13 @@
 
 > Status: **approved 2026-10-16**.
 
+> **Product principle (non-negotiable, user, 2026-10-18): Tracewise is built for mass users, not just its author.**
+> Every feature must work for any user on any project out of the box. No project-specific hardcoding — the user's own
+> project config and repo code drive all behavior (e.g. KMS: per-environment key, agent learns the ciphertext/AAD from
+> the project's code, any DSP host the user approves). If a feature only makes sense for Parallel, it's wrong. The app
+> may be open-sourced later, so keep code and docs clean and generic. When in doubt: "would a stranger's project use
+> this unchanged?" If not, redesign it.
+
 ## ▶ Resume here (updated 2026-10-18)
 
 Read this block first in a new session; the detailed history follows under "Progress".
