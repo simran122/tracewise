@@ -260,6 +260,23 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // App credentials an agent may use during a run, per project + environment (PLAN §9.5). The secret value
+    // (token or password) lives in the Keychain; only its label, kind and username are here.
+    version: 22,
+    sql: `
+      CREATE TABLE project_credentials (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        environment TEXT NOT NULL,
+        label TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        username TEXT,
+        host TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

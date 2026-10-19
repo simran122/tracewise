@@ -15,6 +15,7 @@ import {
   sandboxChoiceRequestSchema,
   changeModeRequestSchema,
   healthNoticeSchema,
+  jiraRunPrepSchema,
   runListQuerySchema,
   decisionRequestSchema,
   permissionPromptSchema,
@@ -23,6 +24,13 @@ import {
   startRunRequestSchema,
 } from "../../shared/schemas/api.js";
 import { projectSchema } from "../../shared/schemas/project.js";
+import { addCredentialSchema, projectCredentialSchema } from "../../shared/schemas/credential.js";
+import { jiraTicketSummarySchema } from "../../shared/schemas/jira.js";
+import {
+  bitbucketStatusSchema,
+  pipelineSummarySchema,
+  saveBitbucketTokenSchema,
+} from "../../shared/schemas/pipeline.js";
 import type { DebugAgentFacade } from "../application/debug-agent-facade.js";
 import { DomainError, TooManyAttemptsError, ValidationError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
@@ -261,6 +269,74 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       await facade.deleteProject(request.params.id, "dashboard");
       return reply.code(204).send();
     });
+
+    // ------------------------------------------------- app credentials (per project + env)
+    api.get(
+      "/api/projects/:id/credentials",
+      { schema: { params: idParams, response: { 200: z.array(projectCredentialSchema) } } },
+      (request) => facade.listCredentials(request.params.id),
+    );
+    api.post(
+      "/api/projects/:id/credentials",
+      { schema: { params: idParams, body: addCredentialSchema, response: { 201: projectCredentialSchema } } },
+      async (request, reply) =>
+        reply.code(201).send(await facade.addCredential(request.params.id, request.body, "dashboard")),
+    );
+    api.delete(
+      "/api/projects/:id/credentials/:credId",
+      { schema: { params: z.strictObject({ id: z.string().min(1), credId: z.string().min(1).max(128) }) } },
+      async (request, reply) => {
+        await facade.removeCredential(request.params.id, request.params.credId, "dashboard");
+        return reply.code(204).send();
+      },
+    );
+
+    // ----------------------------------------------------------- jira
+    api.get(
+      "/api/jira/my-work",
+      {
+        schema: {
+          querystring: z.strictObject({ project: z.string().optional() }),
+          response: { 200: z.array(jiraTicketSummarySchema) },
+        },
+      },
+      (request) => facade.jiraMyWork(request.query.project),
+    );
+
+    api.get(
+      "/api/jira/tickets/:key/prepare",
+      { schema: { params: z.strictObject({ key: z.string() }), response: { 200: jiraRunPrepSchema } } },
+      (request) => facade.jiraPrepareRun(request.params.key),
+    );
+
+    // ----------------------------------------------------------- bitbucket
+    api.get(
+      "/api/bitbucket",
+      { schema: { response: { 200: bitbucketStatusSchema } } },
+      () => facade.bitbucketStatus(),
+    );
+    api.put(
+      "/api/bitbucket",
+      { schema: { body: saveBitbucketTokenSchema } },
+      async (request, reply) => {
+        await facade.saveBitbucketToken(request.body.token, "dashboard");
+        return reply.code(204).send();
+      },
+    );
+    api.delete("/api/bitbucket", async (_request, reply) => {
+      await facade.removeBitbucketToken("dashboard");
+      return reply.code(204).send();
+    });
+    api.get(
+      "/api/bitbucket/failed-pipelines",
+      {
+        schema: {
+          querystring: z.strictObject({ project: z.string().min(1) }),
+          response: { 200: z.array(pipelineSummarySchema) },
+        },
+      },
+      (request) => facade.bitbucketFailedPipelines(request.query.project),
+    );
 
     // ----------------------------------------------------------- runs
     api.post(

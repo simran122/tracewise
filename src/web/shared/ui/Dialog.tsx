@@ -1,4 +1,5 @@
 import { type ReactElement, type ReactNode, useEffect, useId, useRef } from "react";
+import { cx } from "../lib/cx.js";
 import { Button } from "./Button.js";
 import { Icon } from "./Icon.js";
 
@@ -11,6 +12,8 @@ export interface DialogProps {
   readonly footer?: ReactNode;
   /** sm: one or two fields · md: a form · lg: long content (each a fixed height). */
   readonly width?: "sm" | "md" | "lg";
+  /** Height follows the content (capped to the viewport) instead of the size's fixed height: for a short form. */
+  readonly fitContent?: boolean;
 }
 
 /**
@@ -26,6 +29,7 @@ export const Dialog = ({
   children,
   footer,
   width = "md",
+  fitContent = false,
 }: DialogProps): ReactElement => {
   const ref = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
@@ -45,7 +49,7 @@ export const Dialog = ({
   return (
     <dialog
       ref={ref}
-      className={`dialog dialog-${width}`}
+      className={cx("dialog", `dialog-${width}`, fitContent && "dialog-fit")}
       aria-labelledby={titleId}
       {...(description ? { "aria-describedby": descriptionId } : {})}
       onClose={onClose}

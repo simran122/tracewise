@@ -51,6 +51,7 @@ import user from "lucide-static/icons/user.svg?url";
 import shieldCheck from "lucide-static/icons/shield-check.svg?url";
 import gitBranch from "lucide-static/icons/git-branch.svg?url";
 import play from "lucide-static/icons/play.svg?url";
+import inbox from "lucide-static/icons/inbox.svg?url";
 import circlePause from "lucide-static/icons/circle-pause.svg?url";
 import info from "lucide-static/icons/info.svg?url";
 import hand from "lucide-static/icons/hand.svg?url";
@@ -117,6 +118,7 @@ export const ICONS = {
   "shield-check": shieldCheck,
   "git-branch": gitBranch,
   play: play,
+  inbox: inbox,
   "circle-pause": circlePause,
   info: info,
   hand: hand,

@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { Setting } from "./Setting.js";
 import { SshKeysPanel } from "./SshKeysPanel.js";
 import { ApiNotesPanel } from "./ApiNotesPanel.js";
+import { BitbucketPanel } from "./BitbucketPanel.js";
 import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import { AccountPanel } from "./AccountPanel.js";
 import { ClaudePanel } from "./ClaudePanel.js";
@@ -70,6 +71,7 @@ export const SettingsPage = (): ReactElement => {
           <ClaudePanel />
           <AccountPanel />
           <SshKeysPanel />
+          <BitbucketPanel />
           <ApiNotesPanel />
           <Panel title="New runs" className="settings-group">
             {settings ? (

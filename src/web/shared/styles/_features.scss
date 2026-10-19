@@ -1334,7 +1334,8 @@ kbd {
 }
 
 // Table takes the rest of the page; pagination sits at its bottom.
-.memory-table {
+.memory-table,
+.my-work-table {
   display: flex;
   flex: 1;
   flex-direction: column;

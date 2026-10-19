@@ -42,7 +42,7 @@ Database at migration **21**. Your only real project is **Parallel** (plus the b
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
 | Browser: any site on request (asks in Manual), Lead chat gets Chrome | ✅ done (§9.2 rule 3) |
 | **P4d Claude integration** | 🟡 **in progress** — steps 2 and 3 done, fast chat and the UX-test fixes done; only step 1's remaining real runs with you on Parallel are left |
-| P5 Jira + Bitbucket | ⬜ after P4d (§16 row, §9.3 Jira hard rule, §10 Jira / Bitbucket, backlog E5) |
+| P5 Jira + Bitbucket | 🟡 in progress — Jira **read path done**: warm `IntegrationSession` + `JiraGateway` (bugs only), **My work** page + start-from-ticket (`jiraPrepareRun`, ownership via accountId), verified in Chrome (cold ~15s / warm ~2.8s). Next: drafts→approve→`JiraActionExecutor` (writes). **Bitbucket** (no MCP server → direct REST with your access token, 2026-10-19): `BitbucketPipelineGateway` + token in Keychain + Settings → Bitbucket panel + project `bitbucketWorkspace`/repo `bitbucketRepo` fields, all green; left: failed-pipelines display + Debug-this |
 | P6 Slack | ⬜ not started |
 | P7 Ops + hardening | ⬜ not started |
 

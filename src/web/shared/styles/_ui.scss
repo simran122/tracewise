@@ -657,6 +657,22 @@ a.list-item:hover {
   height: min(600px, calc(100dvh - 48px));
 }
 
+// Height follows the content (a short form), capped to the viewport — no empty space below.
+.dialog-fit {
+  height: fit-content;
+  max-height: calc(100dvh - 48px);
+
+  // The body (normally height:100% to fill a fixed dialog) and content must take their natural height here,
+  // so the dialog collapses to the form; the content only scrolls if it would exceed the viewport cap.
+  .dialog-body {
+    height: auto;
+  }
+
+  .dialog-content {
+    flex: 0 1 auto;
+  }
+}
+
 .dialog-body {
   display: flex;
   flex-direction: column;

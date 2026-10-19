@@ -26,6 +26,8 @@ export const repoSchema = z.strictObject({
   stack: repoStackSchema,
   localPath: z.string().min(1),
   primary: z.boolean().default(false),
+  /** Bitbucket repository slug (under the project's workspace), for pulling this repo's failed pipelines. */
+  bitbucketRepo: z.string().optional(),
 });
 
 /** An address where the project's app runs in an environment, and what runs there ("Storefront", "Admin panel", "API"). */
@@ -48,6 +50,8 @@ export const projectSchema = z
       .string()
       .regex(/^[A-Z][A-Z0-9]+$/)
       .optional(),
+    /** Bitbucket workspace slug (e.g. `silverpush`); repos' `bitbucketRepo` slugs live under it. */
+    bitbucketWorkspace: z.string().optional(),
     repos: z.array(repoSchema).min(1),
     environments: z.array(environmentSchema).min(1),
   })

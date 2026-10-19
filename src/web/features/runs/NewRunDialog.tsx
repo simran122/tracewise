@@ -12,7 +12,13 @@ import { ENVIRONMENT_KINDS, RUN_MODES } from "../../../shared/constants.js";
 import { type RunSummary, type StartRunRequest, startRunRequestSchema } from "../../../shared/schemas/api.js";
 import type { ProjectDto } from "../../../shared/schemas/project.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
-import { ALL_PROJECTS, closeNewRun, newRunDialog, projectFilter } from "../../app/ui-state.js";
+import {
+  ALL_PROJECTS,
+  closeNewRun,
+  newRunDialog,
+  projectFilter,
+  type RunTriggerRef,
+} from "../../app/ui-state.js";
 import { errorText } from "../../shared/api/http.js";
 import { useProjects, useSettings, useStartRun } from "../../shared/api/queries.js";
 import { specialistOptions } from "../../shared/lib/agents.js";
@@ -36,6 +42,8 @@ interface NewRunFormProps {
   readonly settings: AppSettings;
   readonly initialProjectId: string;
   readonly problem: string;
+  /** When started from a Jira ticket (etc.): the run records its origin. */
+  readonly trigger?: RunTriggerRef;
   readonly start: UseMutationResult<RunSummary, Error, StartRunRequest>;
 }
 
@@ -45,6 +53,7 @@ const NewRunForm = ({
   settings,
   initialProjectId,
   problem,
+  trigger,
   start,
 }: NewRunFormProps): ReactElement => {
   const navigate = useNavigate();
@@ -65,7 +74,10 @@ const NewRunForm = ({
   const environments = project?.environments.map((env) => env.kind) ?? ENVIRONMENT_KINDS;
 
   const submit = form.handleSubmit((values) => {
-    start.mutate(values, {
+    const request = trigger
+      ? { ...values, triggerKind: trigger.kind, triggerReference: trigger.reference }
+      : values;
+    start.mutate(request, {
       onSuccess: (run) => {
         closeNewRun();
         void navigate({ to: "/runs/$runId", params: { runId: run.id }, search: { tab: "conversation" } });
@@ -234,11 +246,14 @@ export const NewRunDialog = (): ReactElement => {
           projects={projects.data}
           settings={settings.data}
           initialProjectId={
-            filter !== ALL_PROJECTS && projects.data.some((p) => p.id === filter)
-              ? filter
-              : (projects.data[0]?.id ?? "")
+            state.projectId && projects.data.some((p) => p.id === state.projectId)
+              ? state.projectId
+              : filter !== ALL_PROJECTS && projects.data.some((p) => p.id === filter)
+                ? filter
+                : (projects.data[0]?.id ?? "")
           }
           problem={state.problem ?? ""}
+          {...(state.trigger ? { trigger: state.trigger } : {})}
           start={start}
         />
       ) : failed ? (

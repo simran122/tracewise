@@ -12,6 +12,8 @@ import {
   type DecisionRequest,
   type HealthNotice,
   healthNoticeSchema,
+  type JiraRunPrep,
+  jiraRunPrepSchema,
   type RunDetail,
   type RunListQuery,
   runDetailSchema,
@@ -19,6 +21,18 @@ import {
   runSummarySchema,
   type StartRunRequest,
 } from "../../../shared/schemas/api.js";
+import { type JiraTicketSummary, jiraTicketSummarySchema } from "../../../shared/schemas/jira.js";
+import {
+  type BitbucketStatus,
+  bitbucketStatusSchema,
+  type PipelineSummary,
+  pipelineSummarySchema,
+} from "../../../shared/schemas/pipeline.js";
+import {
+  type AddCredential,
+  type ProjectCredentialDto,
+  projectCredentialSchema,
+} from "../../../shared/schemas/credential.js";
 import { type ProjectDto, projectSchema } from "../../../shared/schemas/project.js";
 import { type SavedApiDocs, savedApiDocsSchema } from "../../../shared/schemas/data-source.js";
 import { type AppSettings, appSettingsSchema } from "../../../shared/schemas/settings.js";
@@ -226,6 +240,98 @@ export const useSaveProject = (): UseMutationResult<void, Error, ProjectDto> => 
     mutationFn: (project: ProjectDto) =>
       requestVoid(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PUT", body: project }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projects }),
+  });
+};
+
+/** Your open Jira bugs for the "My work" page; each fetch runs a Claude proxy (~seconds), so it's cached a while. */
+export const useJiraMyWork = (projectKey?: string): UseQueryResult<JiraTicketSummary[]> =>
+  useQuery({
+    queryKey: queryKeys.jiraMyWork(projectKey),
+    queryFn: ({ signal }) =>
+      request(
+        projectKey ? `/api/jira/my-work?project=${encodeURIComponent(projectKey)}` : "/api/jira/my-work",
+        z.array(jiraTicketSummarySchema),
+        { signal },
+      ),
+    staleTime: 5 * 60_000,
+  });
+
+/** "Debug this": resolve a ticket to a project + pre-filled problem (ownership checked server-side). */
+export const usePrepareJiraRun = (): UseMutationResult<JiraRunPrep, Error, string> =>
+  useMutation({
+    mutationFn: (key: string) =>
+      request(`/api/jira/tickets/${encodeURIComponent(key)}/prepare`, jiraRunPrepSchema),
+  });
+
+/** Whether a Bitbucket access token is saved (Settings → Bitbucket). */
+export const useBitbucket = (): UseQueryResult<BitbucketStatus> =>
+  useQuery({
+    queryKey: queryKeys.bitbucket,
+    queryFn: ({ signal }) => request("/api/bitbucket", bitbucketStatusSchema, { signal }),
+  });
+
+export const useSaveBitbucketToken = (): UseMutationResult<void, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) => requestVoid("/api/bitbucket", { method: "PUT", body: { token } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.bitbucket }),
+  });
+};
+
+export const useForgetBitbucket = (): UseMutationResult<void, Error, void> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => requestVoid("/api/bitbucket", { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.bitbucket }),
+  });
+};
+
+/** This project's recent failed pipelines; a Bitbucket REST read, so it's quick and cached briefly. */
+export const useFailedPipelines = (projectId: string | null): UseQueryResult<PipelineSummary[]> =>
+  useQuery({
+    queryKey: queryKeys.failedPipelines(projectId ?? ""),
+    enabled: projectId !== null,
+    queryFn: ({ signal }) =>
+      request(
+        `/api/bitbucket/failed-pipelines?project=${encodeURIComponent(projectId ?? "")}`,
+        z.array(pipelineSummarySchema),
+        { signal },
+      ),
+    staleTime: 60_000,
+  });
+
+/** A project's per-environment app credentials (labels only; secrets never leave the server). */
+export const useProjectCredentials = (projectId: string): UseQueryResult<ProjectCredentialDto[]> =>
+  useQuery({
+    queryKey: queryKeys.projectCredentials(projectId),
+    queryFn: ({ signal }) =>
+      request(`/api/projects/${encodeURIComponent(projectId)}/credentials`, z.array(projectCredentialSchema), {
+        signal,
+      }),
+  });
+
+export const useAddCredential = (
+  projectId: string,
+): UseMutationResult<ProjectCredentialDto, Error, AddCredential> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AddCredential) =>
+      request(`/api/projects/${encodeURIComponent(projectId)}/credentials`, projectCredentialSchema, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projectCredentials(projectId) }),
+  });
+};
+
+export const useRemoveCredential = (projectId: string): UseMutationResult<void, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (credId: string) =>
+      requestVoid(`/api/projects/${encodeURIComponent(projectId)}/credentials/${encodeURIComponent(credId)}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projectCredentials(projectId) }),
   });
 };
 

@@ -2,6 +2,7 @@ import { ValidationError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { DataSourceService } from "../data/data-source-service.js";
 import type { KmsService } from "../data/kms.js";
+import type { ProjectCredentialService } from "./project-credentials.js";
 import type { DataSourceStore } from "../persistence/data-source-store.js";
 import type { ProjectStore, RunEventLog, RunStore } from "../persistence/stores.js";
 import type { LeadSessions } from "./lead-sessions.js";
@@ -14,6 +15,7 @@ export interface ProjectRemoverDeps {
   readonly dataSources: Pick<DataSourceService, "remove">;
   readonly dataSourceStore: Pick<DataSourceStore, "list">;
   readonly kms: Pick<KmsService, "removeProject">;
+  readonly credentials: Pick<ProjectCredentialService, "removeAllFor">;
   readonly leadSessions: Pick<LeadSessions, "close">;
   readonly events: Pick<RunEventLog, "forget">;
   readonly logger: Logger;
@@ -47,6 +49,7 @@ export class ProjectRemover {
       projectId,
       project.toDto().environments.map((environment) => environment.kind),
     );
+    await this.deps.credentials.removeAllFor(projectId);
     this.deps.projects.delete(projectId);
     this.deps.logger.info("Project deleted", { projectId, runs: runIds.length });
     return true;

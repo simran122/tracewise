@@ -46,6 +46,12 @@ import { RunManager } from "./application/run-manager.js";
 import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
 import { ClaudeAuthMonitor } from "./claude/claude-auth.js";
 import { QuickClaudeTasks } from "./claude/quick-tasks.js";
+import { IntegrationSession } from "./integrations/integration-session.js";
+import { ClaudeJiraGateway, JIRA_READ_TOOLS, jiraIntegrationResult } from "./integrations/jira-gateway.js";
+import { ProjectCredentialService } from "./application/project-credentials.js";
+import { BitbucketCredentialService } from "./integrations/bitbucket-credential.js";
+import { BitbucketPipelineGateway } from "./integrations/bitbucket-pipeline-gateway.js";
+import { toCliJsonSchema } from "./claude/json-schema.js";
 import { RunTitleWriter } from "./application/run-titles.js";
 import { LiveDrafts } from "./application/live-drafts.js";
 import {
@@ -63,7 +69,8 @@ import {
   NodeProcessLauncher,
   type ProcessLauncher,
 } from "./core/process.js";
-import { ClaudeLiveSession } from "./claude/live-session.js";
+import { ClaudeLiveSession, type LiveSessionContext } from "./claude/live-session.js";
+import type { SessionSpec } from "./claude/session-spec.js";
 import { chatLease, LeadSessions } from "./application/lead-sessions.js";
 import { type Clock, type IdGenerator, SystemClock, UuidGenerator } from "./core/system.js";
 import { LeadTurnEnded, type RunEvent } from "./domain/run/run-events.js";
@@ -246,6 +253,8 @@ export interface ServerContainer {
   readonly claude: ClaudeAuthMonitor;
   /** Finished runs' Leads kept open between your messages; closed on shutdown. */
   readonly leadSessions: LeadSessions;
+  /** The warm Jira read session; closed on shutdown. */
+  readonly jiraSession: IntegrationSession;
   /** The crash marker: disarm it on a clean shutdown so the next start doesn't report a crash. */
   readonly crashSentinel: CrashSentinel;
 }
@@ -320,20 +329,29 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const parts = buildAgentParts(core);
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
+  const openLiveSession = (spec: SessionSpec, context: LiveSessionContext): ClaudeLiveSession =>
+    new ClaudeLiveSession(
+      spec,
+      {
+        claudeBin: config.claudeBin,
+        baseEnv: options.env,
+        launcher: core.launcher,
+        clock,
+        logger,
+        drafts: core.drafts,
+      },
+      context,
+    );
+  // Warm, read-only Jira session: reuses your Atlassian login, kept open so repeat fetches are fast (PLAN §10).
+  const jiraSession = new IntegrationSession({
+    open: openLiveSession,
+    auth: claude,
+    homeDir: config.homeDir,
+    allowedTools: JIRA_READ_TOOLS,
+    jsonSchema: toCliJsonSchema(jiraIntegrationResult),
+  });
   const leadSessions = new LeadSessions({
-    open: (spec, context) =>
-      new ClaudeLiveSession(
-        spec,
-        {
-          claudeBin: config.claudeBin,
-          baseEnv: options.env,
-          launcher: core.launcher,
-          clock,
-          logger,
-          drafts: core.drafts,
-        },
-        context,
-      ),
+    open: openLiveSession,
     release: (runId) => {
       registry.revokeLease(chatLease(runId));
       workspaces.release(chatLease(runId));
@@ -436,6 +454,9 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     apiDocs,
   );
   const kms = new KmsService(secrets, dataSourceStore, database, clock);
+  const bitbucketCredentials = new BitbucketCredentialService(secrets);
+  const pipelines = new BitbucketPipelineGateway(bitbucketCredentials);
+  const projectCredentials = new ProjectCredentialService(database, secrets, clock);
   const api = apiConnector(apiDocs);
   const tester = new ConnectionTester(
     [
@@ -491,6 +512,10 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       logger,
     ),
     markdown: new MarkdownRcaRenderer(),
+    jira: new ClaudeJiraGateway(jiraSession),
+    bitbucketCredentials,
+    pipelines,
+    projectCredentials,
     leadSessions,
     healthNotices,
     selfHeal: new SelfHealPlanner(
@@ -507,6 +532,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       dataSources,
       dataSourceStore,
       kms,
+      credentials: projectCredentials,
       leadSessions,
       events: eventLog,
       logger,
@@ -541,5 +567,5 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     logger,
     webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
   });
-  return { config, logger, http, facade, runs, database, skills, claude, leadSessions, crashSentinel };
+  return { config, logger, http, facade, runs, database, skills, claude, leadSessions, jiraSession, crashSentinel };
 };

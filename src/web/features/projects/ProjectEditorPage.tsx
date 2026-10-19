@@ -35,6 +35,7 @@ import {
 import { BrandLogo } from "../../shared/ui/BrandLogo.js";
 import { Button } from "../../shared/ui/Button.js";
 import { FieldFrame, TextField } from "../../shared/ui/Field.js";
+import { CredentialsSection } from "./CredentialsSection.js";
 import { EmptyState, PageHeader, Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
 import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
@@ -71,6 +72,7 @@ const TAB_OF_FIELD: Readonly<Record<keyof ProjectInput, ProjectTab>> = {
   id: "general",
   name: "general",
   jiraProjectKey: "general",
+  bitbucketWorkspace: "general",
   repos: "general",
   environments: "environments",
 };
@@ -141,6 +143,13 @@ const ProjectPanel = ({ form, isNew }: { readonly form: Form; readonly isNew: bo
           hint="Optional. Used from P5 to list your tickets."
           error={message(errors.jiraProjectKey)}
           {...form.register("jiraProjectKey", { setValueAs: (value: string) => value.trim() || undefined })}
+        />
+        <TextField
+          label="Bitbucket workspace"
+          placeholder="acme"
+          hint="Optional. The workspace your repos' pipelines run in."
+          error={message(errors.bitbucketWorkspace)}
+          {...form.register("bitbucketWorkspace", { setValueAs: (value: string) => value.trim() || undefined })}
         />
       </div>
     </Panel>
@@ -251,6 +260,15 @@ const RepoCard = ({
           hint="Absolute path on this Mac; its CLAUDE.md applies."
           error={message(repoErrors?.localPath)}
           {...form.register(`repos.${index}.localPath`)}
+        />
+        <TextField
+          label="Bitbucket repo"
+          placeholder="shop-web"
+          hint="Optional. This repo's Bitbucket slug, for its failed pipelines."
+          error={message(repoErrors?.bitbucketRepo)}
+          {...form.register(`repos.${index}.bitbucketRepo`, {
+            setValueAs: (value: string) => value.trim() || undefined,
+          })}
         />
       </div>
     </Panel>
@@ -437,6 +455,9 @@ const EnvironmentCard = ({
             environment={kind}
             saved={savedProject?.environments.some((e) => e.kind === kind) ?? false}
           />
+          {savedProject?.environments.some((e) => e.kind === kind) ? (
+            <CredentialsSection projectId={projectId} environment={kind} />
+          ) : null}
         </div>
       ) : (
         <p className="muted">Turn on to let runs target {ENV_LABEL[kind].toLowerCase()}.</p>

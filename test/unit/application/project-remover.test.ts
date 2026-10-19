@@ -14,6 +14,7 @@ const setup = (activeIds: string[] = [], sources: { environment: string; id: str
   const events = new RunEventLog(db, clock);
   const dataSources = { remove: vi.fn().mockResolvedValue(undefined) };
   const kms = { removeProject: vi.fn().mockResolvedValue(undefined) };
+  const credentials = { removeAllFor: vi.fn().mockResolvedValue(undefined) };
   const leadSessions = { close: vi.fn() };
   const remover = new ProjectRemover({
     projects,
@@ -22,6 +23,7 @@ const setup = (activeIds: string[] = [], sources: { environment: string; id: str
     dataSources,
     dataSourceStore: { list: () => sources as never },
     kms,
+    credentials,
     leadSessions,
     events,
     logger: silentLogger(),

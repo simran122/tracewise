@@ -87,6 +87,12 @@ const approvalsRoute = createRoute({
   component: lazyRouteComponent(() => import("../features/approvals/ApprovalsPage.js"), "ApprovalsPage"),
 });
 
+const myWorkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/my-work",
+  component: lazyRouteComponent(() => import("../features/jira/MyWorkPage.js"), "MyWorkPage"),
+});
+
 const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/projects",
@@ -126,6 +132,7 @@ const routeTree = rootRoute.addChildren([
   overviewRoute,
   runsRoute.addChildren([runsIndexRoute, runRoute]),
   approvalsRoute,
+  myWorkRoute,
   projectsRoute,
   projectRoute,
   memoryRoute,

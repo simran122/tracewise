@@ -22,7 +22,18 @@ export const startRunRequestSchema = z.strictObject({
   model: z.enum(["opus", "sonnet"]).optional(),
   sandbox: z.boolean().optional(),
   pinnedSpecialist: z.enum(SPECIALIST_NAMES).optional(),
+  /** Where the run was started from; defaults to the dashboard. `triggerReference` is the Jira key, pipeline uuid, … */
+  triggerKind: z.enum(TRIGGER_KINDS).optional(),
+  triggerReference: z.string().trim().max(200).optional(),
 });
+
+/** What "Debug this" on a Jira ticket resolves to: a Tracewise project and a pre-filled problem for the New run dialog. */
+export const jiraRunPrepSchema = z.strictObject({
+  projectId: z.string(),
+  ticketKey: z.string(),
+  problem: z.string(),
+});
+export type JiraRunPrep = z.infer<typeof jiraRunPrepSchema>;
 
 /** `/mode manual|auto` on a run (PLAN §9.6). */
 export const changeModeRequestSchema = z.strictObject({ mode: z.enum(RUN_MODES) });

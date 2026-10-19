@@ -4,6 +4,7 @@ import type {
   ApprovalDto,
   DecisionRequest,
   HealthNotice,
+  JiraRunPrep,
   PermissionPrompt,
   RunDetail,
   RunListQuery,
@@ -50,6 +51,15 @@ import {
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
+import type { JiraGateway } from "../integrations/jira-gateway.js";
+import type { JiraTicket, JiraTicketSummary } from "../../shared/schemas/jira.js";
+import type { PipelineGateway } from "../integrations/bitbucket-pipeline-gateway.js";
+import type { BitbucketCredentialService } from "../integrations/bitbucket-credential.js";
+import type { BitbucketStatus, PipelineSummary } from "../../shared/schemas/pipeline.js";
+import { SaveBitbucketTokenCommand, RemoveBitbucketTokenCommand } from "../integrations/bitbucket-commands.js";
+import type { ProjectCredentialService } from "./project-credentials.js";
+import type { AddCredential, ProjectCredentialDto } from "../../shared/schemas/credential.js";
+import { AddCredentialCommand, RemoveCredentialCommand } from "./credential-commands.js";
 import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
 import type { LeadSessions } from "./lead-sessions.js";
 import type { RunTitleWriter } from "./run-titles.js";
@@ -71,6 +81,13 @@ export interface FacadeDeps {
   readonly settings: SettingsStore;
   readonly sandboxChoices: SandboxChoiceBroker;
   readonly markdown: MarkdownRcaRenderer;
+  /** Reads your Jira ("My work", start-from-ticket) through the controlled proxy; never writes. */
+  readonly jira: JiraGateway;
+  /** Your Bitbucket access token (Keychain) and the REST pipeline reader. */
+  readonly bitbucketCredentials: BitbucketCredentialService;
+  readonly pipelines: PipelineGateway;
+  /** Per-project, per-environment app credentials an agent may use during a run. */
+  readonly projectCredentials: ProjectCredentialService;
   /** Checked before anything starts a Claude session, so a signed-out CLI is reported instead of failing a run. */
   readonly claude: Pick<ClaudeAuthMonitor, "require">;
   /** A short title for each new run, written in the background. */
@@ -88,6 +105,23 @@ export interface FacadeDeps {
   readonly logger: Logger;
 }
 
+/** The problem text a run starts from when you debug a Jira ticket: title, status, link, description and comments. */
+const composeTicketProblem = (ticket: JiraTicket): string => {
+  const lines = [`[${ticket.key}] ${ticket.summary}`.trim()];
+  const meta = [ticket.status, ticket.url].filter((part): part is string => Boolean(part)).join(" · ");
+  if (meta) lines.push(meta);
+  if (ticket.description.trim()) lines.push("", ticket.description.trim());
+  if (ticket.comments.length > 0) {
+    lines.push("", "Comments:");
+    for (const comment of ticket.comments) {
+      const who = [comment.author, comment.createdAt].filter(Boolean).join(", ");
+      lines.push(`- ${who ? `${who}: ` : ""}${comment.body}`.trim());
+    }
+  }
+  if (ticket.attachmentNames.length > 0) lines.push("", `Attachments: ${ticket.attachmentNames.join(", ")}`);
+  return lines.join("\n").slice(0, 20_000);
+};
+
 const DECISION_CHANNEL: Readonly<Record<Actor, DecisionChannel>> = {
   dashboard: "dashboard",
   slack: "slack",
@@ -101,6 +135,92 @@ export class DebugAgentFacade {
 
   listProjects(): ProjectDto[] {
     return this.deps.projects.list();
+  }
+
+  /** Your open Jira tickets, newest first; optionally scoped to one project key. Used by the "My work" page. */
+  async jiraMyWork(projectKey?: string): Promise<JiraTicketSummary[]> {
+    await this.deps.claude.require();
+    return this.deps.jira.myTickets(projectKey);
+  }
+
+  /**
+   * "Debug this" on a Jira ticket: fetch it, enforce it's assigned to you (G6), resolve the Tracewise project by
+   * its Jira key, and compose the problem text — so the New run dialog opens pre-filled. No run starts here.
+   */
+  async jiraPrepareRun(key: string): Promise<JiraRunPrep> {
+    await this.deps.claude.require();
+    const { ticket, currentUserAccountId } = await this.deps.jira.ticket(key);
+    if (!ticket) throw new NotFoundError(`Jira issue ${key} not found or not visible to you`);
+    if (!ticket.assigneeAccountId || ticket.assigneeAccountId !== currentUserAccountId) {
+      throw new ValidationError(`${key} isn't assigned to you — Tracewise only debugs your own tickets`);
+    }
+    const project = this.deps.projects.list().find((candidate) => candidate.jiraProjectKey === ticket.project);
+    if (!project) {
+      throw new ConflictError(
+        `No Tracewise project is linked to Jira project ${ticket.project}. Add "${ticket.project}" as a project's Jira key.`,
+      );
+    }
+    return { projectId: project.id, ticketKey: ticket.key, problem: composeTicketProblem(ticket) };
+  }
+
+  // -------------------------------------------------------------------- bitbucket
+
+  bitbucketStatus(): Promise<BitbucketStatus> {
+    return this.deps.bitbucketCredentials.status();
+  }
+
+  async saveBitbucketToken(token: string, actor: Actor): Promise<void> {
+    await this.deps.commands.execute(
+      new SaveBitbucketTokenCommand(this.deps.bitbucketCredentials, token),
+      actor,
+    );
+  }
+
+  async removeBitbucketToken(actor: Actor): Promise<void> {
+    await this.deps.commands.execute(new RemoveBitbucketTokenCommand(this.deps.bitbucketCredentials), actor);
+  }
+
+  // -------------------------------------------------------------------- app credentials
+
+  listCredentials(projectId: string): ProjectCredentialDto[] {
+    if (!this.deps.projects.get(projectId)) throw new NotFoundError(`No project ${projectId}`);
+    return this.deps.projectCredentials.list(projectId);
+  }
+
+  async addCredential(
+    projectId: string,
+    request: AddCredential,
+    actor: Actor,
+  ): Promise<ProjectCredentialDto> {
+    if (!this.deps.projects.get(projectId)) throw new NotFoundError(`No project ${projectId}`);
+    return this.deps.commands.execute(
+      new AddCredentialCommand(this.deps.projectCredentials, projectId, request),
+      actor,
+    );
+  }
+
+  async removeCredential(projectId: string, id: string, actor: Actor): Promise<void> {
+    await this.deps.commands.execute(
+      new RemoveCredentialCommand(this.deps.projectCredentials, projectId, id),
+      actor,
+    );
+  }
+
+  /** This project's recent failed pipelines across its Bitbucket repos, newest first. */
+  async bitbucketFailedPipelines(projectId: string): Promise<PipelineSummary[]> {
+    const project = this.deps.projects.get(projectId);
+    if (!project) throw new NotFoundError(`No project ${projectId}`);
+    const workspace = project.bitbucketWorkspace;
+    if (!workspace) {
+      throw new ValidationError(`Set ${project.name}'s Bitbucket workspace in its project settings first.`);
+    }
+    const repos = project.repos.filter((repo): repo is typeof repo & { bitbucketRepo: string } =>
+      Boolean(repo.bitbucketRepo),
+    );
+    const perRepo = await Promise.all(
+      repos.map((repo) => this.deps.pipelines.failedPipelines(workspace, repo.bitbucketRepo)),
+    );
+    return perRepo.flat();
   }
 
   async createProject(project: ProjectDto, actor: Actor): Promise<void> {
@@ -136,7 +256,11 @@ export class DebugAgentFacade {
       .forProject(project)
       .inEnvironment(input.environment)
       .withProblem(input.problem)
-      .triggeredBy({ kind: actor === "slack" ? "slack" : "dashboard" })
+      .triggeredBy(
+        input.triggerKind
+          ? { kind: input.triggerKind, ...(input.triggerReference ? { reference: input.triggerReference } : {}) }
+          : { kind: actor === "slack" ? "slack" : "dashboard" },
+      )
       .usingModel(input.model ?? defaults.defaultModel)
       .withSandbox(input.sandbox ?? defaults.sandboxByDefault)
       .inMode(input.mode ?? defaults.defaultMode)

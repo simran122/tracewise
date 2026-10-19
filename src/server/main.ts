@@ -6,7 +6,8 @@ const container = createServerContainer({
   env: process.env,
   logSink: { write: (line) => process.stderr.write(line) },
 });
-const { config, http, logger, runs, database, skills, claude, leadSessions, crashSentinel } = container;
+const { config, http, logger, runs, database, skills, claude, leadSessions, jiraSession, crashSentinel } =
+  container;
 
 // Claude Code's sign-in (PLAN §10b): checked now and every 5 minutes (no model call, so no usage), and before
 // every run.
@@ -35,6 +36,7 @@ const shutdown = async (signal: string): Promise<void> => {
   crashSentinel.disarm();
   stopClaudeChecks();
   leadSessions.closeAll();
+  jiraSession.close();
   await runs.stopAll();
   await http.close();
   database.close();
