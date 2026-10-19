@@ -2,80 +2,137 @@ import { type ReactElement, useState } from "react";
 import { errorText } from "../../shared/api/http.js";
 import { useBitbucket, useForgetBitbucket, useSaveBitbucketToken } from "../../shared/api/queries.js";
 import { Button } from "../../shared/ui/Button.js";
+import { Dialog } from "../../shared/ui/Dialog.js";
 import { TextField } from "../../shared/ui/Field.js";
 import { Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
+import { Setting } from "./Setting.js";
 
-/** Settings → Bitbucket: paste an access token (Keychain) so Tracewise can read your failed pipelines. */
-export const BitbucketPanel = (): ReactElement => {
-  const status = useBitbucket().data;
+/** Paste (or replace) the Bitbucket access token; it goes to the Keychain only. */
+const BitbucketTokenDialog = ({
+  replacing,
+  onClose,
+}: {
+  readonly replacing: boolean;
+  readonly onClose: () => void;
+}): ReactElement => {
   const save = useSaveBitbucketToken();
-  const forget = useForgetBitbucket();
   const [token, setToken] = useState("");
-  const [forgetting, setForgetting] = useState(false);
 
   const submit = (): void => {
     if (!token.trim()) return;
-    save.mutate(token.trim(), {
-      onSuccess: () => {
-        setToken("");
-      },
-    });
+    save.mutate(token.trim(), { onSuccess: onClose });
   };
 
   return (
-    <Panel
-      title="Bitbucket"
-      className="settings-group"
-      actions={status?.configured ? <Pill tone="ok">Connected</Pill> : undefined}
+    <Dialog
+      open
+      onClose={onClose}
+      title={replacing ? "Replace Bitbucket token" : "Connect Bitbucket"}
+      description="Kept in your Keychain."
+      width="sm"
+      fitContent
+      footer={
+        <>
+          <Button variant="quiet" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" busy={save.isPending} disabled={!token.trim()} onClick={submit}>
+            {replacing ? "Replace" : "Connect"}
+          </Button>
+        </>
+      }
     >
-      <p className="muted">
-        A Bitbucket access token (scope: Pipelines read). Stored in your Keychain; used to list failed pipelines.
-      </p>
       <form
-        className="form-grid"
+        className="stack"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
         }}
       >
         <TextField
-          label={status?.configured ? "Replace token" : "Access token"}
+          label="Access token"
           type="password"
           autoComplete="off"
-          placeholder="Paste your Bitbucket access token"
+          placeholder="Paste the token"
+          data-autofocus
+          error={save.error ? errorText(save.error) : undefined}
           value={token}
           onChange={(event) => {
             setToken(event.target.value);
           }}
         />
-        {save.error ? <p className="field-error">{errorText(save.error)}</p> : null}
-        <div className="row">
-          <Button type="submit" variant="primary" busy={save.isPending} disabled={!token.trim()}>
-            {status?.configured ? "Update token" : "Save token"}
-          </Button>
-          {status?.configured ? (
+      </form>
+    </Dialog>
+  );
+};
+
+/** Settings → Bitbucket: your access token, kept in the Keychain. */
+export const BitbucketPanel = (): ReactElement => {
+  const status = useBitbucket().data;
+  const forget = useForgetBitbucket();
+  const [editing, setEditing] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
+  const connected = status?.configured === true;
+
+  return (
+    <Panel title="Bitbucket" className="settings-group">
+      <Setting
+        title="Access token"
+        help="Your Bitbucket workspace access"
+        note={forget.error ? { tone: "err", text: errorText(forget.error) } : null}
+      >
+        {() => (
+          <>
+            {status ? (
+              <Pill tone={connected ? "ok" : "neutral"} dot>
+                {connected ? "Connected" : "Not connected"}
+              </Pill>
+            ) : null}
             <Button
-              type="button"
-              variant={forgetting ? "danger" : "ghost"}
-              busy={forget.isPending}
+              size="sm"
+              icon={connected ? "refresh-cw" : "plus"}
               onClick={() => {
-                if (!forgetting) {
-                  setForgetting(true);
-                  return;
-                }
-                forget.mutate(undefined, {
-                  onSettled: () => {
-                    setForgetting(false);
-                  },
-                });
+                setEditing(true);
               }}
             >
-              {forgetting ? "Forget token" : "Forget"}
+              {connected ? "Replace" : "Connect"}
             </Button>
-          ) : null}
-        </div>
-      </form>
+            {connected ? (
+              <Button
+                variant={forgetting ? "danger" : "ghost"}
+                size="sm"
+                icon="trash-2"
+                aria-label={
+                  forgetting ? "Confirm forgetting the Bitbucket token" : "Forget the Bitbucket token"
+                }
+                busy={forget.isPending}
+                onClick={() => {
+                  if (!forgetting) {
+                    setForgetting(true);
+                    return;
+                  }
+                  forget.mutate(undefined, {
+                    onSettled: () => {
+                      setForgetting(false);
+                    },
+                  });
+                }}
+              >
+                {forgetting ? "Forget" : undefined}
+              </Button>
+            ) : null}
+          </>
+        )}
+      </Setting>
+      {editing ? (
+        <BitbucketTokenDialog
+          replacing={connected}
+          onClose={() => {
+            setEditing(false);
+          }}
+        />
+      ) : null}
     </Panel>
   );
 };

@@ -1192,6 +1192,11 @@ kbd {
   background: var(--window);
 }
 
+.credential-icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
 .source-summary {
   display: block;
   font-size: 12.5px;
@@ -1347,6 +1352,14 @@ kbd {
 .memory-order {
   margin: 0;
   font-size: 12.5px;
+}
+
+// Root-cause reference: plain muted mono text, no code box (like .ssh-key-fingerprint).
+.memory-cause {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
 }
 
 // ---------- SSH keys (Settings) ----------

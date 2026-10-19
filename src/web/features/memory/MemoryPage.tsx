@@ -105,7 +105,7 @@ const columns = (
     key: "cause",
     header: "Root cause",
     render: (fix) => (
-      <code className="cell-ellipsis" title={`${fix.rootCause.location} — ${fix.rootCause.mechanism}`}>
+      <code className="cell-ellipsis memory-cause" title={`${fix.rootCause.location} — ${fix.rootCause.mechanism}`}>
         {fix.rootCause.location}
       </code>
     ),

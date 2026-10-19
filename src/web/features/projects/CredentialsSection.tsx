@@ -4,6 +4,7 @@ import type { CredentialKind, ProjectCredentialDto } from "../../../shared/schem
 import { useProjectCredentials, useRemoveCredential } from "../../shared/api/queries.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Icon } from "../../shared/ui/Icon.js";
+import { Pill } from "../../shared/ui/Pill.js";
 import { CredentialDialog } from "./CredentialDialog.js";
 
 const KIND_LABEL: Readonly<Record<CredentialKind, string>> = {
@@ -20,20 +21,22 @@ const CredentialCard = ({
 }): ReactElement => {
   const remove = useRemoveCredential(projectId);
   const [confirming, setConfirming] = useState(false);
+  const summary = [KIND_LABEL[credential.kind], credential.username, credential.host]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
   return (
     <article className="source-card" aria-label={credential.label}>
-      <div className="row">
-        <Icon name="key-round" size={16} />
+      <header className="row">
+        <Icon name="key-round" size={18} className="credential-icon" />
         <span className="grow">
-          <b>{credential.label}</b> <span className="muted">{KIND_LABEL[credential.kind]}</span>
-          {credential.username ? <span className="muted"> · {credential.username}</span> : null}
-          {credential.host ? (
-            <span className="muted">
-              {" "}
-              · <code>{credential.host}</code>
-            </span>
-          ) : null}
+          <b>{credential.label}</b>
+          <span className="muted source-summary ellipsis" title={summary}>
+            {summary}
+          </span>
         </span>
+        <Pill tone="ok" dot>
+          In Keychain
+        </Pill>
         <Button
           variant={confirming ? "danger" : "ghost"}
           size="sm"
@@ -47,7 +50,7 @@ const CredentialCard = ({
         >
           {confirming ? "Remove" : undefined}
         </Button>
-      </div>
+      </header>
     </article>
   );
 };
