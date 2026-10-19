@@ -11,17 +11,25 @@
 > may be open-sourced later, so keep code and docs clean and generic. When in doubt: "would a stranger's project use
 > this unchanged?" If not, redesign it.
 
-## ▶ Resume here (updated 2026-10-18)
+## ▶ Resume here (updated 2026-10-19)
 
 Read this block first in a new session; the detailed history follows under "Progress".
 
 **State:** everything is committed and pushed — run `git log -1` for the latest commit; the working tree should be clean. Green at that commit:
-`npm run check` (typecheck, lint, **474** unit/integration tests, **21** database tests on real Postgres / Mongo / Redis /
-OpenSSH / k3s containers, bundle budget) and `npm run e2e` (**22** Playwright tests, fake Claude CLI). The app runs as a
+`npm run check` (typecheck, lint, **552** unit/integration tests, database tests on real Postgres / Mongo / Redis /
+OpenSSH / k3s containers, bundle budget) and `npm run e2e` (Playwright tests, fake Claude CLI). The app runs as a
 launchd service at http://localhost:4317: `npm run service:install` once builds it and starts it at every login (it
 restarts if it crashes); `npm run service:restart` after every change; logs in `~/.debug-agent/logs/server.log`.
-Database at migration **16**. Your only project is **Parallel**: the Sample Shop project was removed on 2026-10-18 (backup:
-`~/.debug-agent/runs.db.bak-before-sample-shop-removal`); its fixture stays in `test/fixtures` for the automated tests only.
+Database at migration **21**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
+
+**Shipped 2026-10-19 (not folded into the phases below):**
+- **KMS credential access** for agents: a per-environment master key in the Keychain; `kms_verify` (checks a ciphertext decrypts, returns length/shape only), `kms_allow_host` (you approve a host once, per project), and `kms_fetch` (decrypts and GETs a DSP API server-side — the agent never sees the token, hosts must be approved). Generic to any project/DSP.
+- **Agent authority + git archaeology** in the protocol: the run owner's messages are instructions; agents name a missing tool and carry on; for a regression they use `git log -p` / `git blame` first.
+- **Adaptive pipeline:** a single-repo run does recon + investigation + RCA in one session, then a **fresh agent independently verifies** the root cause (RCA shows a verified badge). Multi-repo keeps the parallel specialists. Benchmark: equal-work Tracewise (verified RCA) beats a single Claude Code session doing the same job.
+- **Delete runs and delete projects** from the dashboard (projects clean up their runs, data sources + Keychain creds, and KMS key/hosts).
+- **Crash notification + self-heal:** a marker file detects an unclean restart and shows a dismissible banner; "Run Self-heal" starts a run on Tracewise's own repo with its server log, and "Apply & restart" (your confirm) rebuilds + restarts, a failed build leaving the server untouched.
+- **Chat:** smooth streaming scroll, readable report tables, a "needs you" dot on a lane waiting for approval.
+- **Fix:** an unhandled ssh2 `'error'` no longer crashes the whole server.
 
 | Phase | Status |
 |-------|--------|
