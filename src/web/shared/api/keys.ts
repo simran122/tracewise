@@ -15,5 +15,6 @@ export const queryKeys = {
   settings: ["settings"] as const,
   claude: ["claude"] as const,
   healthNotices: ["health-notices"] as const,
+  apiDocs: ["api-docs"] as const,
   memory: (query?: unknown): QueryKey => (query ? ["memory", query] : ["memory"]),
 };

@@ -20,6 +20,7 @@ import {
   type StartRunRequest,
 } from "../../../shared/schemas/api.js";
 import { type ProjectDto, projectSchema } from "../../../shared/schemas/project.js";
+import { type SavedApiDocs, savedApiDocsSchema } from "../../../shared/schemas/data-source.js";
 import { type AppSettings, appSettingsSchema } from "../../../shared/schemas/settings.js";
 import { type ClaudeStatus, claudeStatusSchema } from "../../../shared/schemas/claude.js";
 import type { RunMode } from "../../../shared/constants.js";
@@ -225,6 +226,21 @@ export const useSaveProject = (): UseMutationResult<void, Error, ProjectDto> => 
     mutationFn: (project: ProjectDto) =>
       requestVoid(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PUT", body: project }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projects }),
+  });
+};
+
+export const useApiDocs = (): UseQueryResult<SavedApiDocs[]> =>
+  useQuery({
+    queryKey: queryKeys.apiDocs,
+    queryFn: ({ signal }) => request("/api/api-docs", z.array(savedApiDocsSchema), { signal }),
+  });
+
+export const useForgetApiDocs = (): UseMutationResult<void, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (provider: string) =>
+      requestVoid(`/api/api-docs/${encodeURIComponent(provider)}`, { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.apiDocs }),
   });
 };
 

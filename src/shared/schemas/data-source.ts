@@ -67,6 +67,16 @@ export const keyPlacementSchema = z.strictObject({
 });
 export type KeyPlacement = z.infer<typeof keyPlacementSchema>;
 
+/** What agents have learned about an API provider's docs (shared across projects), for the saved-notes view. */
+export const savedApiDocsSchema = z.strictObject({
+  provider: z.string(),
+  notes: z.string(),
+  keyAs: keyPlacementSchema.nullable(),
+  baseUrl: z.string().nullable(),
+  savedAt: z.string(),
+});
+export type SavedApiDocs = z.infer<typeof savedApiDocsSchema>;
+
 /** Everything needed to call an API, except the key. */
 export interface ApiEndpoint {
   readonly label: string;

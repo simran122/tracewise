@@ -534,7 +534,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     skills,
     claude,
     drafts,
-    data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands, kms },
+    data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands, kms, apiDocs },
     auth,
     canonicalOrigin: dashboard,
     allowedOrigins: [`http://127.0.0.1:${config.port}`, dashboard, devServer],

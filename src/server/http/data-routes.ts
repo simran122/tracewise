@@ -9,9 +9,11 @@ import {
   pinHostKeyRequestSchema,
   saveCredentialRequestSchema,
   saveDataSourceRequestSchema,
+  savedApiDocsSchema,
 } from "../../shared/schemas/data-source.js";
 import { kmsKeyStatusSchema, saveKmsKeyRequestSchema } from "../../shared/schemas/kms.js";
 import type { CommandBus } from "../application/command-bus.js";
+import type { ApiDocs } from "../data/api-docs.js";
 import type { DataSourceService } from "../data/data-source-service.js";
 import {
   ClearCredentialCommand,
@@ -42,8 +44,23 @@ export const registerDataSourceRoutes = (
   commands: CommandBus,
   tester: ConnectionTester,
   kms: KmsService,
+  apiDocs: ApiDocs,
 ): void => {
   const typed = api.withTypeProvider<ZodTypeProvider>();
+
+  typed.get(
+    "/api/api-docs",
+    { schema: { response: { 200: z.array(savedApiDocsSchema) } } },
+    () => apiDocs.list(),
+  );
+  typed.delete(
+    "/api/api-docs/:provider",
+    { schema: { params: z.strictObject({ provider: z.string().min(1) }) } },
+    (request, reply) => {
+      apiDocs.forget(request.params.provider);
+      return reply.code(204).send();
+    },
+  );
 
   typed.get(
     "/api/projects/:projectId/data-sources",

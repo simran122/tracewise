@@ -19,11 +19,15 @@ export interface SavedApiDocs {
 
 export interface ApiDocs {
   get(provider: string): SavedApiDocs | null;
+  /** Everything agents have learned about API providers, newest first. */
+  list(): SavedApiDocs[];
   /** The address you confirmed, or null. */
   addressOf(provider: string): string | null;
   saveNotes(provider: string, notes: string, keyAs: KeyPlacement | null): SavedApiDocs;
   /** Only after you confirmed it (a confirmation tool). */
   saveAddress(provider: string, baseUrl: string): SavedApiDocs;
+  /** Forget a provider's saved notes and address; agents re-read its docs on the next run. */
+  forget(provider: string): void;
 }
 
 const row = z.object({
@@ -64,8 +68,22 @@ export class ApiDocsStore implements ApiDocs {
       : null;
   }
 
+  list(): SavedApiDocs[] {
+    return this.db.all("SELECT * FROM api_docs ORDER BY saved_at DESC", row).map((r) => ({
+      provider: r.provider,
+      notes: r.notes,
+      keyAs: parseKeyAs(r.key_as_json),
+      baseUrl: r.base_url,
+      savedAt: r.saved_at,
+    }));
+  }
+
   addressOf(provider: string): string | null {
     return this.get(provider)?.baseUrl ?? null;
+  }
+
+  forget(provider: string): void {
+    this.db.run("DELETE FROM api_docs WHERE provider = :provider", { provider: providerKey(provider) });
   }
 
   saveNotes(provider: string, notes: string, keyAs: KeyPlacement | null): SavedApiDocs {
