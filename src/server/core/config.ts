@@ -26,6 +26,10 @@ const appConfigSchema = z.strictObject({
   /** How many times one agent may ask its Lead during a run. */
   leadQuestionsPerAgent: z.coerce.number().int().min(0).max(10),
   port: z.coerce.number().int().min(1024).max(65535),
+  /** Where the dashboard is reached in a browser (passkeys and OAuth redirects need this exact origin). */
+  dashboardOrigin: z.url({ protocol: /^https?$/ }),
+  /** Atlassian's remote MCP server: Tracewise's own read-only Jira login talks to it directly (PLAN §10 Jira). */
+  atlassianMcpUrl: z.url({ protocol: /^https$/ }),
   /** How long one approval waits for a decision before it expires (denied). */
   approvalTimeoutMs: positiveInt,
   /** A finished run's Lead stays open this long after your last message (fast chat), then closes. */
@@ -86,6 +90,8 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
     crossCheckRounds: env["DEBUG_AGENT_CROSS_CHECK"] ?? 1,
     leadQuestionsPerAgent: env["DEBUG_AGENT_LEAD_QUESTIONS"] ?? 3,
     port: env["DEBUG_AGENT_PORT"] ?? 4317,
+    dashboardOrigin: env["DEBUG_AGENT_ORIGIN"] ?? `http://localhost:${env["DEBUG_AGENT_PORT"] ?? "4317"}`,
+    atlassianMcpUrl: env["DEBUG_AGENT_ATLASSIAN_MCP_URL"] ?? "https://mcp.atlassian.com/v2/mcp",
     approvalTimeoutMs: env["DEBUG_AGENT_APPROVAL_TIMEOUT_MS"] ?? 15 * MINUTE,
     leadIdleMs: env["DEBUG_AGENT_LEAD_IDLE_MS"] ?? 15 * MINUTE,
     trustedDocDomains:

@@ -64,6 +64,7 @@ describe("AppStreamObserver", () => {
       queryKeys.runs(),
       queryKeys.approvals(),
       queryKeys.claude,
+      queryKeys.jiraConnection,
     ]);
 
     invalidate.mockClear();
@@ -114,6 +115,16 @@ describe("AppStreamObserver", () => {
     };
     FakeEventSource.last?.emit("claude", status);
     expect(client.getQueryData(queryKeys.claude)).toEqual(status);
+    observer.close();
+  });
+
+  it("puts a pushed Jira login change straight into the cache", () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const client = new QueryClient();
+    const observer = new AppStreamObserver(client);
+    const status = { connected: true, jiraWrite: true, site: "acme.atlassian.net", accountEmail: "me@acme.test" };
+    FakeEventSource.last?.emit("jira", status);
+    expect(client.getQueryData(queryKeys.jiraConnection)).toEqual(status);
     observer.close();
   });
 });

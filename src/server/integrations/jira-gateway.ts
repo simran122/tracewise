@@ -7,6 +7,7 @@ import {
   jiraTicketSummarySchema,
 } from "../../shared/schemas/jira.js";
 import { ValidationError } from "../core/errors.js";
+import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
 import type { IntegrationSession } from "./integration-session.js";
 
 /** Reads your Jira: "My work" and start-from-ticket. Writes never go through here (PLAN §9.3). */
@@ -58,6 +59,20 @@ export const jiraIntegrationResult = z.object({
  */
 const JQL_MINE = "assignee = currentUser() AND issuetype = Bug AND statusCategory != Done ORDER BY updated DESC";
 
+/** A Jira project key (`SIL`); anything else would change the JQL's meaning. */
+const projectKeySchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,49}$/, "Not a Jira project key");
+
+/** "My work" JQL, shared by every gateway so they list exactly the same tickets. */
+export const myBugsJql = (projectKey?: string): string => {
+  if (projectKey === undefined) return JQL_MINE;
+  const key = projectKeySchema.safeParse(projectKey);
+  if (!key.success) throw new ValidationError(`"${projectKey}" is not a Jira project key`);
+  return `project = ${key.data} AND ${JQL_MINE}`;
+};
+
+/** How many tickets "My work" lists. */
+export const MY_WORK_LIMIT = 25;
+
 /** The site's cloudId doesn't change; remembering it lets later lookups skip a round-trip (a turn ~= a second). */
 let cachedCloudId: string | null = null;
 
@@ -70,15 +85,21 @@ const cloudIdStep = (): string =>
 const fetcherPreamble =
   "You are a read-only Jira fetcher. Prefer the mcp__claude_ai_Atlassian__ tools; call each tool at most once.";
 
+/** The fallback when Tracewise has no Atlassian login of its own: a warm Claude session reads Jira (spike #9). */
 export class ClaudeJiraGateway implements JiraGateway {
-  constructor(private readonly session: IntegrationSession) {}
+  constructor(
+    private readonly session: IntegrationSession,
+    /** It runs on your Claude subscription, so a signed-out CLI is reported instead of a failed read. */
+    private readonly claude: Pick<ClaudeAuthMonitor, "require">,
+  ) {}
 
   async myTickets(projectKey?: string): Promise<JiraTicketSummary[]> {
-    const jql = projectKey ? `project = ${projectKey} AND ${JQL_MINE}` : JQL_MINE;
+    const jql = myBugsJql(projectKey);
+    await this.claude.require();
     const prompt = [
       fetcherPreamble,
       cloudIdStep(),
-      `Then search Jira issues once with this JQL (maxResults 25): ${jql}`,
+      `Then search Jira issues once with this JQL (maxResults ${String(MY_WORK_LIMIT)}): ${jql}`,
       "Return cloudId and `tickets`, each {key, summary, status, project (the project KEY, e.g. SIL), url, updated (ISO)}.",
       "Return only issues the search returned; if none, return an empty tickets list.",
     ].join("\n");
@@ -90,6 +111,7 @@ export class ClaudeJiraGateway implements JiraGateway {
   async ticket(key: string): Promise<JiraTicketLookup> {
     const parsed = jiraKeySchema.safeParse(key);
     if (!parsed.success) throw new ValidationError(`"${key}" is not a Jira key`);
+    await this.claude.require();
     const prompt = [
       fetcherPreamble,
       cloudIdStep(),
@@ -105,5 +127,29 @@ export class ClaudeJiraGateway implements JiraGateway {
     const result = await this.session.ask(prompt, jiraIntegrationResult);
     if (result.cloudId) cachedCloudId = result.cloudId;
     return { ticket: result.ticket ?? null, currentUserAccountId: result.currentUserAccountId ?? null };
+  }
+}
+
+/**
+ * Strategy chosen per read: Tracewise's own Atlassian login when it exists (direct MCP, ~0.5 s), otherwise the Claude
+ * proxy. Asked on every call, so connecting or disconnecting takes effect at once, with no restart.
+ */
+export class ConnectionAwareJiraGateway implements JiraGateway {
+  constructor(
+    private readonly direct: JiraGateway,
+    private readonly fallback: JiraGateway,
+    private readonly connected: () => Promise<boolean>,
+  ) {}
+
+  async myTickets(projectKey?: string): Promise<JiraTicketSummary[]> {
+    return (await this.current()).myTickets(projectKey);
+  }
+
+  async ticket(key: string): Promise<JiraTicketLookup> {
+    return (await this.current()).ticket(key);
+  }
+
+  private async current(): Promise<JiraGateway> {
+    return (await this.connected()) ? this.direct : this.fallback;
   }
 }

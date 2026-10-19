@@ -56,6 +56,11 @@ export class ClaudeUnavailableError extends DomainError {
   readonly code = "CLAUDE_UNAVAILABLE";
 }
 
+/** Tracewise's own Atlassian login can't be used: not connected, expired, refused, or the server can't be reached. */
+export class AtlassianUnavailableError extends DomainError {
+  readonly code = "ATLASSIAN_UNAVAILABLE";
+}
+
 export class StructuredOutputError extends DomainError {
   readonly code = "STRUCTURED_OUTPUT_INVALID";
 

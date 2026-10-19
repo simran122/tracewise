@@ -25,10 +25,16 @@ import {
 } from "../../shared/schemas/api.js";
 import { projectSchema } from "../../shared/schemas/project.js";
 import { addCredentialSchema, projectCredentialSchema } from "../../shared/schemas/credential.js";
-import { jiraTicketSummarySchema } from "../../shared/schemas/jira.js";
+import {
+  jiraConnectionSchema,
+  jiraOAuthCallbackQuerySchema,
+  jiraTicketSummarySchema,
+} from "../../shared/schemas/jira.js";
+import { JIRA_OAUTH_CALLBACK_PATH } from "../integrations/atlassian-oauth.js";
+import { oauthResultPage } from "./oauth-page.js";
 import { bitbucketStatusSchema, saveBitbucketTokenSchema } from "../../shared/schemas/bitbucket.js";
 import type { DebugAgentFacade } from "../application/debug-agent-facade.js";
-import { DomainError, TooManyAttemptsError, ValidationError } from "../core/errors.js";
+import { DomainError, TooManyAttemptsError, ValidationError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { AuthService } from "../auth/auth-service.js";
 import { registerAccountRoutes, registerPublicAuthRoutes } from "./auth-routes.js";
@@ -94,6 +100,7 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   STRUCTURED_OUTPUT_INVALID: 502,
   CLAUDE_SESSION_FAILED: 502,
   CLAUDE_UNAVAILABLE: 503,
+  ATLASSIAN_UNAVAILABLE: 503,
   SKILL_SOURCE_FAILED: 502,
   SKILL_SOURCE_LIMIT: 429,
 };
@@ -126,7 +133,9 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     reply.header("x-content-type-options", "nosniff");
     reply.header("x-frame-options", "DENY");
     reply.header("referrer-policy", "no-referrer");
-    reply.header("content-security-policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+    // A route may set a stricter policy of its own (the OAuth result page); every other response gets this one.
+    if (!reply.hasHeader("content-security-policy"))
+      reply.header("content-security-policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'");
   });
 
   app.setErrorHandler(async (thrown, _request, reply) => {
@@ -305,6 +314,20 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       (request) => facade.jiraPrepareRun(request.params.key),
     );
 
+    // ----------------------------------------------------------- jira login (Tracewise's own, read-only)
+    api.get("/api/jira/connection", { schema: { response: { 200: jiraConnectionSchema } } }, () =>
+      facade.jiraConnection(),
+    );
+    // The server opens Atlassian's consent page in your browser; the result arrives as a `jira` app event.
+    api.post("/api/jira/connect", async (_request, reply) => {
+      await facade.connectJira("dashboard");
+      return reply.code(202).send();
+    });
+    api.delete("/api/jira/connection", async (_request, reply) => {
+      await facade.disconnectJira("dashboard");
+      return reply.code(204).send();
+    });
+
     // ----------------------------------------------------------- bitbucket
     api.get(
       "/api/bitbucket",
@@ -413,9 +436,13 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       const stopClaude = options.claude.subscribe((status) => {
         stream.send("claude", status);
       });
+      const stopJira = facade.subscribeJiraConnection((status) => {
+        stream.send("jira", status);
+      });
       unsubscribe = () => {
         stopEvents();
         stopClaude();
+        stopJira();
       };
     });
 
@@ -497,6 +524,27 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     );
     done();
   });
+
+  // ------------------------------------------------------------- Atlassian OAuth callback
+  // Outside the session guard: the browser Atlassian sends back may not carry the dashboard's cookie. The single-use
+  // `state` (plus PKCE) is what proves the flow is yours; the page never shows a code or a token.
+  app.get(
+    JIRA_OAUTH_CALLBACK_PATH,
+    { schema: { querystring: jiraOAuthCallbackQuerySchema } },
+    async (request, reply) => {
+      const failure = await facade.completeJiraLogin(request.query).then(
+        () => null,
+        (error: unknown) => errorMessage(error),
+      );
+      const page = oauthResultPage(failure);
+      return reply
+        .code(failure === null ? 200 : 400)
+        .header("content-security-policy", page.contentSecurityPolicy)
+        .header("cache-control", "no-store")
+        .type("text/html; charset=utf-8")
+        .send(page.html);
+    },
+  );
 
   // ------------------------------------------------------------- internal (approval bridge)
   app.post(

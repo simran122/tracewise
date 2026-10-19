@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
 import type { ClaudeStatus } from "../../../shared/schemas/claude.js";
+import type { JiraConnection } from "../../../shared/schemas/jira.js";
 import { server } from "../../test/msw.js";
 import { expectAccessible, renderWithQuery, selectedLabel } from "../../test/render.js";
 import { SettingsPage } from "./SettingsPage.js";
@@ -154,5 +155,57 @@ describe("SettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(await screen.findByText("Claude signed in")).toBeInTheDocument();
     expect(screen.getByText("you@example.com · team plan")).toBeInTheDocument();
+  });
+
+  it("connects Jira through the server, shows the login, and disconnects with a confirm", async () => {
+    serve();
+    let connects = 0;
+    let disconnects = 0;
+    let status: JiraConnection = {
+      connected: false,
+      jiraWrite: false,
+      error: "Atlassian didn't connect: Scope not allowed.",
+    };
+    server.use(
+      http.get("/api/jira/connection", () => HttpResponse.json(status)),
+      http.post("/api/jira/connect", () => {
+        connects += 1;
+        return new HttpResponse(null, { status: 202 });
+      }),
+      http.delete("/api/jira/connection", () => {
+        disconnects += 1;
+        status = { connected: false, jiraWrite: false };
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const view = renderWithQuery(<SettingsPage />);
+    expect(await screen.findByText("Your Atlassian login for fast Jira")).toBeInTheDocument();
+    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    // The last attempt's failure reads under the description.
+    expect(screen.getByText("Atlassian didn't connect: Scope not allowed.")).toBeInTheDocument();
+    const jiraPanel = screen.getByRole("heading", { name: "Jira" }).closest("section");
+    if (!(jiraPanel instanceof HTMLElement)) throw new Error("no Jira panel");
+    await userEvent.click(within(jiraPanel).getByRole("button", { name: "Connect" }));
+    expect(connects).toBe(1);
+    view.unmount();
+
+    // Logged in before Jira write was asked for: the pill says so, and Reconnect grants it.
+    status = { connected: true, jiraWrite: false, site: "acme.atlassian.net" };
+    const readOnly = renderWithQuery(<SettingsPage />);
+    expect(await screen.findByText("acme.atlassian.net")).toBeInTheDocument();
+    expect(screen.getByText("Read only")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
+    readOnly.unmount();
+
+    status = { connected: true, jiraWrite: true, site: "acme.atlassian.net", accountEmail: "me@acme.test" };
+    const { container } = renderWithQuery(<SettingsPage />);
+    expect(await screen.findByText("acme.atlassian.net · me@acme.test")).toBeInTheDocument();
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    await expectAccessible(container);
+    await userEvent.click(screen.getByRole("button", { name: "Disconnect Jira" }));
+    expect(disconnects).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm disconnecting Jira" }));
+    expect(await screen.findByText("Your Atlassian login for fast Jira")).toBeInTheDocument();
+    expect(disconnects).toBe(1);
   });
 });

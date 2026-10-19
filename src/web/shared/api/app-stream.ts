@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { z } from "zod";
 import type { RunEventDto } from "../../../shared/schemas/events.js";
 import { claudeStatusSchema } from "../../../shared/schemas/claude.js";
+import { jiraConnectionSchema } from "../../../shared/schemas/jira.js";
 import { InvalidationBatch } from "./invalidation-batch.js";
 import { queryKeys } from "./keys.js";
 
@@ -41,18 +42,21 @@ export class AppStreamObserver {
     this.source.addEventListener("ready", this.onReady);
     this.source.addEventListener("change", this.onChange);
     this.source.addEventListener("claude", this.onClaude);
+    this.source.addEventListener("jira", this.onJira);
   }
 
   close(): void {
     this.source.removeEventListener("ready", this.onReady);
     this.source.removeEventListener("change", this.onChange);
     this.source.removeEventListener("claude", this.onClaude);
+    this.source.removeEventListener("jira", this.onJira);
     this.source.close();
     this.stale.dispose();
   }
 
   private readonly onReady = (): void => {
-    if (this.connectedBefore) this.refresh([queryKeys.runs(), queryKeys.approvals(), queryKeys.claude]);
+    if (this.connectedBefore)
+      this.refresh([queryKeys.runs(), queryKeys.approvals(), queryKeys.claude, queryKeys.jiraConnection]);
     this.connectedBefore = true;
   };
 
@@ -66,6 +70,12 @@ export class AppStreamObserver {
   private readonly onClaude = (message: MessageEvent<string>): void => {
     const parsed = claudeStatusSchema.safeParse(JSON.parse(message.data));
     if (parsed.success) this.client.setQueryData(queryKeys.claude, parsed.data);
+  };
+
+  /** Jira connected (consent finished in another tab), failed, or disconnected: the status arrives whole. */
+  private readonly onJira = (message: MessageEvent<string>): void => {
+    const parsed = jiraConnectionSchema.safeParse(JSON.parse(message.data));
+    if (parsed.success) this.client.setQueryData(queryKeys.jiraConnection, parsed.data);
   };
 
   private refresh(keys: readonly QueryKey[]): void {

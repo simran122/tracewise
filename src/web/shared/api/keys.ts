@@ -18,6 +18,7 @@ export const queryKeys = {
   apiDocs: ["api-docs"] as const,
   jiraMyWork: (projectKey?: string): QueryKey =>
     projectKey ? (["jira", "my-work", { projectKey }] as const) : (["jira", "my-work"] as const),
+  jiraConnection: ["jira", "connection"] as const,
   bitbucket: ["bitbucket"] as const,
   projectCredentials: (projectId: string): QueryKey => ["projects", projectId, "credentials"],
   memory: (query?: unknown): QueryKey => (query ? ["memory", query] : ["memory"]),

@@ -52,7 +52,18 @@ import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
 import type { JiraGateway } from "../integrations/jira-gateway.js";
-import type { JiraTicket, JiraTicketSummary } from "../../shared/schemas/jira.js";
+import type {
+  JiraConnection,
+  JiraOAuthCallbackQuery,
+  JiraTicket,
+  JiraTicketSummary,
+} from "../../shared/schemas/jira.js";
+import type { AtlassianConnection, JiraConnectionListener } from "../integrations/atlassian-connection.js";
+import {
+  CompleteAtlassianLoginCommand,
+  ConnectAtlassianCommand,
+  DisconnectAtlassianCommand,
+} from "../integrations/atlassian-commands.js";
 import type { BitbucketCredentialService } from "../integrations/bitbucket-credential.js";
 import type { BitbucketStatus } from "../../shared/schemas/bitbucket.js";
 import { SaveBitbucketTokenCommand, RemoveBitbucketTokenCommand } from "../integrations/bitbucket-commands.js";
@@ -80,8 +91,10 @@ export interface FacadeDeps {
   readonly settings: SettingsStore;
   readonly sandboxChoices: SandboxChoiceBroker;
   readonly markdown: MarkdownRcaRenderer;
-  /** Reads your Jira ("My work", start-from-ticket) through the controlled proxy; never writes. */
+  /** Reads your Jira ("My work", start-from-ticket): your own Atlassian login, else the Claude proxy; never writes. */
   readonly jira: JiraGateway;
+  /** Tracewise's own read-only Atlassian login (Settings → Jira). */
+  readonly atlassian: AtlassianConnection;
   /** Your Bitbucket access token (Keychain). */
   readonly bitbucketCredentials: BitbucketCredentialService;
   /** Per-project, per-environment app credentials an agent may use during a run. */
@@ -136,8 +149,7 @@ export class DebugAgentFacade {
   }
 
   /** Your open Jira tickets, newest first; optionally scoped to one project key. Used by the "My work" page. */
-  async jiraMyWork(projectKey?: string): Promise<JiraTicketSummary[]> {
-    await this.deps.claude.require();
+  jiraMyWork(projectKey?: string): Promise<JiraTicketSummary[]> {
     return this.deps.jira.myTickets(projectKey);
   }
 
@@ -146,7 +158,6 @@ export class DebugAgentFacade {
    * its Jira key, and compose the problem text — so the New run dialog opens pre-filled. No run starts here.
    */
   async jiraPrepareRun(key: string): Promise<JiraRunPrep> {
-    await this.deps.claude.require();
     const { ticket, currentUserAccountId } = await this.deps.jira.ticket(key);
     if (!ticket) throw new NotFoundError(`Jira issue ${key} not found or not visible to you`);
     if (!ticket.assigneeAccountId || ticket.assigneeAccountId !== currentUserAccountId) {
@@ -159,6 +170,29 @@ export class DebugAgentFacade {
       );
     }
     return { projectId: project.id, ticketKey: ticket.key, problem: composeTicketProblem(ticket) };
+  }
+
+  // -------------------------------------------------------------------- jira login
+
+  jiraConnection(): Promise<JiraConnection> {
+    return this.deps.atlassian.status();
+  }
+
+  subscribeJiraConnection(listener: JiraConnectionListener): () => void {
+    return this.deps.atlassian.subscribe(listener);
+  }
+
+  async connectJira(actor: Actor): Promise<void> {
+    await this.deps.commands.execute(new ConnectAtlassianCommand(this.deps.atlassian), actor);
+  }
+
+  /** Atlassian's redirect back; the `state` (not a cookie) ties it to the flow you started. */
+  async completeJiraLogin(query: JiraOAuthCallbackQuery): Promise<void> {
+    await this.deps.commands.execute(new CompleteAtlassianLoginCommand(this.deps.atlassian, query), "dashboard");
+  }
+
+  async disconnectJira(actor: Actor): Promise<void> {
+    await this.deps.commands.execute(new DisconnectAtlassianCommand(this.deps.atlassian), actor);
   }
 
   // -------------------------------------------------------------------- bitbucket

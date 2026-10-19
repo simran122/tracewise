@@ -6,6 +6,9 @@ import { PhasePromptFactory } from "./agents/phase-prompts.js";
 import { APP_NAME } from "../shared/constants.js";
 import { CommandBus } from "./application/command-bus.js";
 import { type SecretStore, MacKeychain } from "./core/keychain.js";
+import { ChunkedSecretStore } from "./core/chunked-secret-store.js";
+import { MacUrlOpener, type UrlOpener } from "./core/url-opener.js";
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { KmsService, kmsAllowHostTool, kmsFetchTool, kmsVerifyTool } from "./data/kms.js";
 import {
@@ -47,7 +50,16 @@ import { SandboxChoiceBroker } from "./application/sandbox-choice.js";
 import { ClaudeAuthMonitor } from "./claude/claude-auth.js";
 import { QuickClaudeTasks } from "./claude/quick-tasks.js";
 import { IntegrationSession } from "./integrations/integration-session.js";
-import { ClaudeJiraGateway, JIRA_READ_TOOLS, jiraIntegrationResult } from "./integrations/jira-gateway.js";
+import {
+  ClaudeJiraGateway,
+  ConnectionAwareJiraGateway,
+  JIRA_READ_TOOLS,
+  jiraIntegrationResult,
+} from "./integrations/jira-gateway.js";
+import { JIRA_OAUTH_CALLBACK_PATH, KeychainOAuthProvider } from "./integrations/atlassian-oauth.js";
+import { AtlassianMcpClient, type AtlassianTools } from "./integrations/atlassian-mcp-client.js";
+import { AtlassianConnection } from "./integrations/atlassian-connection.js";
+import { McpJiraGateway } from "./integrations/mcp-jira-gateway.js";
 import { ProjectCredentialService } from "./application/project-credentials.js";
 import { BitbucketCredentialService } from "./integrations/bitbucket-credential.js";
 import { toCliJsonSchema } from "./claude/json-schema.js";
@@ -120,6 +132,12 @@ export interface ContainerOptions {
   readonly webRoot?: string;
   /** Where skills are found (PLAN §10c); GitHub by default. */
   readonly skillSource?: SkillSourceAdapter;
+  /** Tracewise's own Atlassian login: OAuth HTTP (discovery, registration, tokens), the browser, the MCP reads. */
+  readonly atlassian?: {
+    readonly fetch?: FetchLike;
+    readonly opener?: UrlOpener;
+    readonly tools?: AtlassianTools;
+  };
 }
 
 interface Core {
@@ -440,7 +458,28 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
 
   const audit = new AuditLog(database, clock);
   const commands = new CommandBus(audit, logger);
-  const secrets = options.secrets ?? new MacKeychain(KEYCHAIN_SERVICE);
+  // `security -i` takes one ~4 KB line, so bigger values (OAuth tokens, kubeconfigs) are stored in chunks.
+  const secrets = options.secrets ?? new ChunkedSecretStore(new MacKeychain(KEYCHAIN_SERVICE));
+  // Tracewise's own Atlassian login: Jira reads go straight to Atlassian's MCP server, no model (PLAN §10).
+  const atlassianServer = new URL(config.atlassianMcpUrl);
+  const atlassianProvider = new KeychainOAuthProvider(
+    secrets,
+    { redirectUrl: `${config.dashboardOrigin}${JIRA_OAUTH_CALLBACK_PATH}` },
+    clock,
+  );
+  const atlassianTools =
+    options.atlassian?.tools ??
+    new AtlassianMcpClient({ serverUrl: atlassianServer, provider: atlassianProvider, fetch: options.atlassian?.fetch });
+  const atlassian = new AtlassianConnection({
+    provider: atlassianProvider,
+    tools: atlassianTools,
+    secrets,
+    opener: options.atlassian?.opener ?? new MacUrlOpener(),
+    serverUrl: atlassianServer,
+    clock,
+    logger,
+    fetch: options.atlassian?.fetch,
+  });
   const sshKeys = new SshKeyService(database, secrets, clock, config.sshDir);
   const apiDocs = new ApiDocsStore(database, clock);
   const dataSourceStore = new DataSourceStore(database);
@@ -510,7 +549,12 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       logger,
     ),
     markdown: new MarkdownRcaRenderer(),
-    jira: new ClaudeJiraGateway(jiraSession),
+    jira: new ConnectionAwareJiraGateway(
+      new McpJiraGateway(atlassianTools),
+      new ClaudeJiraGateway(jiraSession, claude),
+      () => atlassian.isConnected(),
+    ),
+    atlassian,
     bitbucketCredentials,
     projectCredentials,
     leadSessions,
@@ -519,7 +563,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       projects,
       config.selfRepoPath,
       join(config.homeDir, "logs", "server.log"),
-      `http://localhost:${String(config.port)}`,
+      config.dashboardOrigin,
     ),
     service: new LaunchdServiceController(config.selfRepoPath, process.getuid?.() ?? 0),
     projectRemover: new ProjectRemover({
@@ -536,14 +580,14 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     }),
     logger,
   });
-  const dashboard = `http://localhost:${config.port}`;
+  const dashboard = config.dashboardOrigin;
   const devServer = "http://localhost:5173";
   const auth = new AuthService(
     new AccountStore(database),
     options.passwordHasher ?? new ScryptPasswordHasher(),
     options.passkeys ??
       new SimpleWebAuthnCeremonies({
-        rpId: "localhost",
+        rpId: new URL(dashboard).hostname,
         rpName: APP_NAME,
         origins: [dashboard, devServer],
       }),

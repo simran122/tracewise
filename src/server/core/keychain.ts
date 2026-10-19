@@ -16,8 +16,14 @@ export const quoteForSecurity = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
 /**
+ * `security -i` reads one command line of about 4 KB (measured: a 4029-character value is the most `set` accepts,
+ * spike 2026-10-19); longer lines fail. `ChunkedSecretStore` splits bigger values to stay under this.
+ */
+export const SECURITY_LINE_LIMIT = 4000;
+
+/**
  * macOS Keychain via `security -i`: commands are written to stdin, so secrets never appear in argv
- * (and therefore never in `ps`).
+ * (and therefore never in `ps`). One value must fit one command line: wrap it in `ChunkedSecretStore`.
  */
 export class MacKeychain implements SecretStore {
   constructor(private readonly service: string) {}
@@ -26,9 +32,12 @@ export class MacKeychain implements SecretStore {
     if (/[\r\n]/.test(value) || /[\r\n]/.test(account)) {
       throw new Error("Keychain values cannot contain line breaks; store multi-line secrets base64-encoded.");
     }
-    await this.securityShell(
-      `add-generic-password -U -s ${quoteForSecurity(this.service)} -a ${quoteForSecurity(account)} -w ${quoteForSecurity(value)}`,
-    );
+    const command = `add-generic-password -U -s ${quoteForSecurity(this.service)} -a ${quoteForSecurity(account)} -w ${quoteForSecurity(value)}`;
+    // Said plainly instead of `security`'s silent failure on an over-long line.
+    if (Buffer.byteLength(command) > SECURITY_LINE_LIMIT) {
+      throw new Error("Keychain value is too long for one `security` command; store it through ChunkedSecretStore.");
+    }
+    await this.securityShell(command);
   }
 
   async get(account: string): Promise<string | null> {

@@ -21,7 +21,12 @@ import {
   runSummarySchema,
   type StartRunRequest,
 } from "../../../shared/schemas/api.js";
-import { type JiraTicketSummary, jiraTicketSummarySchema } from "../../../shared/schemas/jira.js";
+import {
+  type JiraConnection,
+  type JiraTicketSummary,
+  jiraConnectionSchema,
+  jiraTicketSummarySchema,
+} from "../../../shared/schemas/jira.js";
 import { type BitbucketStatus, bitbucketStatusSchema } from "../../../shared/schemas/bitbucket.js";
 import {
   type AddCredential,
@@ -238,9 +243,15 @@ export const useSaveProject = (): UseMutationResult<void, Error, ProjectDto> => 
   });
 };
 
-/** Your open Jira bugs for the "My work" page; each fetch runs a Claude proxy (~seconds), so it's cached a while. */
-export const useJiraMyWork = (projectKey?: string): UseQueryResult<JiraTicketSummary[]> =>
-  useQuery({
+/**
+ * Your open Jira bugs for the "My work" page. The last list always shows while a refetch runs (`isPending` is only
+ * the very first load), so coming back to the page is instant. With Tracewise's own Atlassian login a read takes
+ * ~0.5 s, so the list is refetched on each visit; through the Claude proxy (seconds, on your subscription) it's kept
+ * a while longer.
+ */
+export const useJiraMyWork = (projectKey?: string): UseQueryResult<JiraTicketSummary[]> => {
+  const direct = useJiraConnection().data?.connected === true;
+  return useQuery({
     queryKey: queryKeys.jiraMyWork(projectKey),
     queryFn: ({ signal }) =>
       request(
@@ -248,8 +259,29 @@ export const useJiraMyWork = (projectKey?: string): UseQueryResult<JiraTicketSum
         z.array(jiraTicketSummarySchema),
         { signal },
       ),
-    staleTime: 5 * 60_000,
+    staleTime: direct ? 15_000 : 5 * 60_000,
   });
+};
+
+/** Tracewise's own Atlassian login (Settings → Jira); kept fresh by the app stream's `jira` event, no polling. */
+export const useJiraConnection = (): UseQueryResult<JiraConnection> =>
+  useQuery({
+    queryKey: queryKeys.jiraConnection,
+    queryFn: ({ signal }) => request("/api/jira/connection", jiraConnectionSchema, { signal }),
+    staleTime: Infinity,
+  });
+
+/** Opens Atlassian's consent page (the server does); the result arrives as a `jira` app event. */
+export const useConnectJira = (): UseMutationResult<void, Error, void> =>
+  useMutation({ mutationFn: () => requestVoid("/api/jira/connect", { method: "POST" }) });
+
+export const useDisconnectJira = (): UseMutationResult<void, Error, void> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => requestVoid("/api/jira/connection", { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.jiraConnection }),
+  });
+};
 
 /** "Debug this": resolve a ticket to a project + pre-filled problem (ownership checked server-side). */
 export const usePrepareJiraRun = (): UseMutationResult<JiraRunPrep, Error, string> =>

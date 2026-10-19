@@ -18,6 +18,7 @@ import {
   toolUse,
 } from "../support/fake-claude.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
+import { CapturingOpener, FakeAtlassianTools, fakeAtlassianOAuth } from "../support/fake-atlassian.js";
 
 const { utils } = ssh2;
 
@@ -36,6 +37,9 @@ const CANARY = {
   sshPassword: "CANARY-sshpw-23aa",
   savedKeyPassphrase: "CANARY-savedpass-71fa",
   kubeToken: "CANARY-kube-token-5b2e",
+  // Tracewise's own Atlassian login: OAuth tokens from the (fake) token endpoint, stored only in the Keychain.
+  atlassianAccess: "CANARY-atlassian-access-c4d1",
+  atlassianRefresh: "CANARY-atlassian-refresh-88b0",
 } as const;
 
 /** A real key saved once in Settings → SSH keys, protected by a canary passphrase, used by a server source. */
@@ -137,6 +141,7 @@ describe("secret leak test (G5b)", () => {
     }
 
     const launcher = new FakeClaudeLauncher(leakyBehaviour);
+    const opener = new CapturingOpener();
     const s = createServerContainer({
       env: { DEBUG_AGENT_HOME: home, DEBUG_AGENT_LOG_LEVEL: "debug", PATH: process.env["PATH"] },
       logSink: { write: (line) => logs.push(line) },
@@ -144,9 +149,23 @@ describe("secret leak test (G5b)", () => {
       databasePath: ":memory:",
       passwordHasher: fastPasswordHasher(),
       secrets: new MemorySecretStore(),
+      atlassian: {
+        fetch: fakeAtlassianOAuth({ accessToken: CANARY.atlassianAccess, refreshToken: CANARY.atlassianRefresh }).fetch,
+        opener,
+        tools: new FakeAtlassianTools(),
+      },
     });
     server = s;
     const headers = await setUpAccount(s.http);
+    // Connect Jira (consent → callback), so the OAuth tokens exist for the whole run.
+    await s.http.inject({ method: "POST", url: "/api/jira/connect", headers });
+    const callbackPage = (
+      await s.http.inject({
+        method: "GET",
+        url: `/api/jira/oauth/callback?code=c&state=${encodeURIComponent(opener.last.searchParams.get("state") ?? "")}`,
+      })
+    ).body;
+    expect(callbackPage).toContain("You can close this tab");
     launcher.attach(
       async (token, toolName, input) =>
         (
@@ -292,6 +311,8 @@ describe("secret leak test (G5b)", () => {
         "/api/memory",
         "/api/settings",
         "/api/ssh-keys",
+        "/api/jira/connection",
+        "/api/jira/my-work",
       ].map(async (url) => (await s.http.inject({ method: "GET", url, headers })).body),
     );
     const tables = s.database
@@ -315,6 +336,7 @@ describe("secret leak test (G5b)", () => {
       "run event stream (SSE)": [await readStream(`/api/runs/${run.id}/events`)],
       "app event stream (SSE)": [await readStream("/api/events")],
       "API responses": api,
+      "OAuth callback page": [callbackPage],
     };
     const hits = Object.entries(places).flatMap(([place, texts]) =>
       Object.entries({ ...CANARY, savedKeyBody: SAVED_KEY_BODY }).flatMap(([secret, canary]) =>
@@ -326,5 +348,7 @@ describe("secret leak test (G5b)", () => {
     expect(launcher.launched.length).toBeGreaterThan(3);
     expect(places["SQLite (every table)"]?.join("").includes("data_sources_list")).toBe(true);
     expect(places["run event stream (SSE)"]?.join("")).toContain("rcaReady");
+    // …and the Atlassian login was live while it ran.
+    expect(api.join("")).toContain('"connected":true');
   }, 60_000);
 });
