@@ -42,7 +42,7 @@ Database at migration **21**. Your only real project is **Parallel** (plus the b
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
 | Browser: any site on request (asks in Manual), Lead chat gets Chrome | ✅ done (§9.2 rule 3) |
 | **P4d Claude integration** | 🟡 **in progress** — steps 2 and 3 done, fast chat and the UX-test fixes done; only step 1's remaining real runs with you on Parallel are left |
-| P5 Jira + Bitbucket | 🟡 in progress — Jira **read path done**: warm `IntegrationSession` + `JiraGateway` (bugs only), **My work** page + start-from-ticket (`jiraPrepareRun`, ownership via accountId), verified in Chrome (cold ~15s / warm ~2.8s). Next: drafts→approve→`JiraActionExecutor` (writes). **Bitbucket** (no MCP server → direct REST with your access token, 2026-10-19): `BitbucketPipelineGateway` + token in Keychain + Settings → Bitbucket panel + project `bitbucketWorkspace`/repo `bitbucketRepo` fields, all green; left: failed-pipelines display + Debug-this |
+| P5 Jira | 🟡 in progress — Jira **read path done**: warm `IntegrationSession` + `JiraGateway` (bugs only), **My work** page + start-from-ticket (`jiraPrepareRun`, ownership via accountId), verified in Chrome (cold ~15s / warm ~2.8s). Next: drafts→approve→`JiraActionExecutor` (writes). **Bitbucket Pipelines dropped** (user doesn't use Bitbucket Pipelines, 2026-10-19). The Bitbucket connection is kept (access token in Keychain + Settings → Bitbucket panel + project `bitbucketWorkspace` / repo `bitbucketRepo` fields) for a future hosted Tracewise, where runs get their code from Bitbucket (§10 Bitbucket); not built now. Left: Jira writes; agent use of per-env credentials |
 | P6 Slack | ⬜ not started |
 | P7 Ops + hardening | ⬜ not started |
 
@@ -227,7 +227,7 @@ for P6) so the Jira/Bitbucket tool names can be recorded.
 
 A **personal** debugging app that runs on your Mac and is organised **by project**. Every run produces a **complete Root Cause Analysis (RCA)**, built by Claude agents running **inside the affected repo(s) on your machine**. Each project has its own repos (frontend, backend, …), deployed applications, **MongoDB, PostgreSQL, and Redis**, and Coroot apps or servers, in **local, staging, and production** environments. You enter each environment's URLs, connection strings, and passwords once in the app. They're stored encrypted in the macOS Keychain and **used by the app without ever being shown to any agent**.
 
-For any bug, you pick a project and an environment and describe the bug, or start from a Jira ticket, a failed Bitbucket pipeline, or a Slack DM. A triage agent hands the bug to the right specialist out of 8. The specialists can:
+For any bug, you pick a project and an environment and describe the bug, or start from a Jira ticket or a Slack DM. A triage agent hands the bug to the right specialist out of 8. The specialists can:
 
 - read and fix code in your local repo
 - read **backend logs, errors, and traces from Coroot**, or, where a project doesn't use Coroot, **directly from its servers over SSH** (Docker, PM2, systemd/journalctl, log files) through fixed read-only commands; agents never get a shell
@@ -245,7 +245,7 @@ Everything runs on your **Claude Code subscription** (headless CLI, no API key).
 |---|------|---------|
 | G0 | **Proper RCA for every run** | Every finished run has a schema-validated RCA (all sections in §10a present), with evidence citing `file:line`, log lines, queries, or screenshots; specialists run with `cwd` = the affected repo on your machine |
 | G1 | Project-scoped runs | Every run is bound to one project + one environment and can span **all the project's repos**; agents only see that project's repos, URLs, data sources, and servers |
-| G2 | Four entry points | Dashboard, Jira ticket (assigned to you), failed Bitbucket pipeline, and Slack DM all produce the same run type; run starts < 3 s after the trigger is accepted |
+| G2 | Three entry points | Dashboard, Jira ticket (assigned to you), and Slack DM all produce the same run type; run starts < 3 s after the trigger is accepted |
 | G3 | Full-stack evidence | A run can combine code, logs (Coroot **or** server), traces, MongoDB/PostgreSQL reads, and the browser console/network in a single investigation; agents use **one logs tool** regardless of where logs come from |
 | G4 | Live visibility | Every message, tool call, specialist hand-off, and approval is streamed to the dashboard live |
 | G5 | Safety by construction | Production = read-only everywhere; MongoDB + PostgreSQL read-only everywhere; Coroot read-only by design; the browser is limited to the project's URLs; no edit or shell command outside the read-only allowlist without approval |
@@ -261,7 +261,7 @@ Everything runs on your **Claude Code subscription** (headless CLI, no API key).
 
 ## 3. Scope
 
-**In:** projects/environments management, 4 triggers, 3-phase RCA runs (triage → per-repo investigation → RCA synthesis), 9 agents (triage + 8 specialists), multi-repo runs, read-only connectors (Coroot, server logs over SSH, MongoDB, PostgreSQL, Redis), Claude in Chrome frontend debugging, approvals (dashboard + Slack), Jira read + approved writes, Bitbucket failed pipelines, Slack bot, past-fix memory, time-zone normalisation, PII masking, retention, pause-on-limit, launchd auto-start, history, audit.
+**In:** projects/environments management, 3 triggers (Bitbucket Pipelines dropped 2026-10-19), 3-phase RCA runs (triage → per-repo investigation → RCA synthesis), 9 agents (triage + 8 specialists), multi-repo runs, read-only connectors (Coroot, server logs over SSH, MongoDB, PostgreSQL, Redis), Claude in Chrome frontend debugging, approvals (dashboard + Slack), Jira read + approved writes, Bitbucket failed pipelines, Slack bot, past-fix memory, time-zone normalisation, PII masking, retention, pause-on-limit, launchd auto-start, history, audit.
 
 **Machines:** any Linux host, Docker/Compose, Kubernetes, and your Mac, for any runtime. Diagnose everywhere; **fix on local + staging with approval**; production read-only (§10d). **Code fixes** run inside the affected repo on your Mac and report back to the Lead.
 
@@ -385,7 +385,7 @@ It must feel as polished as the best developer tools: dense but calm, keyboard-f
 
 | Pattern | Component | Why here |
 |---------|-----------|----------|
-| **Factory Method** | `abstract class RunTrigger { abstract createRunRequest(): Promise<RunRequest> }` → `DashboardTrigger`, `JiraTicketTrigger`, `PipelineTrigger`, `SlackTrigger` | Each entry point builds a request differently; everything downstream sees one `RunRequest` |
+| **Factory Method** | `abstract class RunTrigger { abstract createRunRequest(): Promise<RunRequest> }` → `DashboardTrigger`, `JiraTicketTrigger`, `SlackTrigger` | Each entry point builds a request differently; everything downstream sees one `RunRequest` |
 | **Factory Method** (2nd use) | `DataSourceConnector.create(kind)` via a registry `Map<DataSourceKind, ConnectorFactory>` → `MongoConnector`, `PostgresConnector`, `CorootConnector`, `ServerConnector` | Adding a new data source kind (e.g. Redis) = one class + one registry entry |
 | **Abstract Factory** | `EnvironmentFactory` → `LocalEnvironmentFactory`, `StagingEnvironmentFactory`, `ProductionEnvironmentFactory`, each creating a consistent family: `DataAccessPolicy`, `BrowserPolicy`, `PermissionProfile`, `QueryLimits` | Production must get read-only data + read-only browser + strict permissions **together**; a factory can't produce a mismatched set |
 | **Builder** | `ClaudeCommandBuilder` (CLI argv), `McpConfigBuilder` (per-run `--mcp-config` JSON), `RunRequestBuilder`, `RemoteLogCommandBuilder` (safely quoted, length-capped server log commands) | Many optional parts; validation and construction in one place |
@@ -397,7 +397,7 @@ It must feel as polished as the best developer tools: dense but calm, keyboard-f
 |---------|-----------|----------|
 | **Adapter** | `StreamJsonAdapter` (CLI messages → `RunEvent`); **`LogSource` interface** with `CorootLogSource` and `ServerLogSource` adapting both to one domain `LogEntry` (so agents use one `logs_query` tool everywhere); `CorootApiAdapter` (→ `TraceSummary`, `AppHealth`); `McpGatewayAdapter` (→ `Ticket`, `FailedPipeline`) | The domain stays independent of external formats; Coroot vs server is invisible to agents |
 | **Decorator** | `TimeoutRunner`, `TurnLimitRunner`, `LoggingRunner` around `Runner`; `RetryingNotifier` around `Notifier`; `CachingCorootClient` around `CorootClient`; around every `DataSourceConnector`: **`RedactingConnector`** (secrets, hosts, credentials), **`PiiMaskingConnector`** (configured + detected PII, production and optionally staging), **`TimezoneNormalizingConnector`** (all timestamps → absolute instants) | Stackable behaviours without editing the connectors |
-| **Facade** | `DebugAgentFacade`: `startRun`, `decideApproval`, `stop`, `followUp`, `listMyTickets`, `listMyFailedPipelines`, project CRUD | HTTP routes and the Slack bot share one simple API (DRY across UIs) |
+| **Facade** | `DebugAgentFacade`: `startRun`, `decideApproval`, `stop`, `followUp`, `listMyTickets`, project CRUD | HTTP routes and the Slack bot share one simple API (DRY across UIs) |
 | **Proxy** | `AssignedToMeTicketProxy` (protection + 60 s cache) in front of `TicketService`; `PermissionGateProxy` in front of tool execution; **`ReadOnlyQueryProxy`** in front of each DB driver (rejects writes, multi-statements, `$out`/`$merge`; applies timeouts + row limits) | Ownership and read-only rules enforced in code |
 
 ### Behavioral
@@ -485,7 +485,7 @@ classDiagram
 ```mermaid
 flowchart TD
     subgraph Entry["Entry points"]
-        WEB["React dashboard<br/>projects · runs · approvals · my tickets · failed pipelines<br/>store: none"]
+        WEB["React dashboard<br/>projects · runs · approvals · my tickets<br/>store: none"]
         SLK["Slack DMs<br/>start · approve buttons · notifications<br/>store: Slack"]
     end
 
@@ -564,7 +564,7 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    participant U as You (dashboard / Slack / Jira / pipeline)
+    participant U as You (dashboard / Slack / Jira)
     participant O as RunOrchestrator
     participant T as Triage (claude -p, cwd = project workspace, --add-dir all repos, read-only)
     participant M as Fix memory (FTS5)
@@ -855,8 +855,10 @@ Agents only see the run's environment's data sources, listed by name via `data_s
 - **Writes:** see §9.3. Default status mapping: run started → *In Progress*, run succeeded → *In Review* (editable).
 
 ### Bitbucket
-- **My failed pipelines** for the project's repos; **start from pipeline** → failing step log + commit → `GitWorktreeWorkspace` at that commit → triage (usually `build-debugger` / `test-debugger`).
-- **P0 spike:** does your Atlassian MCP expose Bitbucket Pipelines? If not, add a Bitbucket MCP server to your Claude Code. The code only depends on the `PipelineGateway` interface.
+- **Pipelines dropped** (user doesn't use Bitbucket Pipelines, 2026-10-19): no failed-pipelines list, no start-from-pipeline.
+- **Kept:** the Bitbucket connection (access token in the Keychain via Settings → Bitbucket; project `bitbucketWorkspace`, repo `bitbucketRepo`) for a **future hosted Tracewise** (you, 2026-10-19). Online there are no local repos, so a run gets its code from Bitbucket:
+  - a `RepoSource` interface: `LocalRepoSource` (today: the repo's `localPath`), later `BitbucketCloneRepoSource` (clones `bitbucketWorkspace`/`bitbucketRepo` into a per-run temp dir, with the `SecretStore` access token passed through a git credential helper, never in argv/env/URL). Commit/blame history then comes from that clone.
+  - Not built now. The token will then need **Repositories: read** (today's token was made for Pipelines: read).
 
 ### Slack (Bolt bot + your Slack MCP)
 - **Notify:** DM on run started / approval needed / finished (`SlackBlocksVisitor`).
@@ -1096,8 +1098,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 | POST | `/api/approvals/:id/decision` | Approve / deny (+ reason) |
 | GET | `/api/jira/my-tickets?projectId` | Your open tickets |
 | POST | `/api/jira/tickets/:key/runs` | Start a run from a ticket |
-| GET | `/api/bitbucket/failed-pipelines?projectId` | Your failed pipelines |
-| POST | `/api/bitbucket/pipelines/:uuid/runs` | Start a run from a pipeline |
+| GET/PUT/DELETE | `/api/bitbucket` | Bitbucket token: connected or not / save / forget (never returned) |
 | GET/PUT | `/api/settings` | Defaults, Slack user ID, Jira status map, model overrides |
 | GET | `/api/audit` | Audit log |
 | POST | `/internal/approvals` | Bridge only (per-run secret, not browser-reachable) |
@@ -1114,7 +1115,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
      - **Log source** for the environment: Coroot, Servers, or both
      - Repo ↔ data source links
    - *Deployments:* URL + Coroot app per repo × env
-2. **New run:** project → environment → entry (describe / Jira ticket / failed pipeline) → specialist (Auto) → mode → workspace → model.
+2. **New run:** project → environment → entry (describe / Jira ticket) → specialist (Auto) → mode → workspace → model.
 3. **Run = chat thread.** You talk to the run's agent like Claude Code in the terminal.
    - You type the bug or instructions; the agent replies, asks questions, and acts on your commands. Tool calls, approvals, and findings appear inline as cards.
    - Each message you send resumes the same session (`--resume`). While the agent waits for your answer, the run is in `AwaitingUserReply`.
@@ -1130,7 +1131,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
    - Follow-up input
 3b. **Memory:** search past RCAs per project; open the original run.
 4. **Approvals inbox:** all pending items across runs (tool calls and Jira drafts, with the exact payload).
-5. **My work:** your Jira tickets and failed pipelines per project, with **Debug this**.
+5. **My work:** your Jira tickets per project, with **Debug this**.
 6. **History:** filter by project, environment, status, and trigger.
 7. **Settings:** defaults (incl. **default run mode** Manual/Auto and **model effort**), **time zone**, **retention days**, **PII defaults**, run concurrency, Slack setup + user ID, Jira status map, model per agent, **auto-start at login** toggle, preflight status.
 
@@ -1162,7 +1163,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 | ✅ **P3 Dashboard** (acceptance run open) | 14–19 | Projects editor, new run, run view (RCA tab, per-repo lanes, evidence), approvals inbox, memory search, history, settings | End-to-end RCA run from the browser on the fixture project | UX review |
 | ✅ **P4 Data sources** (+ P4b, P4c) | 20–26 | SecretBroker, `dbg-data` server (Coroot, **server logs over SSH**, MongoDB, PostgreSQL, **Redis** connectors + read-only proxies + redaction + **PII masking** + **time-zone normalisation**), unified `logs_*` tools, **fix memory** (FTS5 + indexer + `memory_search`), Claude in Chrome runs, full-stack flow | Fixture bugs found using browser + logs (Coroot **and** SSH) + Mongo + Postgres + Redis evidence on one timeline; PII masked in prod; **secret leak test 0 hits**; every write and injection attempt rejected | Security review |
 | ⬜ **P4d Claude integration** (next) | ~3 | Real-Claude test runs of everything since P3 (incl. the P3/P4 acceptance run in Chrome), Claude login health (§10b for Claude: `claude auth status`, dashboard chip, guided re-login), in-app small tasks via `claude -p --restricted` on your subscription — never the Anthropic API | Each feature passes a real run on your subscription; a logged-out CLI shows in the dashboard and blocks new runs with a clear reason | Run with you |
-| ⬜ **P5 Jira + Bitbucket** | 27–30 | Gateway, ticket proxy, My work, triggers, Jira drafts → approve → execute, pipelines + worktree | Ticket run → approved comment lands; a ticket that isn't yours is rejected; denied draft writes nothing | Review |
+| ⬜ **P5 Jira** | 27–30 | Gateway, ticket proxy, My work, triggers, Jira drafts → approve → execute (Bitbucket Pipelines dropped 2026-10-19) | Ticket run → approved comment lands; a ticket that isn't yours is rejected; denied draft writes nothing | Review |
 | ⬜ **P6 Slack** | 31–33 | Bot, guards, notifier, Slack trigger, approval buttons | Start by DM, approve in Slack, finish DM; DMs from another user ignored | Review |
 | ⬜ **P7 Ops + hardening** | 34–36 | **launchd auto-start**, **pause-on-usage-limit + auto-resume**, **retention job**, fixture routing test, failure modes (CLI missing, logged out, Chrome off, Coroot down, SSH unreachable), README + Slack manifest | Survives reboot; simulated limit → pause → resume; G7 ≥ 7/8; all checks green | Final sign-off |
 
@@ -1208,7 +1209,7 @@ Sizing: S ≤ ½ day · M ≈ 1 day · L ≈ 2 days.
 - **E2 Safety & server:** 17 EnvironmentFactory ×3 (M) · 18 permission handlers ×10 (incl. web query + web fetch domain guards) + strategies ×3 (L) · 18a trusted docs domain list in Settings (S) · 19 approve bridge (M) · 20 CommandBus + commands (M) · 21 Facade (S) · 22 Fastify + guards + routes + SSE (L) · 23 SQLite schema + stores (M) · 24 Keychain service (S)
 - **E3 Dashboard:** 25 projects editor (L) · 26 new run (M) · 27 run view timeline (L) · 28 approvals inbox (M) · 29 changes + report (M) · 30 history (S) · 31 settings + preflight (M)
 - **E4 Data sources:** 32 SecretBroker + Keychain write-only endpoints (M) · 33 `dbg-data` server skeleton + connector registry + redaction decorator (M) · 34 Coroot connector (L) · 35 MongoDB connector + read-only proxy (M) · 36 PostgreSQL connector + read-only proxy + SQL guard (M) · 36a Server connector: ssh2 + host-key pinning + discovery (M) · 36b LogReadStrategy ×4 + RemoteLogCommandBuilder + injection tests (M) · 36c unified `LogSource` adapter + `logs_*` tools (S) · 37 Chrome run wiring + browser handlers (M) · 38 secret leak + read-only tests (M)
-- **E5 Jira & Bitbucket:** 35 gateway (M) · 36 ticket proxy + My work (M) · 37 Jira drafts + executor (M) · 38 pipelines + worktree trigger (M)
+- **E5 Jira & Bitbucket:** 35 gateway (M) · 36 ticket proxy + My work (M) · 37 Jira drafts + executor (M) · ~~38 pipelines + worktree trigger (M)~~ dropped 2026-10-19
 - **E6 Slack:** 39 bot + guards + Keychain (M) · 40 notifier + visitor (S) · 41 trigger (M) · 42 approval buttons (M)
 - **E1+ RCA orchestration:** 16a RcaReport + TriagePlan + RepoFindings zod schemas (M) · 16b RunOrchestrator: 3 phases, per-repo `cwd`, `--add-dir`, parallel investigations (L) · 16c RCA re-ask on missing sections (S)
 - **E4+ Data extras:** 38a Redis connector + allowlist (M) · 38b PII masking decorator + detectors (M) · 38c time-zone decorator + server zone detection (M) · 38d fix memory FTS5 + indexer + `memory_search` (M)
@@ -1227,5 +1228,5 @@ Sizing: S ≤ ½ day · M ≈ 1 day · L ≈ 2 days.
 4. **Read-only DB users:** can you create read-only MongoDB/PostgreSQL users for staging and production? This is the strongest protection, and the app works either way.
 5. **Server user:** can you create a non-root `dbg-logs` user on servers (log read access only)? Otherwise the app uses `root`, but only for its fixed read-only log commands.
 6. **SSH auth for servers:** private key (from `~/.ssh` or pasted) or password, or both depending on the server?
-7. **Timeline:** accept ~36 working days, or trim to 30 by moving Bitbucket and Slack buttons later?
+7. **Timeline:** accept ~36 working days, or trim to 30 by moving Slack buttons later? (Bitbucket Pipelines dropped 2026-10-19.)
 8. **Your time zone:** use your Mac's zone (likely `Asia/Kolkata`)?

@@ -32,7 +32,7 @@ export const followProject = (projectId: string): void => {
 
 /** Where a run is being started from, carried into the request so the run records its origin (e.g. a Jira ticket). */
 export interface RunTriggerRef {
-  readonly kind: "jira" | "pipeline" | "slack";
+  readonly kind: "jira" | "slack";
   readonly reference: string;
 }
 

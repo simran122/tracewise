@@ -147,7 +147,7 @@ const ProjectPanel = ({ form, isNew }: { readonly form: Form; readonly isNew: bo
         <TextField
           label="Bitbucket workspace"
           placeholder="acme"
-          hint="Optional. The workspace your repos' pipelines run in."
+          hint="Optional. Your repos' Bitbucket workspace."
           error={message(errors.bitbucketWorkspace)}
           {...form.register("bitbucketWorkspace", { setValueAs: (value: string) => value.trim() || undefined })}
         />
@@ -264,7 +264,7 @@ const RepoCard = ({
         <TextField
           label="Bitbucket repo"
           placeholder="shop-web"
-          hint="Optional. This repo's Bitbucket slug, for its failed pipelines."
+          hint="Optional. This repo's Bitbucket slug."
           error={message(repoErrors?.bitbucketRepo)}
           {...form.register(`repos.${index}.bitbucketRepo`, {
             setValueAs: (value: string) => value.trim() || undefined,

@@ -24,11 +24,6 @@ export class Project {
     return this.dto.repos;
   }
 
-  /** Bitbucket workspace slug for this project's pipelines, if set. */
-  get bitbucketWorkspace(): string | undefined {
-    return this.dto.bitbucketWorkspace;
-  }
-
   /** The repo marked `primary`, else the first one. Triage runs with this as `cwd`. */
   get primaryRepo(): RepoDto {
     const primary = this.dto.repos.find((repo) => repo.primary) ?? this.dto.repos[0];

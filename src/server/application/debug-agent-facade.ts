@@ -53,9 +53,8 @@ import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
 import type { JiraGateway } from "../integrations/jira-gateway.js";
 import type { JiraTicket, JiraTicketSummary } from "../../shared/schemas/jira.js";
-import type { PipelineGateway } from "../integrations/bitbucket-pipeline-gateway.js";
 import type { BitbucketCredentialService } from "../integrations/bitbucket-credential.js";
-import type { BitbucketStatus, PipelineSummary } from "../../shared/schemas/pipeline.js";
+import type { BitbucketStatus } from "../../shared/schemas/bitbucket.js";
 import { SaveBitbucketTokenCommand, RemoveBitbucketTokenCommand } from "../integrations/bitbucket-commands.js";
 import type { ProjectCredentialService } from "./project-credentials.js";
 import type { AddCredential, ProjectCredentialDto } from "../../shared/schemas/credential.js";
@@ -83,9 +82,8 @@ export interface FacadeDeps {
   readonly markdown: MarkdownRcaRenderer;
   /** Reads your Jira ("My work", start-from-ticket) through the controlled proxy; never writes. */
   readonly jira: JiraGateway;
-  /** Your Bitbucket access token (Keychain) and the REST pipeline reader. */
+  /** Your Bitbucket access token (Keychain). */
   readonly bitbucketCredentials: BitbucketCredentialService;
-  readonly pipelines: PipelineGateway;
   /** Per-project, per-environment app credentials an agent may use during a run. */
   readonly projectCredentials: ProjectCredentialService;
   /** Checked before anything starts a Claude session, so a signed-out CLI is reported instead of failing a run. */
@@ -204,23 +202,6 @@ export class DebugAgentFacade {
       new RemoveCredentialCommand(this.deps.projectCredentials, projectId, id),
       actor,
     );
-  }
-
-  /** This project's recent failed pipelines across its Bitbucket repos, newest first. */
-  async bitbucketFailedPipelines(projectId: string): Promise<PipelineSummary[]> {
-    const project = this.deps.projects.get(projectId);
-    if (!project) throw new NotFoundError(`No project ${projectId}`);
-    const workspace = project.bitbucketWorkspace;
-    if (!workspace) {
-      throw new ValidationError(`Set ${project.name}'s Bitbucket workspace in its project settings first.`);
-    }
-    const repos = project.repos.filter((repo): repo is typeof repo & { bitbucketRepo: string } =>
-      Boolean(repo.bitbucketRepo),
-    );
-    const perRepo = await Promise.all(
-      repos.map((repo) => this.deps.pipelines.failedPipelines(workspace, repo.bitbucketRepo)),
-    );
-    return perRepo.flat();
   }
 
   async createProject(project: ProjectDto, actor: Actor): Promise<void> {

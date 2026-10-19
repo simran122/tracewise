@@ -12,7 +12,7 @@ export type { TriggerKind };
 
 export interface RunTriggerRef {
   readonly kind: TriggerKind;
-  /** Jira key, pipeline uuid, Slack permalink, … */
+  /** Jira key, Slack permalink, … */
   readonly reference?: string;
 }
 

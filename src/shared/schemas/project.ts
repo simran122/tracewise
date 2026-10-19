@@ -26,7 +26,7 @@ export const repoSchema = z.strictObject({
   stack: repoStackSchema,
   localPath: z.string().min(1),
   primary: z.boolean().default(false),
-  /** Bitbucket repository slug (under the project's workspace), for pulling this repo's failed pipelines. */
+  /** Bitbucket repository slug, under the project's Bitbucket workspace. */
   bitbucketRepo: z.string().optional(),
 });
 

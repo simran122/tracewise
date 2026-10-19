@@ -26,11 +26,7 @@ import {
 import { projectSchema } from "../../shared/schemas/project.js";
 import { addCredentialSchema, projectCredentialSchema } from "../../shared/schemas/credential.js";
 import { jiraTicketSummarySchema } from "../../shared/schemas/jira.js";
-import {
-  bitbucketStatusSchema,
-  pipelineSummarySchema,
-  saveBitbucketTokenSchema,
-} from "../../shared/schemas/pipeline.js";
+import { bitbucketStatusSchema, saveBitbucketTokenSchema } from "../../shared/schemas/bitbucket.js";
 import type { DebugAgentFacade } from "../application/debug-agent-facade.js";
 import { DomainError, TooManyAttemptsError, ValidationError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
@@ -327,16 +323,6 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       await facade.removeBitbucketToken("dashboard");
       return reply.code(204).send();
     });
-    api.get(
-      "/api/bitbucket/failed-pipelines",
-      {
-        schema: {
-          querystring: z.strictObject({ project: z.string().min(1) }),
-          response: { 200: z.array(pipelineSummarySchema) },
-        },
-      },
-      (request) => facade.bitbucketFailedPipelines(request.query.project),
-    );
 
     // ----------------------------------------------------------- runs
     api.post(

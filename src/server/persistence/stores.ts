@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { EFFORT_LEVELS, ENVIRONMENT_KINDS, RUN_MODES, SPECIALIST_NAMES } from "../../shared/constants.js";
+import {
+  EFFORT_LEVELS,
+  ENVIRONMENT_KINDS,
+  RUN_MODES,
+  SPECIALIST_NAMES,
+  TRIGGER_KINDS,
+} from "../../shared/constants.js";
 import type { ApprovalDto, HealthNotice, RunDetail, RunSummary } from "../../shared/schemas/api.js";
 import { HEALTH_NOTICE_KINDS, approvalDtoSchema } from "../../shared/schemas/api.js";
 import { runEventDtoSchema, runStatusSchema, type StoredRunEvent } from "../../shared/schemas/events.js";
@@ -82,7 +88,7 @@ const runRow = z.object({
   model: z.string(),
   effort: z.enum(EFFORT_LEVELS).nullable(),
   sandbox: z.number().transform((value) => value === 1),
-  trigger_kind: z.enum(["cli", "dashboard", "jira", "pipeline", "slack"]),
+  trigger_kind: z.enum(TRIGGER_KINDS),
   trigger_ref: z.string().nullable(),
   triage_session_id: z.string().nullable(),
   chat_session_id: z.string().nullable(),

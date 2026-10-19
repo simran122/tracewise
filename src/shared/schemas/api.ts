@@ -22,7 +22,7 @@ export const startRunRequestSchema = z.strictObject({
   model: z.enum(["opus", "sonnet"]).optional(),
   sandbox: z.boolean().optional(),
   pinnedSpecialist: z.enum(SPECIALIST_NAMES).optional(),
-  /** Where the run was started from; defaults to the dashboard. `triggerReference` is the Jira key, pipeline uuid, … */
+  /** Where the run was started from; defaults to the dashboard. `triggerReference` is the Jira key, … */
   triggerKind: z.enum(TRIGGER_KINDS).optional(),
   triggerReference: z.string().trim().max(200).optional(),
 });

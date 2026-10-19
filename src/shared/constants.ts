@@ -46,7 +46,7 @@ export const TEXT_LIMITS = {
 } as const;
 
 /** What started a run. */
-export const TRIGGER_KINDS = ["cli", "dashboard", "jira", "pipeline", "slack"] as const;
+export const TRIGGER_KINDS = ["cli", "dashboard", "jira", "slack"] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
 /** The built-in project self-heal runs against: Tracewise's own repository. */

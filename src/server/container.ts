@@ -50,7 +50,6 @@ import { IntegrationSession } from "./integrations/integration-session.js";
 import { ClaudeJiraGateway, JIRA_READ_TOOLS, jiraIntegrationResult } from "./integrations/jira-gateway.js";
 import { ProjectCredentialService } from "./application/project-credentials.js";
 import { BitbucketCredentialService } from "./integrations/bitbucket-credential.js";
-import { BitbucketPipelineGateway } from "./integrations/bitbucket-pipeline-gateway.js";
 import { toCliJsonSchema } from "./claude/json-schema.js";
 import { RunTitleWriter } from "./application/run-titles.js";
 import { LiveDrafts } from "./application/live-drafts.js";
@@ -455,7 +454,6 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   const kms = new KmsService(secrets, dataSourceStore, database, clock);
   const bitbucketCredentials = new BitbucketCredentialService(secrets);
-  const pipelines = new BitbucketPipelineGateway(bitbucketCredentials);
   const projectCredentials = new ProjectCredentialService(database, secrets, clock);
   const api = apiConnector(apiDocs);
   const tester = new ConnectionTester(
@@ -514,7 +512,6 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     markdown: new MarkdownRcaRenderer(),
     jira: new ClaudeJiraGateway(jiraSession),
     bitbucketCredentials,
-    pipelines,
     projectCredentials,
     leadSessions,
     healthNotices,

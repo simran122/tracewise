@@ -22,12 +22,7 @@ import {
   type StartRunRequest,
 } from "../../../shared/schemas/api.js";
 import { type JiraTicketSummary, jiraTicketSummarySchema } from "../../../shared/schemas/jira.js";
-import {
-  type BitbucketStatus,
-  bitbucketStatusSchema,
-  type PipelineSummary,
-  pipelineSummarySchema,
-} from "../../../shared/schemas/pipeline.js";
+import { type BitbucketStatus, bitbucketStatusSchema } from "../../../shared/schemas/bitbucket.js";
 import {
   type AddCredential,
   type ProjectCredentialDto,
@@ -285,20 +280,6 @@ export const useForgetBitbucket = (): UseMutationResult<void, Error, void> => {
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.bitbucket }),
   });
 };
-
-/** This project's recent failed pipelines; a Bitbucket REST read, so it's quick and cached briefly. */
-export const useFailedPipelines = (projectId: string | null): UseQueryResult<PipelineSummary[]> =>
-  useQuery({
-    queryKey: queryKeys.failedPipelines(projectId ?? ""),
-    enabled: projectId !== null,
-    queryFn: ({ signal }) =>
-      request(
-        `/api/bitbucket/failed-pipelines?project=${encodeURIComponent(projectId ?? "")}`,
-        z.array(pipelineSummarySchema),
-        { signal },
-      ),
-    staleTime: 60_000,
-  });
 
 /** A project's per-environment app credentials (labels only; secrets never leave the server). */
 export const useProjectCredentials = (projectId: string): UseQueryResult<ProjectCredentialDto[]> =>
