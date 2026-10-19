@@ -12,6 +12,7 @@ import { runEventDtoSchema, runStatusSchema, type StoredRunEvent } from "../../s
 import { type ProjectDto, projectSchema } from "../../shared/schemas/project.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "../../shared/schemas/rca.js";
 import { repoFixSchema } from "../../shared/schemas/fix.js";
+import { JIRA_ACTION_STATES } from "../../shared/schemas/jira-actions.js";
 import { runBriefSchema } from "../../shared/schemas/brief.js";
 import type { Clock } from "../core/system.js";
 import type { ApprovalSnapshot } from "../domain/approval/approval.js";
@@ -243,6 +244,7 @@ export class RunStore {
     return {
       ...toSummary(row),
       sandbox: row.sandbox,
+      triggerReference: row.trigger_ref,
       triage: row.triage_json,
       rca: row.rca_json,
       brief: row.brief_json,
@@ -349,6 +351,7 @@ export class RunStore {
     const existed = this.db.get("SELECT id FROM runs WHERE id = :id", idRow, { id: runId }) !== null;
     this.db.transaction(() => {
       this.db.run("DELETE FROM approvals WHERE run_id = :id", { id: runId });
+      this.db.run("DELETE FROM jira_actions WHERE run_id = :id", { id: runId });
       this.db.run("DELETE FROM run_events WHERE run_id = :id", { id: runId });
       this.db.run("DELETE FROM repo_investigations WHERE run_id = :id", { id: runId });
       this.db.run("DELETE FROM runs WHERE id = :id", { id: runId });
@@ -444,7 +447,41 @@ export class RunEventLog {
 
 // ---------------------------------------------------------------- approvals
 
-const approvalRow = z.object({ snapshot_json: json(approvalDtoSchema) });
+const approvalRow = z
+  .object({
+    snapshot_json: json(approvalDtoSchema),
+    // Jira drafts only (LEFT JOIN jira_actions): where the approved write stands.
+    action_state: z.enum(JIRA_ACTION_STATES).nullable(),
+    action_issue_key: z.string().nullable(),
+    action_attempts: z.number().nullable(),
+    action_detail: z.string().nullable(),
+    action_sent_at: z.string().nullable(),
+  })
+  .transform((row): ApprovalDto =>
+    row.action_state === null || row.action_issue_key === null
+      ? row.snapshot_json
+      : {
+          ...row.snapshot_json,
+          jiraAction: {
+            state: row.action_state,
+            issueKey: row.action_issue_key,
+            attempts: row.action_attempts ?? 0,
+            detail: row.action_detail,
+            sentAt: row.action_sent_at,
+          },
+        },
+  );
+
+const APPROVAL_SELECT = `SELECT a.snapshot_json, j.state AS action_state, j.issue_key AS action_issue_key,
+    j.attempts AS action_attempts, j.detail AS action_detail, j.sent_at AS action_sent_at
+  FROM approvals a LEFT JOIN jira_actions j ON j.approval_id = a.id`;
+
+export interface ApprovalListFilter {
+  readonly status?: ApprovalSnapshot["status"];
+  readonly runId?: string;
+  /** Only these kinds (e.g. the Jira drafts). */
+  readonly kinds?: readonly ApprovalSnapshot["kind"][];
+}
 
 export class SqliteApprovalStore implements ApprovalStore {
   constructor(private readonly db: Database) {}
@@ -468,16 +505,23 @@ export class SqliteApprovalStore implements ApprovalStore {
     );
   }
 
-  list(filter: { status?: ApprovalSnapshot["status"]; runId?: string }): ApprovalDto[] {
-    return this.db
-      .all(
-        `SELECT snapshot_json FROM approvals
-         WHERE (:status IS NULL OR status = :status) AND (:run IS NULL OR run_id = :run)
-         ORDER BY created_at DESC LIMIT 200`,
-        approvalRow,
-        { status: filter.status ?? null, run: filter.runId ?? null },
-      )
-      .map((row) => row.snapshot_json);
+  list(filter: ApprovalListFilter): ApprovalDto[] {
+    return this.db.all(
+      `${APPROVAL_SELECT}
+       WHERE (:status IS NULL OR a.status = :status) AND (:run IS NULL OR a.run_id = :run)
+         AND (:kinds IS NULL OR a.kind IN (SELECT value FROM json_each(:kinds)))
+       ORDER BY a.created_at DESC LIMIT 200`,
+      approvalRow,
+      {
+        status: filter.status ?? null,
+        run: filter.runId ?? null,
+        kinds: filter.kinds ? JSON.stringify(filter.kinds) : null,
+      },
+    );
+  }
+
+  get(id: string): ApprovalDto | null {
+    return this.db.get(`${APPROVAL_SELECT} WHERE a.id = :id`, approvalRow, { id });
   }
 }
 
@@ -553,10 +597,11 @@ export class HealthNoticeStore {
   ) {}
 
   record(kind: HealthNotice["kind"], detail: string): void {
-    this.db.run(
-      "INSERT INTO health_notices (kind, detail, created_at) VALUES (:kind, :detail, :at)",
-      { kind, detail, at: this.clock.now().toISOString() },
-    );
+    this.db.run("INSERT INTO health_notices (kind, detail, created_at) VALUES (:kind, :detail, :at)", {
+      kind,
+      detail,
+      at: this.clock.now().toISOString(),
+    });
   }
 
   active(): HealthNotice[] {

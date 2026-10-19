@@ -1,14 +1,16 @@
 import { type ReactElement, type ReactNode, useId, useState } from "react";
 import type { ApprovalDecisionDto } from "../../../shared/schemas/events.js";
+import { isJiraActionKind } from "../../../shared/schemas/jira-actions.js";
 import { errorText } from "../../shared/api/http.js";
-import { useDecideApproval } from "../../shared/api/queries.js";
+import { useDecideApproval, useSendJiraAgain } from "../../shared/api/queries.js";
 import type { Tone } from "../../shared/lib/status.js";
 import { Button } from "../../shared/ui/Button.js";
 import { CodeBlock } from "../../shared/ui/CodeBlock.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { Pill } from "../../shared/ui/Pill.js";
 import { InlineNote } from "../../shared/ui/InlineNote.js";
-import { toolLabel, toolTarget } from "../runs/conversation.js";
+import { type ApprovalKindDto, toolLabel, toolTarget } from "../runs/conversation.js";
+import { JIRA_PAYLOAD, JIRA_TITLE } from "./JiraPayload.js";
 
 export type ApprovalState = ApprovalDecisionDto | "pending";
 
@@ -19,25 +21,94 @@ const DECISION: Readonly<Record<ApprovalState, { readonly label: string; readonl
   expired: { label: "Expired", tone: "neutral" },
 };
 
+/** An approved Jira update's send (PLAN §9.3). */
+export interface JiraSendState {
+  readonly state: "sending" | "sent" | "failed";
+  /** The failure's reason, or a note such as "Already In Review". */
+  readonly detail: string | null;
+}
+
+const JIRA_SEND: Readonly<Record<JiraSendState["state"], { readonly label: string; readonly tone: Tone }>> = {
+  sending: { label: "Sending", tone: "warn" },
+  sent: { label: "Sent to Jira", tone: "ok" },
+  failed: { label: "Not sent", tone: "err" },
+};
+
 export interface ApprovalCardProps {
   readonly approvalId: string;
+  readonly kind: ApprovalKindDto;
   readonly toolName: string;
   readonly input: Readonly<Record<string, unknown>>;
   readonly reason: string;
   readonly state: ApprovalState;
   readonly note: string | null;
+  /** Jira drafts only, once approved. */
+  readonly jira?: JiraSendState | null;
   /** Context line (run, repo, agent). */
   readonly context?: ReactNode;
 }
 
-/** The exact action an agent wants to take, with Approve / Deny. Nothing runs until you decide. */
+const Title = ({
+  kind,
+  toolName,
+  input,
+}: Pick<ApprovalCardProps, "kind" | "toolName" | "input">): ReactElement =>
+  isJiraActionKind(kind) ? (
+    <>{JIRA_TITLE[kind]}</>
+  ) : (
+    <>
+      {toolLabel(toolName)} <span className="muted mono">{toolTarget(toolName, input).slice(0, 80)}</span>
+    </>
+  );
+
+const Payload = ({ kind, input }: Pick<ApprovalCardProps, "kind" | "input">): ReactElement => {
+  if (!isJiraActionKind(kind)) return <CodeBlock code={JSON.stringify(input, null, 2)} label="Exact input" />;
+  const View = JIRA_PAYLOAD[kind];
+  return <View input={input} />;
+};
+
+/** A failed Jira update says why, with Send again: the only way it is ever sent again. */
+const JiraSend = ({
+  approvalId,
+  jira,
+}: {
+  readonly approvalId: string;
+  readonly jira: JiraSendState;
+}): ReactElement => {
+  const sendAgain = useSendJiraAgain();
+  return (
+    <div className="stack">
+      {jira.detail ? (
+        <p className={jira.state === "failed" ? "field-error" : "muted"}>{jira.detail}</p>
+      ) : null}
+      {jira.state === "failed" ? (
+        <div className="row">
+          <Button
+            icon="refresh-cw"
+            busy={sendAgain.isPending}
+            onClick={() => {
+              sendAgain.mutate(approvalId);
+            }}
+          >
+            Send again
+          </Button>
+          <InlineNote note={sendAgain.error ? { tone: "err", text: errorText(sendAgain.error) } : null} />
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+/** The exact action an agent wants to take (or a Jira update drafted for you), with Approve / Deny. */
 export const ApprovalCard = ({
   approvalId,
+  kind,
   toolName,
   input,
   reason,
   state,
   note,
+  jira = null,
   context,
 }: ApprovalCardProps): ReactElement => {
   const decide = useDecideApproval();
@@ -46,20 +117,20 @@ export const ApprovalCard = ({
   const noteId = useId();
   const submit = (approve: boolean): void => {
     const trimmed = denyNote.trim();
-    decide.mutate(
-      { id: approvalId, decision: trimmed ? { approve, note: trimmed } : { approve } },
-      {
-        // Success shows in the card itself: its pill turns Approved / Denied from the live event.
-      },
-    );
+    // Success shows in the card itself: its pill turns Approved / Denied (or Sent) from the live event.
+    decide.mutate({ id: approvalId, decision: trimmed ? { approve, note: trimmed } : { approve } });
   };
-  const meta = DECISION[state];
+  const meta = state === "approved" && jira ? JIRA_SEND[jira.state] : DECISION[state];
+  const forJira = isJiraActionKind(kind);
   return (
-    <article className="card approval-card" aria-label={`Approval for ${toolLabel(toolName)}`}>
+    <article
+      className="card approval-card"
+      aria-label={`Approval for ${forJira ? JIRA_TITLE[kind] : toolLabel(toolName)}`}
+    >
       <header className="row">
         <Icon name="hand" className="approval-icon" />
         <h2 className="grow">
-          {toolLabel(toolName)} <span className="muted mono">{toolTarget(toolName, input).slice(0, 80)}</span>
+          <Title kind={kind} toolName={toolName} input={input} />
         </h2>
         <Pill tone={meta.tone} dot>
           {meta.label}
@@ -67,20 +138,21 @@ export const ApprovalCard = ({
       </header>
       {context ? <div className="muted approval-context">{context}</div> : null}
       <p className="approval-reason">{reason}</p>
-      <CodeBlock code={JSON.stringify(input, null, 2)} label="Exact input" />
+      <Payload kind={kind} input={input} />
       {note ? <p className="muted">Note: {note}</p> : null}
+      {state === "approved" && jira ? <JiraSend approvalId={approvalId} jira={jira} /> : null}
       {state === "pending" ? (
         <div className="stack">
           {denying ? (
             <div className="field">
               <label className="field-label" htmlFor={noteId}>
-                Why deny? The agent sees this.
+                {forJira ? "Why deny? Kept with the draft." : "Why deny? The agent sees this."}
               </label>
               <input
                 id={noteId}
                 className="input"
                 value={denyNote}
-                placeholder="e.g. don't touch the shared database"
+                placeholder={forJira ? "e.g. not ready for review" : "e.g. don't touch the shared database"}
                 onChange={(event) => {
                   setDenyNote(event.target.value);
                 }}
@@ -96,7 +168,7 @@ export const ApprovalCard = ({
                 submit(true);
               }}
             >
-              Approve
+              {forJira ? "Approve and send" : "Approve"}
             </Button>
             {denying ? (
               <Button

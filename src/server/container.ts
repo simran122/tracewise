@@ -60,6 +60,14 @@ import { JIRA_OAUTH_CALLBACK_PATH, KeychainOAuthProvider } from "./integrations/
 import { AtlassianMcpClient, type AtlassianTools } from "./integrations/atlassian-mcp-client.js";
 import { AtlassianConnection } from "./integrations/atlassian-connection.js";
 import { McpJiraGateway } from "./integrations/mcp-jira-gateway.js";
+import { AtlassianMcpSession } from "./integrations/atlassian-mcp-session.js";
+import { AtlassianJiraWriter, type JiraWriteTools } from "./integrations/jira-writer.js";
+import { JiraDrafts } from "./jira-actions/jira-drafts.js";
+import { JiraDraftObserver } from "./jira-actions/jira-draft-observer.js";
+import { JiraActionExecutor } from "./jira-actions/jira-action-executor.js";
+import { SqliteJiraActionStore } from "./persistence/jira-action-store.js";
+import { JiraCommentRenderer } from "./reporting/jira-comment-renderer.js";
+import type { RcaReport } from "../shared/schemas/rca.js";
 import { ProjectCredentialService } from "./application/project-credentials.js";
 import { BitbucketCredentialService } from "./integrations/bitbucket-credential.js";
 import { toCliJsonSchema } from "./claude/json-schema.js";
@@ -98,7 +106,7 @@ import { GitRepoChanges } from "./fix/repo-changes.js";
 import { type SandboxGate, noSandboxQuestion } from "./orchestrator/sandbox-gate.js";
 import { ReadOnlyInvestigationPolicy, type SessionPolicy } from "./orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "./orchestrator/structured-session.js";
-import { ApprovalBroker } from "./permissions/approval-broker.js";
+import { ApprovalBroker, ApprovalDecisions } from "./permissions/approval-broker.js";
 import { PermissionGate } from "./permissions/permission-gate.js";
 import { PermissionSessionRegistry } from "./permissions/permission-sessions.js";
 import { Database } from "./persistence/database.js";
@@ -137,6 +145,8 @@ export interface ContainerOptions {
     readonly fetch?: FetchLike;
     readonly opener?: UrlOpener;
     readonly tools?: AtlassianTools;
+    /** The approve-only Jira write path (PLAN §9.3). */
+    readonly writer?: JiraWriteTools;
   };
 }
 
@@ -435,6 +445,22 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   events.subscribe(runs);
   // After RunManager: it saves the run's RCA on the same event, and the indexer reads it from there.
   events.subscribe(new FixMemoryIndexer(memory, logger));
+  // Approve-only Jira writes (PLAN §9.3): drafts for Jira-triggered runs, after RunManager has saved the run.
+  const jiraActions = new SqliteJiraActionStore(database, approvalStore, clock);
+  const jiraDrafts = new JiraDrafts(jiraActions, events, ids, clock);
+  const jiraComments = new JiraCommentRenderer();
+  const renderJiraComment = (report: RcaReport): string => jiraComments.render(report);
+  events.subscribe(
+    new JiraDraftObserver({
+      drafts: jiraDrafts,
+      runs: runStore,
+      renderComment: renderJiraComment,
+    }),
+  );
+  const cutOffJira = jiraActions.failInterrupted(
+    "Tracewise stopped while sending. Check the ticket, then Send again if it's missing.",
+  );
+  if (cutOffJira > 0) logger.warn("Marked interrupted Jira updates as failed", { count: cutOffJira });
 
   const interrupted = runStore.failInterrupted("The app stopped while this run was in progress.");
   if (interrupted > 0) logger.warn("Marked interrupted runs as failed", { count: interrupted });
@@ -467,9 +493,14 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     { redirectUrl: `${config.dashboardOrigin}${JIRA_OAUTH_CALLBACK_PATH}` },
     clock,
   );
-  const atlassianTools =
-    options.atlassian?.tools ??
-    new AtlassianMcpClient({ serverUrl: atlassianServer, provider: atlassianProvider, fetch: options.atlassian?.fetch });
+  // One session for reads and the write path (one refresh at a time); each wrapper keeps its own allowlist.
+  const atlassianSession = new AtlassianMcpSession({
+    serverUrl: atlassianServer,
+    provider: atlassianProvider,
+    fetch: options.atlassian?.fetch,
+  });
+  const atlassianTools = options.atlassian?.tools ?? new AtlassianMcpClient(atlassianSession);
+  const jiraWriter = options.atlassian?.writer ?? new AtlassianJiraWriter(atlassianSession);
   const atlassian = new AtlassianConnection({
     provider: atlassianProvider,
     tools: atlassianTools,
@@ -483,14 +514,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const sshKeys = new SshKeyService(database, secrets, clock, config.sshDir);
   const apiDocs = new ApiDocsStore(database, clock);
   const dataSourceStore = new DataSourceStore(database);
-  const dataSources = new DataSourceService(
-    dataSourceStore,
-    secrets,
-    projects,
-    clock,
-    sshKeys,
-    apiDocs,
-  );
+  const dataSources = new DataSourceService(dataSourceStore, secrets, projects, clock, sshKeys, apiDocs);
   const kms = new KmsService(secrets, dataSourceStore, database, clock);
   const bitbucketCredentials = new BitbucketCredentialService(secrets);
   const projectCredentials = new ProjectCredentialService(database, secrets, clock);
@@ -527,12 +551,17 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     fixApprovals,
     audit,
   );
+  const directJira = new McpJiraGateway(atlassianTools);
   const facade = new DebugAgentFacade({
     commands,
     runs,
     runStore,
     projects,
-    approvals,
+    approvals: new ApprovalDecisions(approvalStore, {
+      tool: approvals,
+      jiraComment: jiraDrafts,
+      jiraTransition: jiraDrafts,
+    }),
     approvalStore,
     events: eventLog,
     gate: new PermissionGate(approvals, { catalog: dataTools, approvals: fixApprovals }),
@@ -549,12 +578,24 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       logger,
     ),
     markdown: new MarkdownRcaRenderer(),
-    jira: new ConnectionAwareJiraGateway(
-      new McpJiraGateway(atlassianTools),
-      new ClaudeJiraGateway(jiraSession, claude),
-      () => atlassian.isConnected(),
+    jira: new ConnectionAwareJiraGateway(directJira, new ClaudeJiraGateway(jiraSession, claude), () =>
+      atlassian.isConnected(),
     ),
     atlassian,
+    jiraWrites: {
+      drafts: jiraDrafts,
+      executor: new JiraActionExecutor({
+        records: jiraActions,
+        connection: atlassian,
+        jira: directJira,
+        site: () => atlassianTools.site(),
+        writer: jiraWriter,
+        events,
+        clock,
+      }),
+      direct: directJira,
+      renderComment: renderJiraComment,
+    },
     bitbucketCredentials,
     projectCredentials,
     leadSessions,
@@ -608,5 +649,17 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     logger,
     webRoot: options.webRoot ?? fileURLToPath(new URL("../../dist/web", import.meta.url)),
   });
-  return { config, logger, http, facade, runs, database, skills, claude, leadSessions, jiraSession, crashSentinel };
+  return {
+    config,
+    logger,
+    http,
+    facade,
+    runs,
+    database,
+    skills,
+    claude,
+    leadSessions,
+    jiraSession,
+    crashSentinel,
+  };
 };

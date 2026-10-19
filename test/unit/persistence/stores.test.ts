@@ -82,6 +82,30 @@ describe("migration 3: app URLs belong to the project", () => {
   });
 });
 
+describe("migration 24: the Jira status map is no longer a setting", () => {
+  it("drops it from saved settings, so they still load", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "dbg-mig-")), "runs.db");
+    const first = new Database(path);
+    first.run("INSERT INTO settings (key, value_json) VALUES ('app', :json)", {
+      json: JSON.stringify({
+        defaultModel: "sonnet",
+        defaultMode: "manual",
+        sandboxByDefault: true,
+        timeZone: "UTC",
+        jiraStatusMap: { runStarted: "In Progress", runSucceeded: null },
+      }),
+    });
+    first.run("DELETE FROM schema_migrations WHERE version = 24");
+    first.close();
+
+    const migrated = new Database(path);
+    const settings = new SettingsStore(migrated, {} as AppSettings).get();
+    expect(settings).toMatchObject({ defaultModel: "sonnet", timeZone: "UTC" });
+    expect(settings).not.toHaveProperty("jiraStatusMap");
+    migrated.close();
+  });
+});
+
 describe("ProjectStore", () => {
   it("saves, lists and loads projects", () => {
     const { db, clock } = setup();

@@ -37,6 +37,9 @@ const participantSchema = z.strictObject({
   repoId: z.string().nullable(),
 });
 
+/** What an approval is for: a tool call, or a Jira write drafted for you (PLAN §9.3). */
+export const APPROVAL_KINDS = ["tool", "jiraComment", "jiraTransition"] as const;
+
 export const approvalDecisionSchema = z.enum(["approved", "denied", "expired"]);
 
 /** How one of the Lead's answers to you ended: "interrupted" when the app stopped while it was answering. */
@@ -133,6 +136,8 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     reason: z.string(),
     /** Missing on events stored before it was recorded (2026-10-17); null when the CLI gave none. */
     toolUseId: z.string().nullable().optional(),
+    /** A tool call or a Jira draft (PLAN §9.3). Missing on events stored before Jira drafts: a tool call. */
+    kind: z.enum(APPROVAL_KINDS).optional(),
   }),
   z.strictObject({
     ...base,
@@ -156,6 +161,15 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     preselected: z.boolean(),
     recommended: z.boolean(),
     reason: z.string(),
+  }),
+  /** An approved Jira action was sent, or failed with why (Send again on the approval). */
+  z.strictObject({
+    ...base,
+    type: z.literal("jiraActionFinished"),
+    approvalId: z.string(),
+    issueKey: z.string(),
+    outcome: z.enum(["sent", "failed"]),
+    detail: z.string().nullable(),
   }),
   z.strictObject({
     ...base,

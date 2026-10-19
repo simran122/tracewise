@@ -21,6 +21,28 @@ export interface ApprovalStore {
   list(filter: { status?: ApprovalSnapshot["status"]; runId?: string }): ApprovalDto[];
 }
 
+/** Records your decision on one approval. */
+export interface ApprovalDecider {
+  decide(approvalId: string, approve: boolean, via: DecisionChannel, note: string | null): ApprovalSnapshot;
+}
+
+/**
+ * Decisions go to whoever holds that kind of approval: tool calls wait in the broker, Jira drafts in the store
+ * (PLAN §9.3). One endpoint and one command for both.
+ */
+export class ApprovalDecisions implements ApprovalDecider {
+  constructor(
+    private readonly lookup: { get(id: string): Pick<ApprovalDto, "kind"> | null },
+    private readonly deciders: Readonly<Record<ApprovalKind, ApprovalDecider>>,
+  ) {}
+
+  decide(approvalId: string, approve: boolean, via: DecisionChannel, note: string | null): ApprovalSnapshot {
+    const known = this.lookup.get(approvalId);
+    if (!known) throw new NotFoundError(`No approval ${approvalId}`);
+    return this.deciders[known.kind].decide(approvalId, approve, via, note);
+  }
+}
+
 export interface ApprovalRequestInput {
   readonly runId: string;
   readonly kind: ApprovalKind;
@@ -49,7 +71,7 @@ interface Pending {
  * Holds approvals until the user decides (dashboard or Slack; first decision wins).
  * Unanswered approvals expire after `timeoutMs`; stopping a run expires all of its pending approvals.
  */
-export class ApprovalBroker {
+export class ApprovalBroker implements ApprovalDecider {
   private readonly pending = new Map<string, Pending>();
 
   constructor(
@@ -77,13 +99,23 @@ export class ApprovalBroker {
    * (decided via "auto"). It is never pending, so the run doesn't pause for it.
    */
   approveAutomatically(input: ApprovalRequestInput): Resolution {
+    // Jira writes are never approved automatically, in any mode (PLAN §9.3, §9.6).
+    if (input.kind !== "tool") throw new ValidationError("Only tool calls can be approved automatically.");
     const approval = this.create(input);
     const note = "Approved automatically (Auto mode).";
     this.publishRequested(approval, input);
     approval.decide("approved", "auto", note, this.clock.now());
     this.store.save(approval.snapshot());
     this.events.publish(
-      new ApprovalResolved(input.runId, this.clock.now(), input.source, approval.id, "approved", note, "auto"),
+      new ApprovalResolved(
+        input.runId,
+        this.clock.now(),
+        input.source,
+        approval.id,
+        "approved",
+        note,
+        "auto",
+      ),
     );
     return { approvalId: approval.id, outcome: "approved", note, via: "auto" };
   }
@@ -133,6 +165,7 @@ export class ApprovalBroker {
         input.input,
         input.reason,
         input.toolUseId,
+        input.kind,
       ),
     );
   }

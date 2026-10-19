@@ -15,6 +15,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { EmptyState, Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
 import { InlineMarkdown } from "../../shared/ui/Markdown.js";
+import { DraftToJira } from "./DraftToJira.js";
 
 const Section = ({
   title,
@@ -179,6 +180,7 @@ const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail
         <Pill>fix {rca.fix.status}</Pill>
         <span className="doc-actions">
           <CopyMarkdown runId={run.id} />
+          <DraftToJira run={run} />
           {canFix(run) ? <FixIt run={run} /> : null}
         </span>
       </div>

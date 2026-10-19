@@ -20,7 +20,7 @@ Read this block first in a new session; the detailed history follows under "Prog
 OpenSSH / k3s containers, bundle budget) and `npm run e2e` (Playwright tests, fake Claude CLI). The app runs as a
 launchd service at http://localhost:4317: `npm run service:install` once builds it and starts it at every login (it
 restarts if it crashes); `npm run service:restart` after every change; logs in `~/.debug-agent/logs/server.log`.
-Database at migration **21**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
+Database at migration **23**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
 
 **Shipped 2026-10-19 (not folded into the phases below):**
 - **KMS credential access** for agents: a per-environment master key in the Keychain; `kms_verify` (checks a ciphertext decrypts, returns length/shape only), `kms_allow_host` (you approve a host once, per project), and `kms_fetch` (decrypts and GETs a DSP API server-side — the agent never sees the token, hosts must be approved). Generic to any project/DSP.
@@ -42,9 +42,10 @@ Database at migration **21**. Your only real project is **Parallel** (plus the b
 | P4c Run modes (Manual / Auto) + model effort | ✅ done |
 | Browser: any site on request (asks in Manual), Lead chat gets Chrome | ✅ done (§9.2 rule 3) |
 | **P4d Claude integration** | 🟡 **in progress** — steps 2 and 3 done, fast chat and the UX-test fixes done; only step 1's remaining real runs with you on Parallel are left |
-| P5 Jira | 🟡 in progress — Jira **read path done**: `JiraGateway` (bugs only), **My work** page + start-from-ticket (`jiraPrepareRun`, ownership via accountId). **Direct Jira login built (2026-10-19, needs your one consent click):** Settings → **Jira** → Connect gives Tracewise its own read-only Atlassian OAuth login; reads then go straight to Atlassian's MCP server from Node, no model (`McpJiraGateway`, ~0.5 s per read, spike #15); without it the warm Claude proxy (`ClaudeJiraGateway`, cold ~15s / warm ~2.8s) is the fallback. Next: drafts→approve→`JiraActionExecutor` (writes). **Bitbucket Pipelines dropped** (user doesn't use Bitbucket Pipelines, 2026-10-19). The Bitbucket connection is kept (access token in Keychain + Settings → Bitbucket panel + project `bitbucketWorkspace` / repo `bitbucketRepo` fields) for a future hosted Tracewise, where runs get their code from Bitbucket (§10 Bitbucket); not built now. Left: Jira writes; agent use of per-env credentials |
+| P5 Jira | 🟡 in progress — Jira **read path done**: `JiraGateway` (bugs only), **My work** page + start-from-ticket (`jiraPrepareRun`, ownership via accountId). **Direct Jira login built (2026-10-19, needs your one consent click):** Settings → **Jira** → Connect gives Tracewise its own read-only Atlassian OAuth login; reads then go straight to Atlassian's MCP server from Node, no model (`McpJiraGateway`, ~0.5 s per read, spike #15); without it the warm Claude proxy (`ClaudeJiraGateway`, cold ~15s / warm ~2.8s) is the fallback. **Approve-only Jira writes built (2026-10-20, §9.3):** a run started from a ticket drafts "In Progress" at start, "In Review" on success (fixed statuses, not a setting) and the RCA as a comment; "Draft to Jira" on any RCA tab; each draft waits in Approvals with its exact payload; Approve sends it through Tracewise's own Atlassian login (direct MCP, no model), failures show why with **Send again**. Needs your Reconnect in Settings → Jira to grant `write:jira` (the login is "Read only" until then); the first real approval is yours. **Bitbucket Pipelines dropped** (user doesn't use Bitbucket Pipelines, 2026-10-19). The Bitbucket connection is kept (access token in Keychain + Settings → Bitbucket panel + project `bitbucketWorkspace` / repo `bitbucketRepo` fields) for a future hosted Tracewise, where runs get their code from Bitbucket (§10 Bitbucket); not built now. Left: agent use of per-env credentials; editing a comment draft before approving (follow-up) |
 | P6 Slack | ⬜ not started |
 | P7 Ops + hardening | ⬜ not started |
+| P9–P13 Post-P7 backlog | ⬜ approved 2026-10-20, queued after P7 (§18a): P9 investigation depth → P10 proactive → P11 learning → P12 workflow → P13 Tauri, then hosted/team; P8 Docker dropped; no Confluence |
 
 **Next step: P4d Claude integration.** Everything Claude does in Tracewise uses **your Claude subscription** through the
 Claude Code CLI (`claude -p`, logged in with claude.ai) — **never the Anthropic API**: no API key, no Anthropic SDK calls,
@@ -222,6 +223,7 @@ for P6) so the Jira/Bitbucket tool names can be recorded.
 > - SSH key and password both supported; `root` allowed, `dbg-logs` user recommended
 > - ~36 working days
 > - Time zone = your Mac's zone
+> - **Jira writes: direct MCP executor, no model** (2026-10-20; replaces "one isolated `claude -p` allowed exactly one write tool"). The approved payload goes to Atlassian's MCP server from Node through Tracewise's own login, so what is written is deterministically the exact payload you approved: no LLM in the write path to paraphrase, retry or pick another tool, ~1 s instead of a Claude session, and no subscription use. Kept from the old design: one approved payload, a write-only allowlist, nothing without your Approve. Rejected: **`claude -p` with one write tool** (a model could still alter the body or call it twice; slow), **writing through the read client** (its allowlist must stay read-only), **a queue that sends on reconnect** (would send without a fresh click).
 > - **Jira reads: Tracewise's own Atlassian login, direct MCP, no model** (your go-ahead, 2026-10-19). Tracewise registers itself with Atlassian's MCP OAuth server (dynamic client registration, public client, PKCE S256) and asks for read and search scopes (every `read:*` / `search:*` Atlassian's MCP server publishes, plus `read:me read:account email offline_access`; never `delete:` / `manage:`; Jira write only, since 2026-10-20, see the update below). The Jira-only set is shown on consent but Atlassian rejects Accept with `invalid_request` (2026-10-20). A login must grant `read:jira:agent-interface search:jira:agent-interface read:me offline_access` and nothing unrequested; a stored client registered for other scopes is registered again; you consent once in the browser; tokens live in the Keychain (chunked: `security -i` takes one ~4 KB line, the tokens are ~9 KB). Reads call `searchJiraIssuesUsingJql` / `getJiraIssue` / `atlassianUserInfo` / `getAccessibleAtlassianResources` directly and are parsed with zod (~0.5 s instead of 3–15 s, and no 5-minute hangs). A hard allowlist of those four tools refuses anything else before a request. Why: every read was a Claude turn through the warm proxy. **Update (your call, 2026-10-20): the token also carries Jira write** (`write:jira:agent-interface`, from the server's `scopes_supported`), for the approved Jira actions of §9.3; never `delete:` / `manage:` or another product's `write:`. It's optional: a grant without it still reads, and `GET /api/jira/connection` says `jiraWrite: false` (Settings shows "Read only"); anything unrequested is still refused and the tokens dropped. Adding it changed the registration scope stamp, so the stored client is registered again and you **Reconnect** once to get it. The guard is unchanged: the four-tool read allowlist, plus writes only through `JiraActionExecutor` after your Approve; no auto-approve exists. Rejected: **the Claude proxy as the only path** (slow, spends your subscription, model copies the accountId), **borrowing Claude Code's own Atlassian token** (not ours; refreshing it would break Claude Code's login; reads its Keychain item), **an Atlassian 3LO app** (needs a developer-console app with a client secret, which a local or open-source app can't keep), **an API token** (you'd have to paste a secret, it has your full write rights, and orgs often block them).
 
 ## 1. Context
@@ -251,7 +253,7 @@ Everything runs on your **Claude Code subscription** (headless CLI, no API key).
 | G4 | Live visibility | Every message, tool call, specialist hand-off, and approval is streamed to the dashboard live |
 | G5 | Safety by construction | Production = read-only everywhere; MongoDB + PostgreSQL read-only everywhere; Coroot read-only by design; the browser is limited to the project's URLs; no edit or shell command outside the read-only allowlist without approval |
 | G5b | Secrets never visible to agents | Passwords and connection strings never appear in prompts, CLI args, env vars, config files, tool results, logs, SQLite, SSE, Slack, or Jira, and the API never returns them; verified by a leak test that searches all of those for planted secret values |
-| G6 | Only your work, only with your permission | Jira: only tickets assigned to you, and **zero Jira writes without your explicit Approve**; Slack: only your user ID |
+| G6 | Only your work, only with your permission | Jira: only tickets assigned to you, and **zero Jira writes without your explicit Approve**; Slack: commands only from your user ID; an RCA goes to someone else only to a recipient you allowlisted, after your Approve of the exact message |
 | G7 | Routing quality | Triage picks the right specialist on ≥ 7/8 fixture bugs |
 | G8 | Bounded usage | Turn cap + wall-clock timeout per run; subscription rate-limit status visible; **when the limit is hit, runs pause and resume automatically at reset** |
 | G9 | History & memory | Runs, events, approvals, RCAs, and audit persist in SQLite; follow-ups resume the same session; **past RCAs are searchable and the top matches are shown to triage** |
@@ -405,13 +407,13 @@ It must feel as polished as the best developer tools: dense but calm, keyboard-f
 
 | Pattern | Component | Why here |
 |---------|-----------|----------|
-| **Observer** (health) | `IntegrationHealthMonitor` publishes `IntegrationStatusChanged` → status bar (SSE), `SlackNotifier`, `RunQueue` (pause/resume), `JiraActionQueue` | Logouts are handled in one place |
+| **Observer** (health) | `IntegrationHealthMonitor` publishes `IntegrationStatusChanged` → status bar (SSE), `SlackNotifier`, `RunQueue` (pause/resume); approved Jira writes that fail while logged out wait for your **Send again** (no queue) | Logouts are handled in one place |
 | **Observer** | `EventBus<RunEvent>` → `SseBroadcaster`, `RunEventStore`, `SlackNotifier`, `JiraDraftObserver`, **`FixMemoryIndexer`** (indexes each finished RCA), **`UsageLimitWatcher`** (pauses runs on `rate_limit_event` rejection) | New reactions to events without touching the runner |
 | **Strategy** | `PermissionModeStrategy` (Manual / Auto, §9.6); `WorkspaceStrategy` (InPlace / GitWorktree); **`LogReadStrategy`** registry → `DockerLogStrategy`, `Pm2LogStrategy`, `JournalLogStrategy`, `FileLogStrategy` | Selected per run or per log target, with no scattered conditionals |
 | **Command** | `StartRunCommand`, `ChooseSandboxCommand`, `SendChatMessageCommand`, `DecideApprovalCommand`, `StopRunCommand`, `RegenerateRcaCommand`, `ExecuteJiraActionCommand`, `SaveProjectCommand`, executed by `CommandBus` (audited); chat slash-commands are parsed into these same commands | Dashboard and Slack issue identical commands; every action is audited |
 | **State** | `RunState`: `Queued` → **`AwaitingSandboxChoice`** → `Triage` → `RepoInvestigation` → `RcaSynthesis` → `RcaReady` → (on "fix it") **`Fixing`** → **`Verifying`** → `Succeeded`; side states `AwaitingApproval`, **`AwaitingUserReply`** (chat), **`PausedForUsageLimit`**, `Failed`, `Stopped`, `TimedOut` | The RCA phases and pause/resume become explicit; illegal transitions impossible |
 | **Chain of Responsibility** | Permission chain (§9.2); HTTP guard chain `TokenGuard → OriginGuard → SchemaGuard`; Slack guard chain `UserIdGuard → DmOnlyGuard` | Each rule is a small, testable class |
-| **Visitor** | `RunEventVisitor<T>` → `TimelineDtoVisitor`, `MarkdownReportVisitor`, `SlackBlocksVisitor`, `JiraAdfVisitor`; `RcaSectionVisitor<T>` renders the RCA to Markdown / Slack summary / Jira ADF | One model, many renderings, no type-switches |
+| **Visitor** | `RunEventVisitor<T>` → `TimelineDtoVisitor`, `MarkdownReportVisitor`, `SlackBlocksVisitor`; `RcaBlockVisitor<T>` renders the RCA to Markdown (`MarkdownRcaRenderer`) / a Jira comment (`JiraCommentRenderer`, Markdown: Atlassian's v2 MCP takes no ADF) / Slack summary | One model, many renderings, no type-switches |
 
 ## 7. Domain model
 
@@ -709,7 +711,14 @@ Defence in depth: rules 1–3 are also expressed as `--disallowedTools` so the C
 
 ### 9.3 Jira hard rule
 
-Agents only ever have **read** Jira tools. Writes are drafted as `Approval(kind=jiraComment|jiraTransition)` with the exact payload shown to you. Only after **Approve** does `JiraActionExecutor` run one isolated `claude -p` allowed exactly one write tool with exactly that payload. Deny / timeout → nothing written. **No auto-approve setting exists.** Tracewise's own Atlassian token carries `write:jira:agent-interface` (your call, 2026-10-20) so the executor can use it later; that is not the guard. The read gateway (`AtlassianMcpClient`) stays a four-tool read allowlist that refuses Jira write tools before any request, and writes only ever go through the approval executor.
+Agents only ever have **read** Jira tools (the chain's `JiraWriteBlockHandler` denies any other Atlassian tool). **No auto-approve exists:** Auto run mode never applies (`ApprovalBroker.approveAutomatically` refuses non-tool kinds; `JiraDrafts.decide` refuses `auto`), and no setting enables it.
+
+- **Drafts** are `Approval(kind=jiraComment|jiraTransition)` rows whose `input` is exactly what is sent: `{issueKey, body}` (Markdown) or `{issueKey, toStatus}`. `JiraDrafts` keeps them in the store, not the broker: they never pause a run, never time out, survive restarts, and a newer draft of the same kind for the same run + ticket replaces a pending older one (expired: "Replaced by a newer draft."). Decisions go through the same `DecideApprovalCommand` / endpoint (`ApprovalDecisions` routes by kind).
+- **Who drafts:** `JiraDraftObserver` on the run `EventBus`, for runs with `trigger_kind = 'jira'`: a move to *In Progress* at triage and to *In Review* on success (fixed: `JIRA_STATUS_ON_RUN_START` / `JIRA_STATUS_ON_RUN_SUCCESS` in `src/shared/constants.ts`, nothing to configure; a ticket whose workflow has no such transition fails that draft with the reason when sent), and the RCA comment (`JiraCommentRenderer`: Summary, Impact, Root cause, Contributing factors, Fix without diffs, Prevention, Open questions; no Evidence excerpts; ≤ 30,000 chars) on `rcaReady`; once per run per purpose. Manually: **Draft to Jira** on any RCA tab (`POST /api/runs/:id/jira-drafts`, `jira.draft`), ticket key asked for when the run wasn't started from one; the ticket must be assigned to you.
+- **Execution:** Approve runs `ExecuteJiraActionCommand` (`jira.execute`, audited) → `JiraActionExecutor`, which refuses unless the approval is an approved Jira draft, its payload's SHA-256 matches the one drafted, and a conditional `UPDATE jira_actions SET state='sending' … WHERE state=…` claims it (migration 23; one approval → at most one write per click, double clicks and races included). Right before writing it checks the login is connected and has Jira write, and re-checks the ticket is still assigned to you (`requireOwnTicket`, accountId compare). Then `AtlassianJiraWriter` — its own allowlist on the shared MCP session: `addOrEditJiraIssueComment` (Markdown, never `commentId`), `transitionJiraIssue` (`transitionId` only), and `executeRead` pinned to `listJiraIssueTransitions` — sends exactly that payload. Writes are never retried on a connection error. The read client (`AtlassianMcpClient`) keeps its four-tool read allowlist.
+- **Failure:** the action is marked failed with the reason ("Reconnect in Settings → Jira to allow writes.", "No 'In Review' transition from 'Done'", Atlassian's own error) and shown on the approval with **Send again** (`POST /api/approvals/:id/send`, audited, `sendAgain`). Nothing retries by itself; a send cut off by a restart is marked failed on startup.
+- **Timeline:** drafted = `approvalRequested` (with `kind`), decided = `approvalResolved`, sent/failed = `jiraActionFinished`. The chat shows a Jira card that doesn't mark the lane "waiting"; `/approve` in chat skips Jira drafts. Deny → nothing written.
+- Tracewise's own Atlassian token carries `write:jira:agent-interface` (your call, 2026-10-20); the token is not the guard, the approval is.
 
 ### 9.4 Other guards
 
@@ -851,11 +860,11 @@ Agents only see the run's environment's data sources, listed by name via `data_s
 - **P0 spike:** confirm `--chrome` works in `-p` mode and that browser permission prompts reach `--permission-prompt-tool`. **Fallback if not:** Playwright MCP (headless, isolated profile) for the same tools.
 
 ### Jira (Tracewise's own Atlassian login; your Atlassian MCP as fallback)
-- **Reads (2026-10-19):** with Settings → Jira connected, Tracewise is its own MCP client of `https://mcp.atlassian.com/v2/mcp` (streamable HTTP, `@modelcontextprotocol/sdk`), with its own OAuth 2.1 login: `KeychainOAuthProvider` (client registration, tokens, PKCE verifier in the Keychain; background reads refresh but never open a consent page), `AtlassianMcpClient` (one lazy session, reconnects once, refreshes a minute before expiry, 20 s timeout, read-tool allowlist), `McpJiraGateway` (zod over Jira's JSON; ADF/HTML bodies to plain text). `ConnectionAwareJiraGateway` picks it per read when the login exists and falls back to `ClaudeJiraGateway` otherwise, so connect/disconnect apply at once.
+- **Reads (2026-10-19):** with Settings → Jira connected, Tracewise is its own MCP client of `https://mcp.atlassian.com/v2/mcp` (streamable HTTP, `@modelcontextprotocol/sdk`), with its own OAuth 2.1 login: `KeychainOAuthProvider` (client registration, tokens, PKCE verifier in the Keychain; background reads refresh but never open a consent page), `AtlassianMcpSession` (one lazy session shared with the Jira writer, reconnects once for reads, refreshes a minute before expiry, 20 s timeout) under `AtlassianMcpClient` (read-tool allowlist), `McpJiraGateway` (zod over Jira's JSON; ADF/HTML bodies to plain text). `ConnectionAwareJiraGateway` picks it per read when the login exists and falls back to `ClaudeJiraGateway` otherwise, so connect/disconnect apply at once.
 - **Connect:** `POST /api/jira/connect` (signed-in session) opens the consent page in your browser (`UrlOpener`, macOS `open`); `GET /api/jira/oauth/callback` finishes it. The returning browser may not carry the dashboard cookie (`SameSite=Strict`, maybe another browser), so the callback is proven by a **single-use, 10-minute `state`** bound to the one pending flow, plus PKCE; it answers with a tiny page (no code, state or token). `GET /api/jira/connection` → `{ connected, jiraWrite, site?, accountEmail?, error? }` (`accountEmail` is usually absent: the v2 `atlassianUserInfo` answers only `accountId`); `DELETE` deletes every Keychain item. Changes push as the `jira` app event. Audited `jira.connect` / `jira.authorize` / `jira.disconnect`, never with a value. Narrowed or extra scopes are refused by name; Jira write is optional and recorded with the profile at grant time (a refresh answer may omit `scope`). Redirect URL and MCP URL come from config (`DEBUG_AGENT_ORIGIN`, `DEBUG_AGENT_ATLASSIAN_MCP_URL`); a native app swaps the opener/redirect (`tracewise://`) and the `SecretStore`.
 - **My tickets:** `assignee = currentUser() AND issuetype = Bug AND statusCategory != Done ORDER BY updated DESC` (one `myBugsJql` for both gateways; the project key is validated before it goes into JQL).
 - **Start from ticket:** the project is resolved from the ticket's Jira project key; ownership is re-checked by the proxy; the request includes summary, description, comments, and attachment names.
-- **Writes:** see §9.3. Default status mapping: run started → *In Progress*, run succeeded → *In Review* (editable).
+- **Writes:** see §9.3. Status moves are fixed: run started → *In Progress*, run succeeded → *In Review* (not a setting). The transition is looked up by target status name when sending; a missing one fails the draft with the reason ("No 'In Review' transition from 'Done'"), and a ticket already in that status needs no write. Tools on `/v2/mcp` (checked 2026-10-20): `addOrEditJiraIssueComment` (Markdown or HTML, no ADF), `transitionJiraIssue` (by transition id), transitions via `executeRead` `listJiraIssueTransitions` (`{data:{transitions:[{id, to:{name}}]}}`).
 
 ### Bitbucket
 - **Pipelines dropped** (user doesn't use Bitbucket Pipelines, 2026-10-19): no failed-pipelines list, no start-from-pipeline.
@@ -898,7 +907,7 @@ Logouts will happen (expired OAuth, password change, a new Mac). The app **detec
 
 | Logged out | Still works | Paused / degraded | When reconnected |
 |------------|-------------|-------------------|------------------|
-| **Atlassian** | Normal runs, RCA, logs, DBs, Chrome, Slack | My tickets + start-from-ticket show "Reconnect Atlassian"; Jira drafts stay pending; **already-approved Jira writes are queued and are NOT sent automatically** | You get "2 queued Jira updates — Send now?"; you confirm once more (Jira hard rule), then they're sent |
+| **Atlassian** | Normal runs, RCA, logs, DBs, Chrome, Slack | My tickets + start-from-ticket show "Reconnect Atlassian"; Jira drafts stay pending; **an approved Jira write fails with "Reconnect in Settings → Jira…" and is NOT sent automatically** | It waits under Approvals → "Jira updates not sent"; your **Send again** on each is the "send now?" confirmation (Jira hard rule) |
 | **Slack MCP** | Bot notifications, start by DM, approval buttons | "Slack thread as input" disabled | Re-enabled automatically |
 | **Claude subscription** | Dashboard, history, RCAs, settings | New runs queue as `Queued (Claude logged out)`; running runs pause | Queued runs start automatically |
 | **Coroot MCP** (if official) | Everything else | Logs fall back to server logs if configured; otherwise the RCA lists **"Evidence gaps: Coroot unavailable"** | Re-enabled automatically |
@@ -1062,7 +1071,7 @@ All agents share one debugging protocol (reproduce → evidence → trace to ori
 | `run_events` | run_id, seq, type, payload_json, created_at — PK (run_id, seq) |
 | `approvals` | id, run_id, kind, tool_name, payload_json, status, decided_via, reason, created_at, decided_at |
 | `audit_log` | id, at, actor, command, payload_json, outcome |
-| `settings` | key, value_json (time zone, retention days, PII defaults, model per agent, Slack user ID, Jira status map, run concurrency) |
+| `settings` | key, value_json (time zone, retention days, PII defaults, model per agent, Slack user ID, run concurrency) |
 
 **Retention:** a daily in-process job deletes `run_events` older than N days (default 30) and runs `VACUUM`. `runs`, `rca_reports`, `fix_memory`, and `audit_log` are kept.
 
@@ -1105,7 +1114,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 | POST | `/api/jira/connect` | Open Atlassian's consent page in your browser (202); the result arrives as the `jira` app event |
 | GET | `/api/jira/oauth/callback` | Atlassian's redirect back; no session needed, proven by the single-use `state` + PKCE; returns a small HTML page |
 | GET/PUT/DELETE | `/api/bitbucket` | Bitbucket token: connected or not / save / forget (never returned) |
-| GET/PUT | `/api/settings` | Defaults, Slack user ID, Jira status map, model overrides |
+| GET/PUT | `/api/settings` | Defaults, Slack user ID, model overrides |
 | GET | `/api/audit` | Audit log |
 | POST | `/internal/approvals` | Bridge only (per-run secret, not browser-reachable) |
 
@@ -1139,7 +1148,7 @@ Secrets live in Keychain under service `debug-agent`, account `<projectId>/<env>
 4. **Approvals inbox:** all pending items across runs (tool calls and Jira drafts, with the exact payload).
 5. **My work:** your Jira tickets per project, with **Debug this**.
 6. **History:** filter by project, environment, status, and trigger.
-7. **Settings:** defaults (incl. **default run mode** Manual/Auto and **model effort**), **time zone**, **retention days**, **PII defaults**, run concurrency, Slack setup + user ID, Jira status map, model per agent, **auto-start at login** toggle, preflight status.
+7. **Settings:** defaults (incl. **default run mode** Manual/Auto and **model effort**), **time zone**, **retention days**, **PII defaults**, run concurrency, Slack setup + user ID, Jira login, model per agent, **auto-start at login** toggle, preflight status.
 
 ## 15. Testing strategy
 
@@ -1225,6 +1234,353 @@ Sizing: S ≤ ½ day · M ≈ 1 day · L ≈ 2 days.
 - **E4+ Modes & effort (P4c):** 38v `RunMode` manual/auto + migration + `AutoStrategy` + remove investigate/auto-edits strategies (M) · 38w auto-approved chat card + audit actor `auto` + `/mode` command + mode pill + new-run field (M) · 38x Settings → model effort + `--effort` on every session + `runs.effort` (S)
 - **E7 Ops:** 45a IntegrationHealthMonitor + `McpListAdapter` + auth-status adapter + integration State (M) · 45b status chips + banner + Settings → Integrations (server choice, Reconnect) (M) · 45c reconnect commands + `--no-browser` fallback (S) · 45d queued Jira actions + "send now?" confirmation (S) · 46a launchd install/uninstall scripts + Settings toggle (S) · 46b UsageLimitWatcher + PausedForUsageLimit + auto-resume (M) · 46c retention job (S)
 - **E7 Hardening:** 43 fixture project ×8 bugs (M) · 44 fake-`claude` integration tests (M) · 45 failure modes (M) · 46 README + Slack manifest (S)
+
+## 18a. Post-P7 backlog
+
+Post-P7 backlog (approved 2026-10-20 by the user: agents build all of it, in order P9 → P13 after P7; P13 = Tauri Mac app, then hosted/team).
+
+**These rules apply to every item below:**
+- Generic only: project, environment, repo, service, request/job/entity ID, logs, DB, events, time window.
+- Claude only via the Claude Code CLI on your subscription; never the API.
+- Production is read-only.
+- Agents never see secrets (§9.5).
+- Jira and Slack writes happen only after your explicit **Approve** of the exact payload. No auto-approve exists, in Auto mode either.
+- Not planned: PRs, fix branches or commits, message queues, error trackers, Bitbucket Pipelines, Confluence (not used).
+
+| Phase | Days | Scope | Acceptance criteria | Gate |
+|-------|------|-------|---------------------|------|
+| ⬜ **P9 Investigation depth** | ~11 | Usage dashboard (10), "Why didn't it happen?" (4), Trace one ID (5), Reproduce first (7) | Missing-effect fixture: the stopping step is named; an ID timeline spans ≥ 2 log sources + 1 DB in your zone; a fix is only `applied` after the app sees fail → pass; usage per session matches the CLI's `result` | Review |
+| ⬜ **P10 Proactive watch** (needs P6 + P7) | ~9.5 | Investigate mode, alert-triggered runs (1), deploy regression watch (2), nightly health digest (3), incidents (8) | 50 alerts in 5 min start ≤ 1 run; a planted regression is flagged within 45 min with its suspect commits; one digest DM per watched environment per day; unattended runs never wait on an approval | Review + 1 week of real use |
+| ⬜ **P11 Learning loop** | ~3.5 | Recurring bugs (6), RCA feedback (9), fix → skill (14) | 3 similar RCAs show "Happened 3×"; 👍/👎 per specialist is visible; a skill draft only installs through the existing review | Review |
+| ⬜ **P12 Workflow (approval-gated)** (needs P5 writes + P6) | ~4 | Duplicate finder (11), RCA → new Jira bug (12), share an RCA with a Slack user (18), long Slack payloads (17 → P6 story 42) | Zero writes without Approve (tested per kind); the payload is checked by hash at send time; shared RCAs are masked | Security review |
+| ⬜ **P13 Platform (Tauri, then hosted/team)** | Mac ~6.5 · hosted ~9 | Tauri Mac app (15); hosted / team Tracewise (16) | Mac: a signed app starts at login with the Node helper and passes `npm run check`'s leak test. Hosted: cross-tenant leak test finds 0 | Your go-ahead first |
+
+### P9 Investigation depth
+
+**10. Usage dashboard** · M · deps: none (do it first: proactive runs spend your subscription unattended)
+- **Goal:** time and subscription usage per run, per agent and per day, taken from what the CLI reports.
+- **Builds on:** `resultMessageSchema` and `rateLimitEventSchema` (`stream-json-messages.ts`), `StreamJsonAdapter`, `repo_investigations`, `DataTable` + `Pagination`.
+- **New:**
+  - `resultMessageSchema` extended with `usage` (input, output, cache read, cache creation tokens), `modelUsage` and `duration_api_ms`.
+  - `SessionUsageRecorder`, an Observer that writes one `session_usage` row per session: run, agent, phase, model, tokens, turns, duration, and the 5-hour/7-day utilisation before and after.
+  - A **Usage** page in the rail.
+- **Accept:**
+  - Every finished session has one row.
+  - The totals equal the CLI's `result` numbers.
+  - A run's share of the 5-hour window is shown.
+  - `total_cost_usd` is never shown as money: it's API-price fiction on a subscription.
+- **Safety:** numbers only; no prompts or results are stored.
+
+**4. "Why didn't it happen?"** · L · deps: none
+- **Goal:** you give a cause, the expected effect and a window ("order 812 paid at 14:05, no email went out"); the agent shows the step where the chain stopped.
+- **Builds on:** `RunRequestBuilder`, `RunBrief`, `phase-prompts.ts`, the single-repo path + independent verify, logs/DB/Coroot tools, git archaeology protocol, Settings `timeZone` (G9b), `RcaSectionVisitor` renderers.
+- **New:**
+  - `RunRequest.expectation { cause, expectedEffect, ids[], window }` and a New run entry, "Something didn't happen".
+  - `effectChainSchema`: steps `{ name, repo:file:line, evidence[], status: happened | notFound | failed | notReached }` plus `stoppedAt`.
+  - An optional `chain` section in the RCA, and a `ChainBlock` for the RCA tab, Markdown and Slack.
+- **Accept:**
+  - On 3 fixture bugs (a dropped job, a swallowed error, a false condition), `stoppedAt` names the right step.
+  - Every `happened` step cites evidence.
+  - All times are in your zone.
+- **Safety:** an ordinary run, so the permission chain and PII masking are unchanged; read-only in production.
+
+**5. Trace one ID** · L · deps: none
+- **Goal:** any request, order, job, user or message ID, found across every log source, DB and event store in the environment, on one timeline.
+- **Builds on:**
+  - `coroot_query_logs` and `server_logs` (`contains` is passed as `grep -F`), plus `k8s_logs`
+  - DB read tools, `Redactor`, `PiiMasker`
+  - Settings `timeZone` (G9b)
+- **New:**
+  - `IdLogSweep`: server-side and without a model. It searches every log source of the environment in parallel, ±window, and returns `TimelineEntry[]` as absolute instants.
+  - An optional "Dig deeper" run in which agents add DB rows and events (`idTimelineSchema`).
+  - A **Trace** view: one column, a source chip per row.
+  - Lines without a parseable timestamp go under "untimed"; their time is never guessed.
+- **Accept:**
+  - The sweep returns in under 15 s on fixture logs.
+  - Entries from Coroot, Docker and a plain file merge in the right order.
+  - With dig-deeper on, matching rows from ≥ 1 DB appear.
+  - The ID is validated (≤ 200 characters, no control characters) before it goes into any command.
+- **Safety:** reads only, and the ID is quoted by `RemoteLogCommandBuilder`. In production the results are masked, but the ID itself stays visible.
+
+**7. Reproduce first** · L · deps: P4b M4 (`FixOrchestrator`)
+- **Goal:** before fixing, the agent writes a failing test that reproduces the bug. The fix counts as `applied` only when that test goes from failing to passing, and the app checks this itself.
+- **Builds on:** `FixOrchestrator` (resumes the repo session), `GitRepoChanges` (snapshot + diff), `fixReportSchema`, `merge-fixes.ts`.
+- **New:**
+  - A reproduce step before the fix prompt, returning `ReproductionReport { testFiles[], command }`.
+  - `TestCommandCatalog`, a registry per stack: `npx vitest run <file>`, `npm test -- <file>`, `pytest <file>`, `go test ./pkg -run <name>`, and others.
+  - `ReproductionVerifier`. The app runs the catalog command itself after the reproduce step (it must fail) and after the fix (it must pass). It also checks that the reproduce step's git diff touches only test files.
+  - A `reproduction` field on `FixReport` (`verified | notReproducible + reason | unverified`).
+- **Accept:**
+  - Fail → pass is required for `applied`; otherwise the outcome is `partial` with the reason.
+  - A reproduce step that edits non-test files is refused.
+  - "Not reproducible" needs a reason and is shown on the RCA.
+- **Safety:** the app runs only catalog commands with a validated file argument. Anything else goes through the permission chain as Bash. Local repo only, as today.
+
+### P10 Proactive watch
+
+**1. Alert-triggered runs** · L · deps: P6 (DM), P7 46b (pause on usage limit), story 55
+- **Goal:** a Coroot alert (error spike, SLO breach, latency) starts an investigate-only run and DMs you the RCA.
+- **Builds on:**
+  - `CorootConnector`'s server-side MCP session: `list_alerts`, `list_incidents`, `get_incident_details`
+  - `RunTrigger` (Factory Method), `RunManager`, the P6 `SlackNotifier` + `SlackBlocksVisitor`
+  - `UsageLimitWatcher`, `ClaudeAuthMonitor`
+- **New:**
+  - A **Watch alerts** switch per environment (off by default).
+  - `AlertWatcher`: polls every 2 min per watched environment with no model call; `watch_state` stores the last-seen alert keys.
+  - `ProactiveRunGate`, a Chain of Responsibility, stopping at the first match:
+    1. `WatchEnabledGuard`
+    2. `ClaudeReadyGuard`
+    3. `StormWindowGuard`: alerts within 10 min in one environment go into one run.
+    4. `DedupGuard`: same alert key while a run is open or within a 6 h cooldown joins that run or incident.
+    5. `RateLimitGuard`: default ≤ 3 runs per hour and ≤ 10 per day per project.
+    6. `UsageBudgetGuard`: 5-hour utilisation < 60% and not paused.
+    7. `BusyEnvironmentGuard`
+  - `AlertTrigger`; `TRIGGER_KINDS` gains `alert`.
+  - A skipped alert is recorded with its guard's reason, and the digest lists it.
+- **Accept:**
+  - A replay of 50 alerts in 5 min starts ≤ 1 run.
+  - A repeat within the cooldown starts 0.
+  - The RCA DM arrives ≤ 1 min after `rcaReady`.
+  - After the Mac wakes, alerts older than 30 min don't start runs.
+- **Safety:** `investigate` mode (story 55): every "ask" becomes deny, so nothing waits and nothing edits. No Chrome (no tabs open while you're away) and no sandbox question. You can take over with `/mode manual`. Production is read-only as always.
+
+**2. Deploy regression watch** · M · deps: story 55, story 57, P6
+- **Goal:** after a deploy, compare errors and latency before and after. If they got worse, start a run that names the suspect commits.
+- **Builds on:** `k8s_rollout_history`; Coroot `query_metrics` / `get_application_status` and `server_logs`, called server-side; `GitRepoChanges`; the git archaeology protocol; `ProactiveRunGate`.
+- **New:**
+  - Per repo × environment: `deploy { branch?, remote? }`.
+  - `DeployDetector` with two `DeploySource`s:
+    - `GitRefDeploySource`: `git ls-remote` every 5 min. A new head triggers `git fetch <remote> <branch>`, which only updates `refs/remotes/*` and never the working tree, branches or stash. The deploy time is when the new head is first seen plus a CI delay (default 10 min).
+    - `KubernetesRolloutDeploySource`: a new rollout revision, with its real time.
+  - `RegressionComparator`: 30 min before vs 30 min after. Flagged when errors are ≥ 2× and ≥ +20, or p95 latency is ≥ 1.3× (configurable). Uses Coroot when it exists; otherwise counts log lines matching `error|exception|fatal`.
+  - A flag starts a run through the gate (`TRIGGER_KINDS` gains `deploy`), with the brief carrying `old..new` and `git log old..new`.
+- **Accept:**
+  - A planted regression on the fixture is flagged within 45 min.
+  - A no-change replay flags 0.
+  - The RCA's Related section lists the suspect commits with their SHAs.
+- **Safety:** the comparison is read-only and uses no model. Git runs as you, the app runs it, and it never pushes.
+
+**3. Nightly health digest** · M · deps: P6
+- **Goal:** one Slack summary per watched environment ("3 new error types on staging").
+- **Builds on:**
+  - `get_application_status` log patterns, `list_alerts` / `list_incidents`
+  - `k8s_pods`, `server_diagnose` (disk, failed units)
+  - P6 `SlackNotifier`, the retention job's daily timer
+- **New:**
+  - `HealthDigest`: a deterministic sweep at a set time (default 07:30 in your zone; it catches up after the Mac wakes).
+  - `health_baselines` stores yesterday's log-pattern hashes, so only new error types count.
+  - One `DigestBlock` rendered to Slack and the Overview page.
+- **Accept:**
+  - Exactly one DM per environment per day.
+  - A planted new error type appears in it.
+  - Zero Claude sessions are spent.
+- **Safety:** reads only; production results are masked; it never starts a run by itself (each line has a "Debug this" button).
+
+**8. Incidents** · L · deps: story 56 (auto-join); manual grouping works without it
+- **Goal:** group several runs into one incident, with a shared timeline and one RCA.
+- **Builds on:** `TimelineDtoVisitor`, `rca-assembler.ts`, `rcaReportSchema`, `MarkdownRcaRenderer`, `DedupGuard`.
+- **New:**
+  - `incidents` (id, project, environment, title, opened/closed) and `incident_runs`.
+  - "Group as incident" on Runs; alert runs with the same alert key join automatically.
+  - `IncidentTimeline`: the runs' events merged by instant.
+  - `IncidentRcaWriter`: one structured session over the member RCAs, giving an RCA with `incidentId`.
+- **Accept:**
+  - 3 runs make 1 incident with a timeline in order.
+  - The incident RCA validates against the schema.
+  - Removing a run updates the incident.
+- **Safety:** works only from stored RCAs, so nothing new is read.
+
+### P11 Learning loop
+
+**6. Recurring-bug detection** · M · deps: M4 fix memory
+- **Goal:** flag a bug that has happened N times and propose a permanent fix.
+- **Builds on:** `FixMemory`, `FixMemoryIndexer`, `memory_search`, Memory page.
+- **New:**
+  - A `fix_memory.signature` column: root-cause `repo:file` plus the error class, normalised. Recurrence is a `GROUP BY` on it, with no new table.
+  - `RecurrenceDetector`, an Observer that runs after the indexer and emits `recurrence { count, runIds }` when count ≥ 3 within 90 days.
+  - An RCA badge, "Happened 3×", and a "Plan a permanent fix" run whose brief carries all N RCAs. Its output goes into Prevention.
+  - A **Recurring** filter on Memory.
+- **Accept:**
+  - 3 fixture RCAs with the same root cause raise the badge.
+  - Different files don't.
+- **Safety:** reads only.
+
+**9. RCA feedback** · S+M · deps: none
+- **Goal:** 👍/👎 plus a note per RCA, which feeds prompt tuning and a per-specialist usefulness view.
+- **Builds on:** RCA tab, `repo_investigations.specialist`, `FixMemory` triage top 3.
+- **New:**
+  - `rca_feedback` (run, vote, note, at).
+  - `runs.prompt_version`: a hash of `phase-prompts.ts` + `agent-catalog.ts`.
+  - A usefulness view: 👍 rate by specialist × prompt version.
+  - 👎 RCAs are left out of triage's top-3 past fixes.
+- **Accept:**
+  - The vote is stored and shown.
+  - The view groups by specialist and version.
+  - A 👎 RCA is no longer handed to triage.
+- **Safety:** local only. Prompts are changed by you; nothing tunes itself.
+
+**14. Fix → runbook/skill** · M · deps: story 64, M5 skills
+- **Goal:** turn a repeated fix into a reusable skill after you review it.
+- **Builds on:** `QuickClaudeTasks.ask` (Sonnet, `--restricted`), the existing **Add SKILL.md** flow (preview, agents, Install, `skill.upload`, pinned by blob id).
+- **New:**
+  - `SkillDraftWriter`: from the recurring RCAs and their applied fixes, it drafts a SKILL.md (front matter; symptoms, checks, fix pattern, verification).
+  - "Make a skill" on a recurring group opens the draft in the upload review.
+  - Source label: "From fixes".
+- **Accept:**
+  - The draft passes the upload parser.
+  - Nothing installs without Install.
+  - An installed skill shows under Related in later RCAs.
+- **Safety:** the draft is shown in full. It's run through `Redactor` and `PiiMasker` first, so no hosts or values end up in a skill.
+
+### P12 Workflow (approval-gated)
+
+**11. Duplicate finder** · M · deps: P5 read path
+- **Goal:** on a ticket, show similar past bugs and their fixes.
+- **Builds on:** `McpJiraGateway` (`searchJiraIssuesUsingJql`, already allowlisted), `FixMemory`, My work, triage brief.
+- **New:**
+  - `DuplicateFinder`. It takes keywords from the summary deterministically (stopwords removed, quoted for JQL) and runs `project = <key> AND issuetype = Bug AND text ~ "<terms>" AND key != <key>`, plus memory search.
+  - A "Possible duplicates" panel on My work, and the top 3 in the triage brief.
+- **Accept:**
+  - Runs in under 2 s with the direct login.
+  - A fixture duplicate ranks in the top 3.
+  - JQL injection attempts in a summary are neutralised.
+- **Safety:** reads only. "Mark as duplicate" is a `jiraComment` draft, so it waits for your Approve.
+
+**12. RCA → new Jira bug** · M · deps: P5 Jira writes
+- **Goal:** a draft ticket for a related defect a run found.
+- **Builds on:**
+  - `JiraDrafts`, `AtlassianJiraWriter`, `JIRA_WRITE_TOOL`, `assertWritePathCall`
+  - `APPROVAL_KINDS`, payload hash
+  - RCA Related (sibling defects), `JiraCommentRenderer`
+- **New:**
+  - The `jiraCreate` approval kind, with payload `{ projectKey, issueType: Bug, summary, description }`.
+  - `createJiraIssue` added to the write path only.
+  - A "Draft Jira bug" button per sibling defect.
+- **Scope:** check on consent whether `write:jira:agent-interface` covers create. If Atlassian needs more, add only that scope to the optional write set and **Reconnect** once.
+- **Accept:**
+  - Deny or timeout creates nothing.
+  - A changed payload is refused by hash.
+  - One create per Approve, never retried.
+- **Safety:** agents never call it; only the button creates the draft. No auto-approve.
+
+**18. Share an RCA with a Slack user** · M+S · deps: P6 bot (stories 39–40)
+- **Goal:** from a run's RCA tab, pick a teammate and send them the RCA summary.
+- **Placement:** after P6, not inside it. P6 keeps G6 ("only your user ID") and its acceptance test unchanged; this item is the deliberate scope change.
+- **Sent as:** **the Tracewise bot** (recommended).
+  - Its token is already in the Keychain, the send is server-side, there's no model call, and the message is clearly from the app.
+  - Rejected: **your Slack MCP**. It needs a Claude turn through your own Claude Code's MCP server, which breaks the "runs independent of your Claude Code" rule. It would also use your subscription and post as you.
+- **Builds on:** P6 bot + `SlackBlocksVisitor`, `APPROVAL_KINDS` + payload hash, `Redactor`, `PiiMasker`, `MarkdownRcaRenderer`.
+- **New:**
+  - Settings → Slack → **Share recipients**: an allowlist you build from a user picker (bot `users.list`, cached and filtered locally; read-only).
+  - The `slackShare` approval kind with payload `{ recipientId, blocks, file }`.
+  - `RcaShareSender`: `conversations.open` + `chat.postMessage` + the RCA Markdown as a file (`files.uploadV2`). There's no link, because localhost means nothing to a teammate.
+  - New bot scopes: `users:read`, `im:write`, `files:write`.
+- **Accept:**
+  - Recipients not on the allowlist are refused.
+  - Each send needs its own Approve of the exact message and recipient, in both Manual and Auto.
+  - A changed payload is refused by hash.
+  - The leak test's canaries appear 0 times in a shared message.
+  - The teammate's replies are ignored, because `UserIdGuard` is unchanged.
+- **Safety:** the RCA leaves your Mac, so masking is applied before the draft exists. Production RCAs are always masked.
+- **Exact G6 text when approved:** `| G6 | Only your work, only with your permission | Jira: only tickets assigned to you, and **zero Jira writes without your explicit Approve**; Slack: commands only from your user ID; an RCA goes to someone else only to a recipient you allowlisted, after your Approve of the exact message |`
+
+**17. Approvals from your phone** · S · deps: P6 story 42
+- Already covered by P6: approval buttons → `DecideApprovalCommand`, and Jira drafts are Approvals.
+- **Addition (story 74):** a draft whose payload is too long for a Slack block (> 3,000 characters, e.g. a long RCA comment) gets "Open to review" and **no Approve button**. You approve only where the full payload is visible.
+
+### P13 Platform (Tauri, then hosted/team)
+
+**15. Tauri Mac app** · L · deps: none functionally; Apple Developer ID for signing
+- **Goal:** a Mac app instead of localhost in a browser.
+- **Builds on:** `ServiceController` (replaces `LaunchdServiceController`), `UrlOpener`, `SecretStore`, the `tracewise://` redirect already planned in §10 Jira, `CrashSentinel`.
+- **New:**
+  - The Node server as a single executable (Node SEA), run as a Tauri sidecar with a health handshake.
+  - Rust only at the edges: `LoginItemServiceController`, menu-bar status (live runs, pending approvals), a `tracewise://` deep link for OAuth, Touch ID through LocalAuthentication (WebAuthn with `localhost` as the RP ID won't hold in a webview), and optionally a Rust Keychain `SecretStore` (the `security` CLI keeps working).
+  - Self-heal's "Apply & restart" works only in a dev checkout; the app restarts the helper instead.
+  - A full Rust backend stays optional, module by module.
+- **Accept:**
+  - The signed, notarized app starts at login.
+  - `npm run check` and the leak test pass against the bundled helper.
+  - OAuth comes back through `tracewise://`.
+- **Safety:** same chain and same Keychain items; no secrets in the bundle.
+
+**16. Hosted / team Tracewise** · L (5 stories) · deps: 15 not required
+- **Goal:** a shared server with no local repos, multi-user, with roles.
+- **Builds on:** the `RepoSource` plan in §10 Bitbucket (`LocalRepoSource`, `BitbucketCloneRepoSource`), the Bitbucket token in `SecretStore`, project scoping (G1).
+- **New:**
+  - `BitbucketCloneRepoSource`: a per-run temp clone; the token goes through a git credential helper and never into argv, env or URL. The token needs **Repositories: read**.
+  - `users`, `memberships(project, role: viewer | debugger | admin)`; approvals decided by role.
+  - `EncryptedSecretStore` for a server without Keychain.
+  - Per-user Claude login (`CLAUDE_CONFIG_DIR` per user): a run uses the subscription of the user who started it, never a shared one.
+  - Frontend runs get no `--chrome` (`BrowserPolicy` none).
+- **Accept:**
+  - The cross-tenant leak test finds 0.
+  - A viewer can't approve.
+  - A clone is deleted when its run ends.
+- **Safety:** approved 2026-10-20 (move it from §3 "Out" to "In" when P13 starts); production stays read-only; one Claude account never serves another user.
+
+### Risks
+
+| Risk | L | I | Mitigation |
+|------|---|---|------------|
+| Alert storm spawns many runs | High | High | `StormWindowGuard` (one run per 10 min per environment), `DedupGuard` + 6 h cooldown, `RateLimitGuard` (3 per hour, 10 per day), skipped alerts listed in the digest |
+| Auto runs drain the subscription | Med | High | `UsageBudgetGuard` (5-hour window < 60%), single-repo path, investigate mode (no fix phase), Usage page (story 47) built first, Watch off by default |
+| Unattended run waits on an approval or acts alone | Med | High | `investigate` mode turns every "ask" into deny; no Chrome; you take over with `/mode manual` |
+| Deploy watch false positives (traffic changes, CI lag) | Med | Med | Two thresholds (ratio and absolute), CI delay, k8s rollout time preferred, no-change replay test |
+| Wider Atlassian scope (Jira create) | Med | High | Optional scopes, Reconnect once, write tools only on the approval path, payload hash, create-only (no update or delete), four-tool read allowlist unchanged |
+| An RCA shared outside your Mac leaks data | Med | High | Allowlisted recipients, per-message Approve, `Redactor` + `PiiMasker` before the draft, canary leak test on shared payloads, file attachment instead of a link |
+| Tauri packaging (Node SEA, signing, sidecar Keychain access) | Med | Med | Spike first (SEA with `node:sqlite` + ssh2 pure JS); keep the `security` CLI path; launchd remains the fallback |
+| Hosted multi-tenancy (cross-project leaks, shared subscription) | Med | Critical | Per-user `CLAUDE_CONFIG_DIR`, project-scoped queries tested, per-run clones deleted, cross-tenant leak test as a gate; only on request |
+
+### Backlog (continues §18)
+
+- **E8 Investigation depth (P9):**
+  - 47 `session_usage` capture from `result` / `rate_limit_event` (M)
+  - 48 Usage page (M)
+  - 49 missing-effect run: entry, `RunRequest.expectation`, prompt, `effectChainSchema` (L)
+  - 50 `ChainBlock` on RCA tab / Markdown / Slack (M)
+  - 51 `IdLogSweep` + Trace view (M)
+  - 52 dig-deeper ID run + `idTimelineSchema` (L)
+  - 53 reproduce step + `ReproductionReport` (M)
+  - 54 `TestCommandCatalog` + `ReproductionVerifier` + `FixReport.reproduction` + merge rules (L)
+- **E9 Proactive (P10):**
+  - 55 `investigate` mode (`UnattendedStrategy`, no Chrome, `/mode` takeover) (M)
+  - 56 `AlertWatcher` + Watch switch + `watch_state` (M)
+  - 57 `ProactiveRunGate` guards (M)
+  - 58 `AlertTrigger` + trigger kinds `alert` / `deploy` + RCA DM (S)
+  - 59 `DeployDetector` + `GitRefDeploySource` + `KubernetesRolloutDeploySource` + repo deploy config (M)
+  - 60 `RegressionComparator` + suspect commits + run (M)
+  - 61 `HealthDigest` + `health_baselines` (M)
+  - 62 incidents store + grouping + `IncidentTimeline` (L)
+  - 63 `IncidentRcaWriter` (M)
+- **E10 Learning (P11):**
+  - 64 `fix_memory.signature` + `RecurrenceDetector` + permanent-fix run (M)
+  - 65 `rca_feedback` + `runs.prompt_version` (S)
+  - 66 usefulness view + 👎 left out of triage memory (M)
+  - 67 `SkillDraftWriter` → Add SKILL.md review (M)
+- **E11 Workflow (P12):**
+  - 68 `DuplicateFinder` (M)
+  - 69 `jiraCreate` kind + `createJiraIssue` write path + scope check (M)
+  - 72 Share recipients allowlist + Slack user picker (S)
+  - 73 `slackShare` kind + masked render + `RcaShareSender` (M)
+  - 74 Slack "Open to review" for long payloads (S)
+- **E12 Platform (P13, on request):**
+  - 75 Node SEA sidecar + handshake (L)
+  - 76 Tauri shell + menu bar + `LoginItemServiceController` (M)
+  - 77 `tracewise://` OAuth (S)
+  - 78 native Touch ID (M)
+  - 79 Rust Keychain `SecretStore`, optional (M)
+  - 80 signing + notarization + updates (M)
+  - 81 `RepoSource` + `BitbucketCloneRepoSource` (L)
+  - 82 users + roles + memberships (L)
+  - 83 `EncryptedSecretStore` (L)
+  - 84 per-user Claude login (M)
+  - 85 tenant isolation + cross-tenant leak test (M)
+
+**Recommended first three:** "Why didn't it happen?" (P9), then alert-triggered runs and the deploy regression watch (P10).
+- "Why didn't it happen?" goes first because it depends on nothing and can start right after P5.
+- The two proactive items need P6 (DM), P7 46b (pause on usage limit), and stories 55 and 57.
+- Build story 47 (usage capture, M) before them, so you can measure what unattended runs cost on your subscription.
 
 ## Open questions
 

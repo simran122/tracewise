@@ -192,6 +192,14 @@ const ApprovalRow = ({ item }: { readonly item: Item<"approval"> }): ReactElemen
     <Sender agent={item.agent} />
     <ApprovalCard
       approvalId={item.approvalId}
+      kind={item.approvalKind}
+      jira={
+        item.approvalKind === "tool" || item.decision !== "approved"
+          ? null
+          : item.jiraSend
+            ? { state: item.jiraSend.outcome, detail: item.jiraSend.detail }
+            : { state: "sending", detail: null }
+      }
       toolName={item.toolName}
       input={item.input}
       reason={item.reason}
@@ -350,4 +358,3 @@ export const ChatRow = ({
     </div>
   );
 };
-

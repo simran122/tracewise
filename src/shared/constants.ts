@@ -51,3 +51,10 @@ export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
 /** The built-in project self-heal runs against: Tracewise's own repository. */
 export const SELF_HEAL_PROJECT_ID = "tracewise-self";
+
+/**
+ * The Jira statuses a run started from a ticket drafts a move to (PLAN §10 Jira); you approve each move. A workflow
+ * without that transition fails the draft with the reason when it's sent.
+ */
+export const JIRA_STATUS_ON_RUN_START = "In Progress";
+export const JIRA_STATUS_ON_RUN_SUCCESS = "In Review";

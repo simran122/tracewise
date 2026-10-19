@@ -6,6 +6,7 @@ import type {
   AgentText,
   ApprovalRequested,
   ApprovalResolved,
+  JiraActionFinished,
   InvestigationCompleted,
   InvestigationFailed,
   InvestigationStarted,
@@ -186,6 +187,7 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
       input: { ...event.input },
       reason: event.reason,
       toolUseId: event.toolUseId,
+      kind: event.kind,
     };
   }
 
@@ -197,6 +199,17 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
       decision: event.decision,
       note: event.note,
       via: event.via,
+    };
+  }
+
+  visitJiraActionFinished(event: JiraActionFinished): RunEventDto {
+    return {
+      ...this.base(event),
+      type: "jiraActionFinished",
+      approvalId: event.approvalId,
+      issueKey: event.issueKey,
+      outcome: event.outcome,
+      detail: event.detail,
     };
   }
 

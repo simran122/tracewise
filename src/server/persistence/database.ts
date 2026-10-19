@@ -277,6 +277,32 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Approve-only Jira writes (PLAN §9.3): each Jira draft's approval has one row here. `state` moves
+    // drafted → sending → sent | failed by a conditional UPDATE, so one approval writes at most once per click.
+    version: 23,
+    sql: `
+      CREATE TABLE jira_actions (
+        approval_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        issue_key TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        state TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        detail TEXT,
+        sent_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX jira_actions_by_run ON jira_actions (run_id, purpose);
+    `,
+  },
+  {
+    // The Jira statuses drafted for a run are fixed (In Progress / In Review), no longer a setting: strict parsing
+    // would refuse settings saved with the old status map.
+    version: 24,
+    sql: `UPDATE settings SET value_json = json_remove(value_json, '$.jiraStatusMap') WHERE key = 'app';`,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;
@@ -292,8 +318,9 @@ export class Database {
     this.migrate();
   }
 
-  run(sql: string, params: SqlParams = {}): void {
-    this.db.prepare(sql).run(params);
+  /** @returns how many rows the statement changed (a conditional UPDATE's claim succeeded when it's 1). */
+  run(sql: string, params: SqlParams = {}): number {
+    return Number(this.db.prepare(sql).run(params).changes);
   }
 
   /** Reads rows and validates each one, so callers get typed data, never `any`. */

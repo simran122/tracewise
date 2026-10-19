@@ -1,11 +1,20 @@
 import { type ConfidenceLevel, TRIAGE_AGENT_NAME } from "../../../shared/constants.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
 import type {
+  APPROVAL_KINDS,
   ApprovalDecisionDto,
   RunEventDto,
   StoredRunEvent,
   TextDraft,
 } from "../../../shared/schemas/events.js";
+
+export type ApprovalKindDto = (typeof APPROVAL_KINDS)[number];
+
+/** How an approved Jira update went, from its `jiraActionFinished` event. */
+export interface JiraSendOutcome {
+  readonly outcome: "sent" | "failed";
+  readonly detail: string | null;
+}
 
 /** One row of the Conversation tab, derived from the run's event stream. */
 export type ChatItemBody =
@@ -40,6 +49,10 @@ export type ChatItemBody =
       readonly reason: string;
       readonly decision: ApprovalDecisionDto | "pending";
       readonly note: string | null;
+      /** A tool call, or a Jira draft (PLAN §9.3). */
+      readonly approvalKind: ApprovalKindDto;
+      /** Jira drafts: the latest send's outcome, once there is one. */
+      readonly jiraSend: JiraSendOutcome | null;
     }
   | {
       readonly kind: "sandbox";
@@ -368,6 +381,8 @@ const HANDLERS: Handlers = {
       reason: event.reason,
       decision: "pending",
       note: null,
+      approvalKind: event.kind ?? "tool",
+      jiraSend: null,
     });
   },
   approvalResolved: (b, event) => {
@@ -375,6 +390,12 @@ const HANDLERS: Handlers = {
     const item = index === undefined ? undefined : b.items[index];
     if (index === undefined || item?.kind !== "approval") return;
     replace(b, index, { ...item, decision: event.decision, note: event.note });
+  },
+  jiraActionFinished: (b, event) => {
+    const index = b.approvals.get(event.approvalId);
+    const item = index === undefined ? undefined : b.items[index];
+    if (index === undefined || item?.kind !== "approval") return;
+    replace(b, index, { ...item, jiraSend: { outcome: event.outcome, detail: event.detail } });
   },
   sandboxChoiceRequested: (b, event, seq) => {
     b.sandboxAt = b.items.length;
@@ -555,6 +576,8 @@ export const currentActivity = (events: readonly StoredRunEvent[]): Activity[] =
   const working = new Map<string, Activity>();
   /** What a lane was doing before it asked you, so an answered approval goes back to it. */
   const beforeApproval = new Map<string, string>();
+  /** Jira drafts wait for you without blocking anyone: they never mark a lane "waiting". */
+  const jiraDrafts = new Set<string>();
   for (const { event } of events) {
     if ((event.type === "investigationStarted" || event.type === "fixStarted") && event.repoId)
       specialists.set(event.repoId, event.specialist);
@@ -581,16 +604,25 @@ export const currentActivity = (events: readonly StoredRunEvent[]): Activity[] =
     if (event.type !== "sessionStarted" && !current) continue;
     // While the Lead answers you, its session's own start doesn't relabel the answer "Triaging".
     const thinking = current?.turn ? "Thinking" : THINKING[event.phase];
-    const doing: Partial<Record<RunEventDto["type"], () => string>> = {
+    // undefined: this event doesn't change what the lane is doing.
+    const doing: Partial<Record<RunEventDto["type"], () => string | undefined>> = {
       sessionStarted: () => thinking,
       agentText: () => thinking,
       toolResult: () => thinking,
       toolCall: () => (event.type === "toolCall" ? toolActivity(event.phase, event.toolName) : thinking),
       approvalRequested: () => {
+        if (event.type !== "approvalRequested") return undefined;
+        if ((event.kind ?? "tool") !== "tool") {
+          jiraDrafts.add(event.approvalId);
+          return undefined;
+        }
         beforeApproval.set(lane, current?.doing ?? thinking);
         return WAITING_FOR_APPROVAL;
       },
-      approvalResolved: () => beforeApproval.get(lane) ?? thinking,
+      approvalResolved: () =>
+        event.type === "approvalResolved" && jiraDrafts.has(event.approvalId)
+          ? undefined
+          : (beforeApproval.get(lane) ?? thinking),
     };
     const next = doing[event.type]?.();
     if (next === undefined) continue;

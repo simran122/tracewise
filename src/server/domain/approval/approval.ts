@@ -1,8 +1,8 @@
-import type { DECISION_CHANNELS } from "../../../shared/schemas/events.js";
+import type { APPROVAL_KINDS, DECISION_CHANNELS } from "../../../shared/schemas/events.js";
 import { IllegalStateTransitionError } from "../../core/errors.js";
 import type { ApprovalOutcome, EventSource } from "../run/run-events.js";
 
-export type ApprovalKind = "tool" | "jiraComment" | "jiraTransition";
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 export type ApprovalStatus = "pending" | ApprovalOutcome;
 /** "auto": approved without asking because the run is in Auto mode. */
 export type DecisionChannel = (typeof DECISION_CHANNELS)[number];
@@ -39,6 +39,25 @@ export class Approval {
     readonly reason: string,
     readonly createdAt: Date,
   ) {}
+
+  /** A stored approval, back as a domain object (Jira drafts are decided from the store, PLAN §9.3). */
+  static restore(snapshot: ApprovalSnapshot): Approval {
+    const approval = new Approval(
+      snapshot.id,
+      snapshot.runId,
+      snapshot.kind,
+      snapshot.source,
+      snapshot.toolName,
+      snapshot.input,
+      snapshot.reason,
+      new Date(snapshot.createdAt),
+    );
+    approval.statusValue = snapshot.status;
+    approval.decidedViaValue = snapshot.decidedVia;
+    approval.noteValue = snapshot.note;
+    approval.decidedAtValue = snapshot.decidedAt === null ? null : new Date(snapshot.decidedAt);
+    return approval;
+  }
 
   get status(): ApprovalStatus {
     return this.statusValue;

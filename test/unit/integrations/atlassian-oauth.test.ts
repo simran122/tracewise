@@ -9,6 +9,7 @@ import {
   AtlassianMcpClient,
   type AtlassianReadTool,
 } from "../../../src/server/integrations/atlassian-mcp-client.js";
+import { AtlassianMcpSession } from "../../../src/server/integrations/atlassian-mcp-session.js";
 import {
   ATLASSIAN_ACCOUNTS,
   ATLASSIAN_JIRA_WRITE_SCOPES,
@@ -148,15 +149,20 @@ describe("AtlassianMcpClient", () => {
   it("refuses any tool that isn't a read (Jira writes too, whatever the token allows), before a request", async () => {
     const { provider } = setUp();
     let requests = 0;
-    const client = new AtlassianMcpClient({
-      serverUrl: new URL(MCP_URL),
-      provider,
-      fetch: () => {
-        requests += 1;
-        return Promise.resolve(new Response("{}"));
-      },
-    });
+    const client = new AtlassianMcpClient(
+      new AtlassianMcpSession({
+        serverUrl: new URL(MCP_URL),
+        provider,
+        fetch: () => {
+          requests += 1;
+          return Promise.resolve(new Response("{}"));
+        },
+      }),
+    );
     for (const write of [
+      "addOrEditJiraIssueComment",
+      "executeRead",
+      "executeDestructive",
       "addCommentToJiraIssue",
       "transitionJiraIssue",
       "editJiraIssue",
@@ -164,7 +170,7 @@ describe("AtlassianMcpClient", () => {
       "executeWrite",
     ]) {
       await expect(
-        client.call(write as AtlassianReadTool, { cloudId: "c", issueIdOrKey: "SIL-1" }),
+        client.call(write as AtlassianReadTool, { cloudId: "c", issueIdOrKey: "ABC-1" }),
       ).rejects.toBeInstanceOf(ValidationError);
     }
     expect(requests).toBe(0);
@@ -173,14 +179,16 @@ describe("AtlassianMcpClient", () => {
   it("says Atlassian isn't connected, without a request, when there's no login", async () => {
     const { provider } = setUp();
     let requests = 0;
-    const client = new AtlassianMcpClient({
-      serverUrl: new URL(MCP_URL),
-      provider,
-      fetch: () => {
-        requests += 1;
-        return Promise.resolve(new Response("{}"));
-      },
-    });
+    const client = new AtlassianMcpClient(
+      new AtlassianMcpSession({
+        serverUrl: new URL(MCP_URL),
+        provider,
+        fetch: () => {
+          requests += 1;
+          return Promise.resolve(new Response("{}"));
+        },
+      }),
+    );
     await expect(client.call("atlassianUserInfo", {})).rejects.toThrow(/isn't connected/);
     expect(requests).toBe(0);
   });
@@ -236,7 +244,11 @@ describe("Atlassian connect flow", () => {
     expect(form.get("code")).toBe("code-1");
     expect(form.get("code_verifier")).toMatch(/^[\w.~-]{43,128}$/);
     // atlassianUserInfo answers the account id only (the real v2 shape), so there's no email to show.
-    expect(await connection.status()).toEqual({ connected: true, jiraWrite: true, site: "acme.atlassian.net" });
+    expect(await connection.status()).toEqual({
+      connected: true,
+      jiraWrite: true,
+      site: "acme.atlassian.net",
+    });
     expect(events).toEqual([{ connected: true, jiraWrite: true, site: "acme.atlassian.net" }]);
     // Recorded with the profile: after a restart (a fresh connection), status still knows.
     const restarted = new AtlassianConnection({
@@ -262,7 +274,10 @@ describe("Atlassian connect flow", () => {
   const connectGranting = async (grantedScope: string) => {
     const flow = setUp(fakeAtlassianOAuth({ grantedScope }));
     await flow.connection.connect();
-    const done = flow.connection.complete({ state: flow.opener.last.searchParams.get("state") ?? "", code: "c" });
+    const done = flow.connection.complete({
+      state: flow.opener.last.searchParams.get("state") ?? "",
+      code: "c",
+    });
     return { ...flow, done };
   };
 

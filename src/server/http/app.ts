@@ -30,6 +30,7 @@ import {
   jiraOAuthCallbackQuerySchema,
   jiraTicketSummarySchema,
 } from "../../shared/schemas/jira.js";
+import { jiraDraftRequestSchema } from "../../shared/schemas/jira-actions.js";
 import { JIRA_OAUTH_CALLBACK_PATH } from "../integrations/atlassian-oauth.js";
 import { oauthResultPage } from "./oauth-page.js";
 import { bitbucketStatusSchema, saveBitbucketTokenSchema } from "../../shared/schemas/bitbucket.js";
@@ -56,7 +57,7 @@ import type { PermissionSessionRegistry } from "../permissions/permission-sessio
 import { openEventStream } from "./sse.js";
 import type { MemoryCatalog } from "../memory/fix-memory.js";
 import { memoryPageSchema, memoryQuerySchema } from "../../shared/schemas/memory.js";
-import type { RunEventDto } from "../../shared/schemas/events.js";
+import { APPROVAL_KINDS, type RunEventDto } from "../../shared/schemas/events.js";
 import { LoopbackOnlyGuard, OriginGuard, SessionGuard, runGuards } from "./guards.js";
 
 export interface HttpOptions {
@@ -101,6 +102,7 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   CLAUDE_SESSION_FAILED: 502,
   CLAUDE_UNAVAILABLE: 503,
   ATLASSIAN_UNAVAILABLE: 503,
+  JIRA_ACTION_FAILED: 502,
   SKILL_SOURCE_FAILED: 502,
   SKILL_SOURCE_LIMIT: 429,
 };
@@ -114,6 +116,7 @@ const LIST_CHANGES: ReadonlySet<RunEventDto["type"]> = new Set([
   "runFailed",
   "approvalRequested",
   "approvalResolved",
+  "jiraActionFinished",
   "investigationStarted",
   "investigationCompleted",
   "investigationFailed",
@@ -201,10 +204,8 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
 
     api.get("/api/health", () => ({ ok: true }));
 
-    api.get(
-      "/api/health-notices",
-      { schema: { response: { 200: z.array(healthNoticeSchema) } } },
-      () => facade.healthNotices(),
+    api.get("/api/health-notices", { schema: { response: { 200: z.array(healthNoticeSchema) } } }, () =>
+      facade.healthNotices(),
     );
     api.post(
       "/api/health-notices/:id/dismiss",
@@ -215,10 +216,8 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       },
     );
 
-    api.post(
-      "/api/self-heal",
-      { schema: { response: { 201: runSummarySchema } } },
-      async (_request, reply) => reply.code(201).send(await facade.startSelfHeal("dashboard")),
+    api.post("/api/self-heal", { schema: { response: { 201: runSummarySchema } } }, async (_request, reply) =>
+      reply.code(201).send(await facade.startSelfHeal("dashboard")),
     );
     api.post("/api/self-heal/restart", async (_request, reply) => {
       await facade.restartForSelfHeal("dashboard");
@@ -329,19 +328,13 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     });
 
     // ----------------------------------------------------------- bitbucket
-    api.get(
-      "/api/bitbucket",
-      { schema: { response: { 200: bitbucketStatusSchema } } },
-      () => facade.bitbucketStatus(),
+    api.get("/api/bitbucket", { schema: { response: { 200: bitbucketStatusSchema } } }, () =>
+      facade.bitbucketStatus(),
     );
-    api.put(
-      "/api/bitbucket",
-      { schema: { body: saveBitbucketTokenSchema } },
-      async (request, reply) => {
-        await facade.saveBitbucketToken(request.body.token, "dashboard");
-        return reply.code(204).send();
-      },
-    );
+    api.put("/api/bitbucket", { schema: { body: saveBitbucketTokenSchema } }, async (request, reply) => {
+      await facade.saveBitbucketToken(request.body.token, "dashboard");
+      return reply.code(204).send();
+    });
     api.delete("/api/bitbucket", async (_request, reply) => {
       await facade.removeBitbucketToken("dashboard");
       return reply.code(204).send();
@@ -487,6 +480,13 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       async (request, reply) => reply.code(202).send(await facade.fixRun(request.params.id, "dashboard")),
     );
 
+    // "Draft to Jira" on the RCA tab: a comment draft that waits for your Approve.
+    api.post(
+      "/api/runs/:id/jira-drafts",
+      { schema: { params: idParams, body: jiraDraftRequestSchema, response: { 200: approvalDtoSchema } } },
+      async (request) => facade.draftJiraComment(request.params.id, request.body, "dashboard"),
+    );
+
     api.post(
       "/api/runs/:id/mode",
       { schema: { params: idParams, body: changeModeRequestSchema, response: { 200: runSummarySchema } } },
@@ -510,11 +510,23 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
         schema: {
           querystring: z.strictObject({
             status: z.enum(["pending", "approved", "denied", "expired"]).optional(),
+            /** Comma-separated kinds, e.g. `jiraComment,jiraTransition`. */
+            kinds: z
+              .string()
+              .transform((value) => value.split(",").filter(Boolean))
+              .pipe(z.array(z.enum(APPROVAL_KINDS)).min(1))
+              .optional(),
           }),
           response: { 200: z.array(approvalDtoSchema) },
         },
       },
-      (request) => facade.listApprovals(request.query.status),
+      (request) => facade.listApprovals(request.query.status, request.query.kinds),
+    );
+    // Send again on a Jira update that failed (PLAN §9.3): only ever on this click.
+    api.post(
+      "/api/approvals/:id/send",
+      { schema: { params: idParams, response: { 200: approvalDtoSchema } } },
+      async (request) => facade.sendJiraAgain(request.params.id, "dashboard"),
     );
 
     api.post(

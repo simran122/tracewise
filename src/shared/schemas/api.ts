@@ -9,7 +9,8 @@ import {
 } from "../constants.js";
 import { repoFixSchema } from "./fix.js";
 import { runBriefSchema } from "./brief.js";
-import { decisionChannelSchema, runStatusSchema } from "./events.js";
+import { APPROVAL_KINDS, decisionChannelSchema, runStatusSchema } from "./events.js";
+import { jiraActionStatusSchema } from "./jira-actions.js";
 import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "./rca.js";
 
 /** HTTP API contracts, shared by the server (validation) and the web app (types). */
@@ -80,6 +81,8 @@ export const investigationDtoSchema = z.strictObject({
 
 export const runDetailSchema = runSummarySchema.extend({
   sandbox: z.boolean(),
+  /** What the run was started from, e.g. the Jira key for a Jira-triggered run. */
+  triggerReference: z.string().nullable(),
   triage: triagePlanSchema.nullable(),
   rca: rcaReportSchema.nullable(),
   brief: runBriefSchema.nullable(),
@@ -90,7 +93,7 @@ export const runDetailSchema = runSummarySchema.extend({
 export const approvalDtoSchema = z.strictObject({
   id: z.string(),
   runId: z.string(),
-  kind: z.enum(["tool", "jiraComment", "jiraTransition"]),
+  kind: z.enum(APPROVAL_KINDS),
   source: z.strictObject({ phase: z.enum([...RUN_PHASES, "run"]), repoId: z.string().optional() }),
   toolName: z.string(),
   input: z.record(z.string(), z.unknown()),
@@ -100,6 +103,8 @@ export const approvalDtoSchema = z.strictObject({
   note: z.string().nullable(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),
+  /** Jira drafts only: where the approved write stands (PLAN §9.3). */
+  jiraAction: jiraActionStatusSchema.optional(),
 });
 
 export const decisionRequestSchema = z.strictObject({

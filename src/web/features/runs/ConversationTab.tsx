@@ -112,7 +112,9 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
       label: (
         <>
           All
-          {waitingLanes.size > 0 ? <span className="lane-needs-you" aria-label="waiting for your approval" /> : null}
+          {waitingLanes.size > 0 ? (
+            <span className="lane-needs-you" aria-label="waiting for your approval" />
+          ) : null}
         </>
       ),
     },
@@ -122,7 +124,10 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
       label: <LaneLabel agent={inv.specialist} name={inv.repoId} waiting={waitingLanes.has(inv.repoId)} />,
     })),
   ];
-  const latestPending = items.findLast((item) => item.kind === "approval" && item.decision === "pending");
+  // `/approve` answers the agents' questions only; a Jira draft needs a click on its own card (PLAN §9.3).
+  const latestPending = items.findLast(
+    (item) => item.kind === "approval" && item.decision === "pending" && item.approvalKind === "tool",
+  );
 
   const decideLatest = (approve: boolean, note?: string): void => {
     if (latestPending?.kind !== "approval") {

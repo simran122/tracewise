@@ -523,3 +523,39 @@ describe("the problem you reported", () => {
     });
   });
 });
+
+describe("Jira drafts in the conversation", () => {
+  const draft = ev({
+    type: "approvalRequested",
+    phase: "run",
+    approvalId: "j1",
+    toolName: "addOrEditJiraIssueComment",
+    input: { issueKey: "ABC-1", body: "RCA" },
+    reason: "Post the RCA as a comment on ABC-1.",
+    toolUseId: null,
+    kind: "jiraComment",
+  });
+
+  it("shows the draft as a Jira card that follows its send, without marking the lane waiting", () => {
+    const events = [
+      ev({ type: "sessionStarted", phase: "triage", sessionId: "s1", model: "opus", cwd: "/w" }),
+      draft,
+      ev({ type: "approvalResolved", phase: "run", approvalId: "j1", decision: "approved", note: null }),
+      ev({
+        type: "jiraActionFinished",
+        phase: "run",
+        approvalId: "j1",
+        issueKey: "ABC-1",
+        outcome: "failed",
+        detail: "Reconnect in Settings → Jira to allow writes.",
+      }),
+    ];
+    const card = buildConversation(events).find((item) => item.kind === "approval");
+    expect(card).toMatchObject({
+      approvalKind: "jiraComment",
+      decision: "approved",
+      jiraSend: { outcome: "failed", detail: "Reconnect in Settings → Jira to allow writes." },
+    });
+    expect(currentActivity(events.slice(0, 2)).map((a) => a.doing)).toEqual(["Triaging"]);
+  });
+});

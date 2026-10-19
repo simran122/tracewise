@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** A Jira issue key, e.g. `SIL-11047`. Validated before it is ever put into a JQL prompt. */
+/** A Jira issue key, e.g. `ABC-123`. Validated before it is ever put into a JQL prompt. */
 export const jiraKeySchema = z.string().regex(/^[A-Z][A-Z0-9]+-\d+$/, "Enter a Jira key like PROJ-123");
 
 /** One row in "My work": a Jira issue assigned to you. */

@@ -61,6 +61,11 @@ export class AtlassianUnavailableError extends DomainError {
   readonly code = "ATLASSIAN_UNAVAILABLE";
 }
 
+/** An approved Jira action was tried and didn't land; the reason is on the approval, with Send again (PLAN §9.3). */
+export class JiraActionFailedError extends DomainError {
+  readonly code = "JIRA_ACTION_FAILED";
+}
+
 export class StructuredOutputError extends DomainError {
   readonly code = "STRUCTURED_OUTPUT_INVALID";
 

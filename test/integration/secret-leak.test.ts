@@ -18,7 +18,12 @@ import {
   toolUse,
 } from "../support/fake-claude.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
-import { CapturingOpener, FakeAtlassianTools, fakeAtlassianOAuth } from "../support/fake-atlassian.js";
+import {
+  CapturingOpener,
+  FakeAtlassianTools,
+  FakeJiraWriter,
+  fakeAtlassianOAuth,
+} from "../support/fake-atlassian.js";
 
 const { utils } = ssh2;
 
@@ -141,6 +146,7 @@ describe("secret leak test (G5b)", () => {
     }
 
     const launcher = new FakeClaudeLauncher(leakyBehaviour);
+    const jiraWriter = new FakeJiraWriter();
     const opener = new CapturingOpener();
     const s = createServerContainer({
       env: { DEBUG_AGENT_HOME: home, DEBUG_AGENT_LOG_LEVEL: "debug", PATH: process.env["PATH"] },
@@ -150,9 +156,13 @@ describe("secret leak test (G5b)", () => {
       passwordHasher: fastPasswordHasher(),
       secrets: new MemorySecretStore(),
       atlassian: {
-        fetch: fakeAtlassianOAuth({ accessToken: CANARY.atlassianAccess, refreshToken: CANARY.atlassianRefresh }).fetch,
+        fetch: fakeAtlassianOAuth({
+          accessToken: CANARY.atlassianAccess,
+          refreshToken: CANARY.atlassianRefresh,
+        }).fetch,
         opener,
         tools: new FakeAtlassianTools(),
+        writer: jiraWriter,
       },
     });
     server = s;
@@ -242,12 +252,15 @@ describe("secret leak test (G5b)", () => {
           environment: "local",
           problem: "Cart crashes on null.toFixed",
           sandbox: false,
+          // Started from a Jira ticket, so Jira drafts (and, below, approved Jira writes) are in the flow too.
+          triggerKind: "jira",
+          triggerReference: "ABC-123",
         },
       })
     ).json<RunSummary>();
     for (let attempt = 0; attempt < 400; attempt++) {
       const [pending] = (
-        await s.http.inject({ method: "GET", url: "/api/approvals?status=pending", headers })
+        await s.http.inject({ method: "GET", url: "/api/approvals?status=pending&kinds=tool", headers })
       ).json<ApprovalDto[]>();
       if (pending) {
         await s.http.inject({
@@ -261,6 +274,24 @@ describe("secret leak test (G5b)", () => {
       await new Promise((r) => setTimeout(r, 10));
     }
     await s.runs.settled(run.id);
+    const jiraDrafts = (
+      await s.http.inject({
+        method: "GET",
+        url: "/api/approvals?status=pending&kinds=jiraComment,jiraTransition",
+        headers,
+      })
+    ).json<ApprovalDto[]>();
+    expect(jiraDrafts.length).toBeGreaterThan(0);
+    for (const draft of jiraDrafts) {
+      const sent = await s.http.inject({
+        method: "POST",
+        url: `/api/approvals/${draft.id}/decision`,
+        headers,
+        payload: { approve: true },
+      });
+      expect(sent.json<ApprovalDto>().jiraAction?.state).toBe("sent");
+    }
+    expect(jiraWriter.writes.length).toBe(jiraDrafts.length);
     expect(dataResults).toHaveLength(CALLS.length);
     // Each call reached its connector and failed there (closed ports), not at the door.
     expect(dataResults.slice(1, -1)).toEqual([
@@ -337,6 +368,7 @@ describe("secret leak test (G5b)", () => {
       "app event stream (SSE)": [await readStream("/api/events")],
       "API responses": api,
       "OAuth callback page": [callbackPage],
+      "Jira writes (Atlassian MCP)": jiraWriter.writes.map((write) => JSON.stringify(write)),
     };
     const hits = Object.entries(places).flatMap(([place, texts]) =>
       Object.entries({ ...CANARY, savedKeyBody: SAVED_KEY_BODY }).flatMap(([secret, canary]) =>

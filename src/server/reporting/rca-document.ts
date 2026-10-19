@@ -73,7 +73,24 @@ export class CodeBlock extends RcaBlock {
   }
 }
 
+export type RcaSectionId =
+  | "summary"
+  | "impact"
+  | "timeline"
+  | "reproduction"
+  | "evidence"
+  | "rootCause"
+  | "contributingFactors"
+  | "fix"
+  | "prevention"
+  | "related"
+  | "ruledOut"
+  | "evidenceGaps"
+  | "openQuestions";
+
 export interface RcaSection {
+  /** Which part of the RCA this is, so a renderer can pick sections without matching titles. */
+  readonly id: RcaSectionId;
   readonly title: string;
   readonly blocks: readonly RcaBlock[];
 }
@@ -90,8 +107,9 @@ const listOrNone = (items: readonly string[], ordered = false): RcaBlock =>
 export const buildRcaDocument = (report: RcaReport): RcaDocument => ({
   title: report.title,
   sections: [
-    { title: "Summary", blocks: [new ParagraphBlock(report.summary)] },
+    { id: "summary", title: "Summary", blocks: [new ParagraphBlock(report.summary)] },
     {
+      id: "impact",
       title: "Impact",
       blocks: [
         new FactsBlock([
@@ -104,28 +122,36 @@ export const buildRcaDocument = (report: RcaReport): RcaDocument => ({
       ],
     },
     {
+      id: "timeline",
       title: "Timeline",
       blocks: [
         listOrNone(report.timeline.map((entry) => (entry.at ? `${entry.at} — ${entry.event}` : entry.event))),
       ],
     },
     {
+      id: "reproduction",
       title: "Reproduction",
       blocks: [
         listOrNone(report.reproduction.steps, true),
         ...(report.reproduction.notes ? [new ParagraphBlock(report.reproduction.notes)] : []),
       ],
     },
-    { title: "Evidence", blocks: [new EvidenceBlock(report.evidence)] },
+    { id: "evidence", title: "Evidence", blocks: [new EvidenceBlock(report.evidence)] },
     {
+      id: "rootCause",
       title: "Root cause",
       blocks: [
         new FactsBlock([["Location", report.rootCause.location]]),
         new ParagraphBlock(report.rootCause.mechanism),
       ],
     },
-    { title: "Contributing factors", blocks: [listOrNone(report.contributingFactors)] },
     {
+      id: "contributingFactors",
+      title: "Contributing factors",
+      blocks: [listOrNone(report.contributingFactors)],
+    },
+    {
+      id: "fix",
       title: `Fix (${report.fix.status})`,
       blocks: [
         ...report.fix.changes.flatMap((change) => [
@@ -135,13 +161,14 @@ export const buildRcaDocument = (report: RcaReport): RcaDocument => ({
         ...(report.fix.verification.length > 0 ? [new ListBlock(report.fix.verification, true)] : []),
       ],
     },
-    { title: "Prevention", blocks: [listOrNone(report.prevention)] },
-    { title: "Related", blocks: [listOrNone(report.related)] },
+    { id: "prevention", title: "Prevention", blocks: [listOrNone(report.prevention)] },
+    { id: "related", title: "Related", blocks: [listOrNone(report.related)] },
     {
+      id: "ruledOut",
       title: "Ruled out",
       blocks: [listOrNone(report.ruledOut.map((item) => `${item.hypothesis} — ${item.how}`))],
     },
-    { title: "Evidence gaps", blocks: [listOrNone(report.evidenceGaps)] },
-    { title: "Open questions", blocks: [listOrNone(report.openQuestions)] },
+    { id: "evidenceGaps", title: "Evidence gaps", blocks: [listOrNone(report.evidenceGaps)] },
+    { id: "openQuestions", title: "Open questions", blocks: [listOrNone(report.openQuestions)] },
   ],
 });

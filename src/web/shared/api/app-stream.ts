@@ -15,6 +15,7 @@ type ChangeType = RunEventDto["type"];
 const STALE: Readonly<Partial<Record<ChangeType, (runId: string) => readonly QueryKey[]>>> = {
   approvalRequested: () => [queryKeys.approvals()],
   approvalResolved: (runId) => [queryKeys.approvals(), queryKeys.run(runId)],
+  jiraActionFinished: () => [queryKeys.approvals()],
   status: (runId) => [queryKeys.runs(), queryKeys.run(runId)],
   rcaReady: (runId) => [queryKeys.runs(), queryKeys.run(runId), queryKeys.memory()],
   runFailed: (runId) => [queryKeys.runs(), queryKeys.run(runId)],

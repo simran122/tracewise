@@ -486,6 +486,20 @@
   font-weight: 500;
 }
 
+// A Jira comment draft as it will read in the ticket; long ones scroll inside the card.
+.jira-preview {
+  display: block;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+
+.jira-transition {
+  display: block;
+}
+
 .approval-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));

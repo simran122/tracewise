@@ -40,20 +40,20 @@ describe("McpJiraGateway", () => {
 
   it("fetches a ticket and my account in parallel, parsed into plain text", async () => {
     const tools = new FakeAtlassianTools();
-    const lookup = await new McpJiraGateway(tools).ticket("SIL-11047");
+    const lookup = await new McpJiraGateway(tools).ticket("ABC-123");
 
     expect(tools.calls.map((call) => call.name).sort()).toEqual(["atlassianUserInfo", "getJiraIssue"]);
     expect(tools.calls.find((call) => call.name === "getJiraIssue")?.args).toMatchObject({
-      issueIdOrKey: "SIL-11047",
+      issueIdOrKey: "ABC-123",
       view: "full",
     });
     expect(lookup).toEqual({
       ticket: {
-        key: "SIL-11047",
+        key: "ABC-123",
         summary: "Cart total crashes",
         status: "In Progress",
         project: "SIL",
-        url: "https://acme.atlassian.net/browse/SIL-11047",
+        url: "https://acme.atlassian.net/browse/ABC-123",
         updated: "2026-10-16T11:21:05.524Z",
         description: "Clicking **Checkout** throws `null.toFixed`.",
         // From Jira's own JSON; jiraPrepareRun compares it with currentUserAccountId (G6).
@@ -82,7 +82,7 @@ describe("McpJiraGateway", () => {
       getJiraIssue: () => issuePayload({ description: adf, assignee: null }),
       atlassianUserInfo: () => ({ data: { accountId: "acc-2" } }),
     });
-    const { ticket, currentUserAccountId } = await new McpJiraGateway(tools).ticket("SIL-1");
+    const { ticket, currentUserAccountId } = await new McpJiraGateway(tools).ticket("ABC-1");
     expect(ticket?.description).toBe("Steps\nOpen cart");
     expect(ticket?.assigneeAccountId).toBeNull();
     expect(currentUserAccountId).toBe("acc-2");
@@ -96,7 +96,7 @@ describe("McpJiraGateway", () => {
       },
       atlassianUserInfo: () => ({ data: ME }),
     });
-    expect((await new McpJiraGateway(html).ticket("SIL-1")).ticket?.description).toBe("Line & one\ntwo");
+    expect((await new McpJiraGateway(html).ticket("ABC-1")).ticket?.description).toBe("Line & one\ntwo");
   });
 
   it("reports a ticket Jira won't show as not found", async () => {

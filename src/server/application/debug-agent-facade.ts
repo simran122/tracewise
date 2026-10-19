@@ -14,7 +14,13 @@ import type {
 import type { StoredRunEvent } from "../../shared/schemas/events.js";
 import type { ProjectDto } from "../../shared/schemas/project.js";
 import type { AppSettings } from "../../shared/schemas/settings.js";
-import { NotFoundError, ValidationError, ConflictError, errorMessage } from "../core/errors.js";
+import {
+  ConflictError,
+  JiraActionFailedError,
+  NotFoundError,
+  ValidationError,
+  errorMessage,
+} from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { DecisionChannel } from "../domain/approval/approval.js";
 import type { RunMode } from "../../shared/constants.js";
@@ -23,7 +29,14 @@ import type { Run } from "../domain/run/run.js";
 import { fixTargets } from "../orchestrator/fix-orchestrator.js";
 import type { PermissionGate, PromptToolDecision } from "../permissions/permission-gate.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
-import type { ApprovalBroker } from "../permissions/approval-broker.js";
+import type { ApprovalDecider } from "../permissions/approval-broker.js";
+import type { JiraDraftRequest } from "../../shared/schemas/jira-actions.js";
+import { isJiraActionKind } from "../../shared/schemas/jira-actions.js";
+import type { RcaReport } from "../../shared/schemas/rca.js";
+import type { ApprovalKind } from "../domain/approval/approval.js";
+import type { JiraActionExecutor, JiraSendTrigger } from "../jira-actions/jira-action-executor.js";
+import type { JiraDrafts } from "../jira-actions/jira-drafts.js";
+import { requireOwnTicket } from "../integrations/jira-ownership.js";
 import type {
   HealthNoticeStore,
   ProjectStore,
@@ -37,6 +50,8 @@ import type { Actor, CommandBus } from "./command-bus.js";
 import type { LeadChannel } from "./lead-channel.js";
 import {
   DecideApprovalCommand,
+  DraftJiraCommentCommand,
+  ExecuteJiraActionCommand,
   DeleteProjectCommand,
   DeleteRunCommand,
   SaveProjectCommand,
@@ -66,7 +81,10 @@ import {
 } from "../integrations/atlassian-commands.js";
 import type { BitbucketCredentialService } from "../integrations/bitbucket-credential.js";
 import type { BitbucketStatus } from "../../shared/schemas/bitbucket.js";
-import { SaveBitbucketTokenCommand, RemoveBitbucketTokenCommand } from "../integrations/bitbucket-commands.js";
+import {
+  SaveBitbucketTokenCommand,
+  RemoveBitbucketTokenCommand,
+} from "../integrations/bitbucket-commands.js";
 import type { ProjectCredentialService } from "./project-credentials.js";
 import type { AddCredential, ProjectCredentialDto } from "../../shared/schemas/credential.js";
 import { AddCredentialCommand, RemoveCredentialCommand } from "./credential-commands.js";
@@ -82,7 +100,8 @@ export interface FacadeDeps {
   readonly runs: RunManager;
   readonly runStore: RunStore;
   readonly projects: ProjectStore;
-  readonly approvals: ApprovalBroker;
+  /** Your decisions, routed by kind: tool calls to the broker, Jira drafts to the store (PLAN §9.3). */
+  readonly approvals: ApprovalDecider;
   readonly approvalStore: SqliteApprovalStore;
   readonly events: RunEventLog;
   readonly gate: PermissionGate;
@@ -95,6 +114,14 @@ export interface FacadeDeps {
   readonly jira: JiraGateway;
   /** Tracewise's own read-only Atlassian login (Settings → Jira). */
   readonly atlassian: AtlassianConnection;
+  /** Approve-only Jira writes (PLAN §9.3): drafts, the executor, and the direct read gateway for ownership. */
+  readonly jiraWrites: {
+    readonly drafts: Pick<JiraDrafts, "draft">;
+    readonly executor: Pick<JiraActionExecutor, "send">;
+    /** Tracewise's own login only: a draft's ownership check never goes through a model. */
+    readonly direct: JiraGateway;
+    readonly renderComment: (report: RcaReport) => string;
+  };
   /** Your Bitbucket access token (Keychain). */
   readonly bitbucketCredentials: BitbucketCredentialService;
   /** Per-project, per-environment app credentials an agent may use during a run. */
@@ -158,12 +185,10 @@ export class DebugAgentFacade {
    * its Jira key, and compose the problem text — so the New run dialog opens pre-filled. No run starts here.
    */
   async jiraPrepareRun(key: string): Promise<JiraRunPrep> {
-    const { ticket, currentUserAccountId } = await this.deps.jira.ticket(key);
-    if (!ticket) throw new NotFoundError(`Jira issue ${key} not found or not visible to you`);
-    if (!ticket.assigneeAccountId || ticket.assigneeAccountId !== currentUserAccountId) {
-      throw new ValidationError(`${key} isn't assigned to you — Tracewise only debugs your own tickets`);
-    }
-    const project = this.deps.projects.list().find((candidate) => candidate.jiraProjectKey === ticket.project);
+    const ticket = await requireOwnTicket(this.deps.jira, key);
+    const project = this.deps.projects
+      .list()
+      .find((candidate) => candidate.jiraProjectKey === ticket.project);
     if (!project) {
       throw new ConflictError(
         `No Tracewise project is linked to Jira project ${ticket.project}. Add "${ticket.project}" as a project's Jira key.`,
@@ -188,7 +213,10 @@ export class DebugAgentFacade {
 
   /** Atlassian's redirect back; the `state` (not a cookie) ties it to the flow you started. */
   async completeJiraLogin(query: JiraOAuthCallbackQuery): Promise<void> {
-    await this.deps.commands.execute(new CompleteAtlassianLoginCommand(this.deps.atlassian, query), "dashboard");
+    await this.deps.commands.execute(
+      new CompleteAtlassianLoginCommand(this.deps.atlassian, query),
+      "dashboard",
+    );
   }
 
   async disconnectJira(actor: Actor): Promise<void> {
@@ -273,7 +301,10 @@ export class DebugAgentFacade {
       .withProblem(input.problem)
       .triggeredBy(
         input.triggerKind
-          ? { kind: input.triggerKind, ...(input.triggerReference ? { reference: input.triggerReference } : {}) }
+          ? {
+              kind: input.triggerKind,
+              ...(input.triggerReference ? { reference: input.triggerReference } : {}),
+            }
           : { kind: actor === "slack" ? "slack" : "dashboard" },
       )
       .usingModel(input.model ?? defaults.defaultModel)
@@ -325,10 +356,7 @@ export class DebugAgentFacade {
   }
 
   async deleteRun(runId: string, actor: Actor): Promise<void> {
-    await this.deps.commands.execute(
-      new DeleteRunCommand(this.deps.runs, this.deps.runStore, runId),
-      actor,
-    );
+    await this.deps.commands.execute(new DeleteRunCommand(this.deps.runs, this.deps.runStore, runId), actor);
     this.deps.leadSessions.close(runId);
     this.deps.events.forget(runId);
   }
@@ -341,8 +369,11 @@ export class DebugAgentFacade {
     this.deps.healthNotices.dismiss(id);
   }
 
-  listApprovals(status?: ApprovalDto["status"]): ApprovalDto[] {
-    return this.deps.approvalStore.list(status === undefined ? {} : { status });
+  listApprovals(status?: ApprovalDto["status"], kinds?: readonly ApprovalKind[]): ApprovalDto[] {
+    return this.deps.approvalStore.list({
+      ...(status === undefined ? {} : { status }),
+      ...(kinds === undefined ? {} : { kinds }),
+    });
   }
 
   async decideApproval(approvalId: string, decision: DecisionRequest, actor: Actor): Promise<ApprovalDto> {
@@ -356,9 +387,67 @@ export class DebugAgentFacade {
       ),
       actor,
     );
-    const updated = this.deps.approvalStore.list({}).find((approval) => approval.id === approvalId);
-    if (!updated) throw new NotFoundError(`No approval ${approvalId}`);
-    return updated;
+    const decided = this.approval(approvalId);
+    // Your Approve on a Jira draft is what sends it; Deny sends nothing.
+    if (isJiraActionKind(decided.kind) && decided.status === "approved") {
+      return this.sendJira(approvalId, "approve", actor);
+    }
+    return decided;
+  }
+
+  /** Send again on a Jira update that failed: your explicit click, audited; never automatic. */
+  sendJiraAgain(approvalId: string, actor: Actor): Promise<ApprovalDto> {
+    return this.sendJira(approvalId, "sendAgain", actor);
+  }
+
+  /**
+   * "Draft to Jira" on a run's RCA: a comment draft for the run's own ticket (Jira-triggered) or the key you give.
+   * The ticket must be assigned to you. Nothing is written until you approve the draft.
+   */
+  async draftJiraComment(runId: string, request: JiraDraftRequest, actor: Actor): Promise<ApprovalDto> {
+    const run = this.getRun(runId);
+    if (!run.rca) throw new ValidationError("This run has no RCA yet.");
+    const { rca } = run;
+    const key = run.trigger === "jira" && run.triggerReference ? run.triggerReference : request.ticketKey;
+    if (!key) throw new ValidationError("Enter the Jira key to post to", { field: "ticketKey" });
+    const { jiraWrites } = this.deps;
+    if (!(await this.deps.atlassian.isConnected()))
+      throw new ValidationError("Connect Jira in Settings → Jira first", { field: "ticketKey" });
+    const snapshot = await this.deps.commands.execute(
+      new DraftJiraCommentCommand(runId, key, async () => {
+        const ticket = await requireOwnTicket(jiraWrites.direct, key);
+        return jiraWrites.drafts.draft({
+          runId,
+          purpose: "manual",
+          reason: `Post the RCA as a comment on ${ticket.key}.`,
+          draft: {
+            kind: "jiraComment",
+            payload: { issueKey: ticket.key, body: jiraWrites.renderComment(rca) },
+          },
+        });
+      }),
+      actor,
+    );
+    return this.approval(snapshot.id);
+  }
+
+  /** Runs the audited send; a failed write is on the approval (reason + Send again), so it's answered, not thrown. */
+  private async sendJira(approvalId: string, trigger: JiraSendTrigger, actor: Actor): Promise<ApprovalDto> {
+    try {
+      await this.deps.commands.execute(
+        new ExecuteJiraActionCommand(this.deps.jiraWrites.executor, approvalId, trigger),
+        actor,
+      );
+    } catch (error: unknown) {
+      if (!(error instanceof JiraActionFailedError)) throw error;
+    }
+    return this.approval(approvalId);
+  }
+
+  private approval(approvalId: string): ApprovalDto {
+    const approval = this.deps.approvalStore.get(approvalId);
+    if (!approval) throw new NotFoundError(`No approval ${approvalId}`);
+    return approval;
   }
 
   eventsSince(runId: string, afterSeq: number): StoredRunEvent[] {

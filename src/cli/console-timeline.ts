@@ -6,6 +6,7 @@ import type {
   AgentText,
   ApprovalRequested,
   ApprovalResolved,
+  JiraActionFinished,
   InvestigationCompleted,
   InvestigationFailed,
   InvestigationStarted,
@@ -142,5 +143,10 @@ export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer
 
   visitSandboxChosen(event: SandboxChosen): string {
     return `✓ sandbox ${event.enabled ? "on" : "off"} (${event.via})`;
+  }
+
+  visitJiraActionFinished(event: JiraActionFinished): string {
+    const detail = event.detail ? `: ${oneLine(event.detail)}` : "";
+    return `${event.outcome === "sent" ? "✓ sent to Jira" : "✗ Jira update failed"} (${event.issueKey})${detail}`;
   }
 }

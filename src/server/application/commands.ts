@@ -5,13 +5,18 @@ import type { ApprovalSnapshot, DecisionChannel } from "../domain/approval/appro
 import type { RunRequest } from "../domain/run/run-request.js";
 import type { Run } from "../domain/run/run.js";
 import { NotFoundError, ValidationError } from "../core/errors.js";
-import type { ApprovalBroker } from "../permissions/approval-broker.js";
+import type { ApprovalDecider } from "../permissions/approval-broker.js";
 import type { ProjectStore, RunStore, SettingsStore } from "../persistence/stores.js";
 import type { Command } from "./command-bus.js";
 import type { ProjectRemover } from "./project-remover.js";
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
 import type { SandboxChoiceChannel } from "../domain/run/run-events.js";
+import type {
+  JiraActionExecutor,
+  JiraSendResult,
+  JiraSendTrigger,
+} from "../jira-actions/jira-action-executor.js";
 
 export class StartRunCommand implements Command<Run> {
   readonly name = "run.start";
@@ -94,7 +99,7 @@ export class DecideApprovalCommand implements Command<ApprovalSnapshot> {
   readonly name = "approval.decide";
 
   constructor(
-    private readonly approvals: ApprovalBroker,
+    private readonly approvals: ApprovalDecider,
     private readonly approvalId: string,
     private readonly approve: boolean,
     private readonly via: DecisionChannel,
@@ -217,5 +222,43 @@ export class ChooseSandboxCommand implements Command<void> {
 
   execute(): void {
     this.broker.choose(this.runId, this.enabled, this.via);
+  }
+}
+
+/** Sends one approved Jira draft (PLAN §9.3): on your Approve, or your Send again after a failure. */
+export class ExecuteJiraActionCommand implements Command<JiraSendResult> {
+  readonly name = "jira.execute";
+
+  constructor(
+    private readonly executor: Pick<JiraActionExecutor, "send">,
+    private readonly approvalId: string,
+    private readonly trigger: JiraSendTrigger,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { approvalId: this.approvalId, trigger: this.trigger };
+  }
+
+  execute(): Promise<JiraSendResult> {
+    return this.executor.send(this.approvalId, this.trigger);
+  }
+}
+
+/** "Draft to Jira" on a run's RCA: a comment draft that waits for your Approve. */
+export class DraftJiraCommentCommand implements Command<ApprovalSnapshot> {
+  readonly name = "jira.draft";
+
+  constructor(
+    private readonly runId: string,
+    private readonly ticketKey: string,
+    private readonly draft: () => Promise<ApprovalSnapshot>,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId, ticketKey: this.ticketKey };
+  }
+
+  execute(): Promise<ApprovalSnapshot> {
+    return this.draft();
   }
 }

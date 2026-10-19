@@ -3,7 +3,7 @@ import type { FixOutcome } from "../../../shared/schemas/fix.js";
 import type { ConfidenceLevel } from "../../../shared/constants.js";
 import type { CodeLocation, LikelyCause, RcaReport } from "../../../shared/schemas/rca.js";
 import type { RunStatus } from "./run-state.js";
-import type { DecisionChannel } from "../approval/approval.js";
+import type { ApprovalKind, DecisionChannel } from "../approval/approval.js";
 import type { LeadTurnEnd } from "../../../shared/schemas/events.js";
 
 /** Which lane of the run produced an event: the run itself, a phase, or a repo investigation. */
@@ -37,6 +37,7 @@ export interface RunEventVisitor<TResult> {
   visitAgentMessageSent(event: AgentMessageSent): TResult;
   visitSandboxChoiceRequested(event: SandboxChoiceRequested): TResult;
   visitSandboxChosen(event: SandboxChosen): TResult;
+  visitJiraActionFinished(event: JiraActionFinished): TResult;
 }
 
 /** Visitor pattern: every renderer (CLI, timeline DTO, Slack, Jira) implements {@link RunEventVisitor}. */
@@ -379,6 +380,8 @@ export class ApprovalRequested extends RunEvent {
     readonly input: Readonly<Record<string, unknown>>,
     readonly reason: string,
     readonly toolUseId: string | null,
+    /** A tool call, or a Jira draft (PLAN §9.3): a draft never pauses the run. */
+    readonly kind: ApprovalKind,
   ) {
     super(runId, at, source);
   }
@@ -467,5 +470,27 @@ export class SandboxChosen extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitSandboxChosen(this);
+  }
+}
+
+export type JiraActionOutcome = "sent" | "failed";
+
+/** An approved Jira action was sent (or failed, with why): PLAN §9.3. */
+export class JiraActionFinished extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly approvalId: string,
+    readonly issueKey: string,
+    readonly outcome: JiraActionOutcome,
+    /** What happened: the failure's reason, or a note such as "Already In Review". */
+    readonly detail: string | null,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitJiraActionFinished(this);
   }
 }

@@ -6,6 +6,7 @@ import type {
 } from "../../src/server/integrations/atlassian-mcp-client.js";
 import { ATLASSIAN_REQUESTED_SCOPES } from "../../src/server/integrations/atlassian-oauth.js";
 import type { AtlassianSite } from "../../src/server/integrations/atlassian-payloads.js";
+import type { JiraTransition, JiraWriteTools } from "../../src/server/integrations/jira-writer.js";
 
 export const MCP_URL = "https://mcp.atlassian.com/v2/mcp";
 const AUTH_SERVER = "https://auth.atlassian.test/tenant-1";
@@ -111,7 +112,7 @@ const ME_EMAIL = "me@acme.test";
 export const issuePayload = (overrides: Record<string, unknown> = {}): unknown => ({
   data: {
     id: "55584",
-    key: "SIL-11047",
+    key: "ABC-123",
     appliedContentFormat: "markdown",
     fields: {
       summary: "Cart total crashes",
@@ -208,6 +209,58 @@ export class FakeAtlassianTools implements AtlassianTools {
 
   reset(): Promise<void> {
     this.resets += 1;
+    return Promise.resolve();
+  }
+}
+
+/** One call the fake write path received. */
+export type FakeJiraWrite =
+  | {
+      readonly tool: "addComment";
+      readonly cloudId: string;
+      readonly issueKey: string;
+      readonly body: string;
+    }
+  | {
+      readonly tool: "transition";
+      readonly cloudId: string;
+      readonly issueKey: string;
+      readonly transitionId: string;
+    };
+
+/**
+ * The Jira write path with no network: records every write (and transitions read), and can be told to fail.
+ * Never real Jira in tests.
+ */
+export class FakeJiraWriter implements JiraWriteTools {
+  readonly writes: FakeJiraWrite[] = [];
+  transitionReads = 0;
+  /** The next writes throw this (e.g. Atlassian refusing); null: they succeed. */
+  failWith: Error | null = null;
+
+  constructor(
+    public available: JiraTransition[] = [
+      { id: "21", toStatus: "In Progress" },
+      { id: "31", toStatus: "In Review" },
+    ],
+  ) {}
+
+  transitions(): Promise<JiraTransition[]> {
+    this.transitionReads += 1;
+    return Promise.resolve(this.available);
+  }
+
+  addComment(cloudId: string, issueKey: string, body: string): Promise<void> {
+    return this.record({ tool: "addComment", cloudId, issueKey, body });
+  }
+
+  transition(cloudId: string, issueKey: string, transitionId: string): Promise<void> {
+    return this.record({ tool: "transition", cloudId, issueKey, transitionId });
+  }
+
+  private record(write: FakeJiraWrite): Promise<void> {
+    if (this.failWith) return Promise.reject(this.failWith);
+    this.writes.push(write);
     return Promise.resolve();
   }
 }

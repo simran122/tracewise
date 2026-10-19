@@ -21,12 +21,12 @@ const signedIn = { require: (): Promise<void> => Promise.resolve() };
 describe("ClaudeJiraGateway", () => {
   it("fetches my open bugs with no project filter", async () => {
     const { session, prompts } = fakeSession({
-      tickets: [{ key: "SIL-1", summary: "Boom", status: "To Do", project: "SIL" }],
+      tickets: [{ key: "ABC-1", summary: "Boom", status: "To Do", project: "SIL" }],
     });
     const tickets = await new ClaudeJiraGateway(session, signedIn).myTickets();
 
     expect(tickets).toHaveLength(1);
-    expect(tickets[0]?.key).toBe("SIL-1");
+    expect(tickets[0]?.key).toBe("ABC-1");
     expect(prompts[0]).toContain("assignee = currentUser()");
     expect(prompts[0]).toContain("issuetype = Bug");
     expect(prompts[0]).not.toContain("project =");

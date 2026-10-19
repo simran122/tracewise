@@ -22,9 +22,12 @@ const decided = (approve: boolean, note: string | null): ApprovalDto => ({
   decidedAt: "2026-10-16T10:01:00.000Z",
 });
 
+const AT = "2026-10-16T10:02:00.000Z";
+
 const card = (
   <ApprovalCard
     approvalId="a1"
+    kind="tool"
     toolName="Bash"
     input={{ command: "node repro.js" }}
     reason="Runs code on your machine"
@@ -63,5 +66,65 @@ describe("ApprovalCard", () => {
     await user.type(screen.getByLabelText(/Why deny/), "not on my machine");
     await user.click(screen.getByRole("button", { name: "Deny" }));
     await expect.poll(() => bodies).toEqual([{ approve: false, note: "not on my machine" }]);
+  });
+
+  it("shows a Jira comment draft as it will read, with the exact Markdown and the ticket linked", async () => {
+    server.use(
+      http.get("/api/jira/connection", () =>
+        HttpResponse.json({ connected: true, jiraWrite: true, site: "acme.atlassian.net" }),
+      ),
+    );
+    const body = "**Tracewise RCA: Cart crashes**\n\n## Root cause\n\nA rename.";
+    const { container } = renderWithQuery(
+      <ApprovalCard
+        approvalId="j1"
+        kind="jiraComment"
+        toolName="addOrEditJiraIssueComment"
+        input={{ issueKey: "ABC-1", body }}
+        reason="Post the RCA as a comment on ABC-1."
+        state="pending"
+        note={null}
+      />,
+    );
+    expect(await screen.findByRole("link", { name: "ABC-1" })).toHaveAttribute(
+      "href",
+      "https://acme.atlassian.net/browse/ABC-1",
+    );
+    expect(screen.getByRole("heading", { name: "Root cause" })).toBeInTheDocument();
+    expect(screen.getByText(/## Root cause/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve and send" })).toBeInTheDocument();
+    await expectAccessible(container);
+  });
+
+  it("shows a status move as one line, and a failed send with its reason and Send again", async () => {
+    const sent: string[] = [];
+    server.use(
+      http.post("/api/approvals/j2/send", ({ params }) => {
+        sent.push(String(params["id"] ?? "j2"));
+        return HttpResponse.json({
+          ...decided(true, null),
+          id: "j2",
+          kind: "jiraTransition",
+          jiraAction: { state: "sent", issueKey: "ABC-1", attempts: 2, detail: null, sentAt: AT },
+        });
+      }),
+    );
+    renderWithQuery(
+      <ApprovalCard
+        approvalId="j2"
+        kind="jiraTransition"
+        toolName="transitionJiraIssue"
+        input={{ issueKey: "ABC-1", toStatus: "In Review" }}
+        reason="Move ABC-1 to In Review: the run succeeded."
+        state="approved"
+        note={null}
+        jira={{ state: "failed", detail: "No 'In Review' transition from 'Done'" }}
+      />,
+    );
+    expect(screen.getByText(/Transition/)).toHaveTextContent("Transition ABC-1 → In Review");
+    expect(screen.getByText("Not sent")).toBeInTheDocument();
+    expect(screen.getByText("No 'In Review' transition from 'Done'")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await expect.poll(() => sent).toHaveLength(1);
   });
 });

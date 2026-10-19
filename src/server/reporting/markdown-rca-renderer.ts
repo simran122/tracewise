@@ -6,6 +6,7 @@ import {
   type ListBlock,
   type ParagraphBlock,
   type RcaBlockVisitor,
+  type RcaSection,
   buildRcaDocument,
 } from "./rca-document.js";
 
@@ -24,10 +25,14 @@ const escapeCell = (value: string): string => value.replaceAll("|", "\\|").repla
 export class MarkdownRcaRenderer implements RcaBlockVisitor<string> {
   render(report: RcaReport): string {
     const document = buildRcaDocument(report);
-    const sections = document.sections.map(
-      (section) => `## ${section.title}\n\n${section.blocks.map((block) => block.accept(this)).join("\n\n")}`,
-    );
-    return [`# ${document.title}`, ...sections].join("\n\n").concat("\n");
+    return [`# ${document.title}`, ...document.sections.map((section) => this.renderSection(section))]
+      .join("\n\n")
+      .concat("\n");
+  }
+
+  protected renderSection(section: RcaSection): string {
+    const blocks = section.blocks.map((block) => block.accept(this)).filter((text) => text !== "");
+    return `## ${section.title}\n\n${blocks.join("\n\n")}`;
   }
 
   visitParagraph(block: ParagraphBlock): string {

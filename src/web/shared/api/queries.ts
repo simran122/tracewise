@@ -27,6 +27,7 @@ import {
   jiraConnectionSchema,
   jiraTicketSummarySchema,
 } from "../../../shared/schemas/jira.js";
+import type { JiraDraftRequest } from "../../../shared/schemas/jira-actions.js";
 import { type BitbucketStatus, bitbucketStatusSchema } from "../../../shared/schemas/bitbucket.js";
 import {
   type AddCredential,
@@ -162,8 +163,7 @@ export const useRestartForSelfHeal = (): UseMutationResult<void, Error, void> =>
 export const useDismissHealthNotice = (): UseMutationResult<void, Error, number> => {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) =>
-      requestVoid(`/api/health-notices/${String(id)}/dismiss`, { method: "POST" }),
+    mutationFn: (id: number) => requestVoid(`/api/health-notices/${String(id)}/dismiss`, { method: "POST" }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.healthNotices }),
   });
 };
@@ -181,6 +181,39 @@ export const useDecideApproval = (): UseMutationResult<ApprovalDto, Error, Decid
         client.invalidateQueries({ queryKey: queryKeys.approvals() }),
         client.invalidateQueries({ queryKey: queryKeys.run(approval.runId) }),
       ]),
+  });
+};
+
+const JIRA_KINDS = "jiraComment,jiraTransition";
+
+/** Approved Jira updates (PLAN §9.3), newest first: the Approvals page shows the ones that didn't send. */
+export const useJiraUpdates = (): UseQueryResult<ApprovalDto[]> =>
+  useQuery({
+    queryKey: queryKeys.approvals("approved-jira"),
+    queryFn: ({ signal }) =>
+      request(`/api/approvals?status=approved&kinds=${JIRA_KINDS}`, z.array(approvalDtoSchema), { signal }),
+  });
+
+/** Send again on a Jira update that failed: only ever on your click. */
+export const useSendJiraAgain = (): UseMutationResult<ApprovalDto, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      request(`/api/approvals/${encodeURIComponent(id)}/send`, approvalDtoSchema, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.approvals() }),
+  });
+};
+
+/** "Draft to Jira" on a run's RCA; the draft then waits in Approvals. */
+export const useDraftToJira = (runId: string): UseMutationResult<ApprovalDto, Error, JiraDraftRequest> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: JiraDraftRequest) =>
+      request(`/api/runs/${encodeURIComponent(runId)}/jira-drafts`, approvalDtoSchema, {
+        method: "POST",
+        body,
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.approvals() }),
   });
 };
 
@@ -209,7 +242,8 @@ export const useChooseSandbox = (runId: string): UseMutationResult<void, Error, 
 export const useFixRun = (runId: string): UseMutationResult<RunSummary, Error, void> => {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => request(`/api/runs/${encodeURIComponent(runId)}/fix`, runSummarySchema, { method: "POST" }),
+    mutationFn: () =>
+      request(`/api/runs/${encodeURIComponent(runId)}/fix`, runSummarySchema, { method: "POST" }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
   });
 };
@@ -219,7 +253,10 @@ export const useChangeMode = (runId: string): UseMutationResult<RunSummary, Erro
   const client = useQueryClient();
   return useMutation({
     mutationFn: (mode: RunMode) =>
-      request(`/api/runs/${encodeURIComponent(runId)}/mode`, runSummarySchema, { method: "POST", body: { mode } }),
+      request(`/api/runs/${encodeURIComponent(runId)}/mode`, runSummarySchema, {
+        method: "POST",
+        body: { mode },
+      }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
   });
 };
@@ -318,9 +355,13 @@ export const useProjectCredentials = (projectId: string): UseQueryResult<Project
   useQuery({
     queryKey: queryKeys.projectCredentials(projectId),
     queryFn: ({ signal }) =>
-      request(`/api/projects/${encodeURIComponent(projectId)}/credentials`, z.array(projectCredentialSchema), {
-        signal,
-      }),
+      request(
+        `/api/projects/${encodeURIComponent(projectId)}/credentials`,
+        z.array(projectCredentialSchema),
+        {
+          signal,
+        },
+      ),
   });
 
 export const useAddCredential = (
@@ -341,9 +382,12 @@ export const useRemoveCredential = (projectId: string): UseMutationResult<void, 
   const client = useQueryClient();
   return useMutation({
     mutationFn: (credId: string) =>
-      requestVoid(`/api/projects/${encodeURIComponent(projectId)}/credentials/${encodeURIComponent(credId)}`, {
-        method: "DELETE",
-      }),
+      requestVoid(
+        `/api/projects/${encodeURIComponent(projectId)}/credentials/${encodeURIComponent(credId)}`,
+        {
+          method: "DELETE",
+        },
+      ),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projectCredentials(projectId) }),
   });
 };
