@@ -38,6 +38,8 @@ const appConfigSchema = z.strictObject({
   sourceProbeTimeoutMs: positiveInt,
   /** Auto mode: how long "Can't reach …" waits before the run goes on without those sources. */
   sourceCheckAutoContinueMs: positiveInt,
+  /** Evidence ledger: a repeat of the same data check within this window gets the earlier digest. */
+  ledgerFreshMs: positiveInt,
   trustedDocDomains: z.array(z.string().min(3)).min(1),
   /** One answer to your chat message: as broad as a question can be (a report may take dozens of queries). */
   chatLimits: sessionLimitsSchema,
@@ -107,6 +109,7 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
     leadIdleMs: env["DEBUG_AGENT_LEAD_IDLE_MS"] ?? 15 * MINUTE,
     sourceProbeTimeoutMs: env["DEBUG_AGENT_SOURCE_PROBE_TIMEOUT_MS"] ?? 8_000,
     sourceCheckAutoContinueMs: env["DEBUG_AGENT_SOURCE_CHECK_AUTO_MS"] ?? 2 * MINUTE,
+    ledgerFreshMs: env["DEBUG_AGENT_LEDGER_FRESH_MS"] ?? 10 * MINUTE,
     trustedDocDomains:
       env["DEBUG_AGENT_DOC_DOMAINS"]
         ?.split(",")

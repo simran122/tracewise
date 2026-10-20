@@ -278,10 +278,11 @@ describe("an unreachable source is a precondition, not a finding (run 97dbc07c)"
     expect(facts).toEqual(
       expect.arrayContaining([
         "Server (SSH logs) 'Parallel Dev': unreachable (ECONNREFUSED) at run start; the user continued without it (Needs WireGuard).",
-        "Server (SSH logs) 'Parallel Dev': unreachable (ECONNREFUSED) during the run (Needs WireGuard).",
         "Redis 'Cache': reachable at run start.",
       ]),
     );
+    // Seen again during the run, the same failure stays one fact (run 97dbc07c stored it three times).
+    expect(facts.filter((fact) => fact.includes("ECONNREFUSED"))).toHaveLength(1);
     expect(synthesisPrompts[0]).toContain('set "rootCause.kind" to "inconclusive"');
     expect(finished.rca?.rootCause.kind).toBe("inconclusive");
     expect(finished.rca?.title).toMatch(/^Inconclusive:/);

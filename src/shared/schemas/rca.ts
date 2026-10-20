@@ -231,6 +231,42 @@ export const repoFindingsOutputSchema = z.strictObject({
     .describe("Questions another repository's specialist could settle from its code; empty if none"),
 });
 
+/** Sizes of a cross-check's answer: only what changed. */
+export const DELTA_LIMITS = { note: 400, evidence: 4, shortList: 3 } as const;
+
+/**
+ * What a specialist writes in the cross-check round: only what changed since its findings (run 97dbc07c: a full
+ * rewrite re-checked what was ruled out and turned a side remark into the fix target). Merged into its findings by
+ * the app; everything it doesn't mention stays as it was.
+ */
+export const findingsDeltaSchema = z.strictObject({
+  repoId: z.string().min(1),
+  specialist: specialistSchema,
+  rootCause: z
+    .enum(["keep", "replace", "withdraw"])
+    .describe(
+      "keep: your root-cause candidate stands · replace: use newRootCauseCandidate · withdraw: it no longer holds and you have none",
+    ),
+  newRootCauseCandidate: codeLocationSchema
+    .nullable()
+    .describe("Only with rootCause 'replace'; otherwise null"),
+  confidence: confidenceSchema.nullable().describe("Your confidence if it changed; null keeps it"),
+  note: z
+    .string()
+    .max(DELTA_LIMITS.note)
+    .nullable()
+    .describe("What changed and why, in one or two sentences; null when nothing changed"),
+  evidence: z
+    .array(evidenceItemOutputSchema)
+    .max(DELTA_LIMITS.evidence)
+    .describe("New evidence only: never repeat what you reported before"),
+  ruledOut: z.array(ruledOutSchema).max(DELTA_LIMITS.shortList).describe("Newly ruled out only"),
+  openQuestions: z
+    .array(text)
+    .max(DELTA_LIMITS.shortList)
+    .describe("New questions only the user can answer; empty if none"),
+});
+
 /** An independent agent's check of the RCA's root cause: did a fresh look confirm it? */
 export const rcaVerdictSchema = z.strictObject({
   verified: z.boolean().describe("True only if a fresh look confirmed the stated root cause with evidence"),
@@ -332,6 +368,7 @@ export type RcaReport = z.infer<typeof rcaReportSchema>;
 export type RcaVerdict = z.infer<typeof rcaVerdictSchema>;
 export type RcaNarrative = z.infer<typeof rcaNarrativeSchema>;
 export type RepoFindingsOutput = z.infer<typeof repoFindingsOutputSchema>;
+export type FindingsDelta = z.infer<typeof findingsDeltaSchema>;
 export type LikelyCause = z.infer<typeof likelyCauseSchema>;
 export type FixChange = RcaReport["fix"]["changes"][number];
 

@@ -202,8 +202,34 @@ describe("PermissionGate chain: asks the user", () => {
     ["reading a file elsewhere on the Mac", bash("cat /Users/someone/Documents/notes.txt")],
     ["cd outside the repos", bash("cd /etc && ls")],
     ["grep through the home folder", bash("grep -r password ~/Projects")],
+    // localhost is this Mac, not remote: the local rules apply (here: an unknown program asks in Manual).
+    ["nc to a local Redis", bash("nc -z localhost 6379")],
+    ["nc to 127.0.0.1 with a timeout", bash("nc -zv -w 3 127.0.0.1 6379")],
+    ["socat to a local port", bash("socat - TCP:127.0.0.1:6379")],
   ])("asks for %s", async (_label, request) => {
     expect(await verdictOf(request)).toBe("ask");
+  });
+});
+
+describe("PermissionGate chain: raw sockets", () => {
+  it.each([
+    ["nc to a remote host", bash("nc -z 10.8.0.1 6379")],
+    ["nc to local and remote at once", bash("nc -z localhost 6379 && nc -z db.internal 5432")],
+    ["telnet to a remote host", bash("telnet db.internal 5432")],
+    ["socat to a remote host", bash("socat - TCP:db.internal:5432")],
+  ])("blocks %s with the remote-machines message", async (_label, request) => {
+    const verdict = await gate().verdict(request);
+    expect(verdict).toEqual({
+      kind: "deny",
+      message:
+        "Blocked: agents reach other machines only through the app's data tools (servers, databases, APIs), never " +
+        "directly from your Mac. Services on localhost are fine.",
+    });
+  });
+
+  it("never says 'over SSH' for a local service", async () => {
+    const verdict = await gate().verdict(bash("nc -z localhost 6379"));
+    expect(verdict.kind === "deny" ? verdict.message : "").not.toContain("SSH");
   });
 });
 

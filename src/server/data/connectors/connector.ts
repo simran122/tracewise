@@ -72,6 +72,11 @@ export interface SourceToolSpec<H> {
   readonly preview?: (args: Record<string, unknown>) => FixPreview;
   /** A confirmation: changes Tracewise's own settings after you confirm (gets the arguments, `source` included). */
   readonly confirm?: (args: Record<string, unknown>) => string;
+  /**
+   * False for a read that isn't evidence about the system (e.g. Tracewise's own API notes): it's never served from the
+   * run's evidence ledger. Every other read-only tool is.
+   */
+  readonly evidence?: false;
   run(handle: H, args: Record<string, unknown>, scope: ToolScope): Promise<unknown>;
 }
 
@@ -139,6 +144,8 @@ export const connectorTools = <K extends DataSourceKind, H>(
     }),
     ...(spec.preview ? { preview: onSource(spec.preview) } : {}),
     ...(spec.confirm ? { confirm: spec.confirm as (args: unknown) => string } : {}),
+    evidence: spec.evidence ?? (!spec.preview && !spec.confirm),
+    sourceKind: connector.kind,
     run: async (raw, context) => {
       const args = raw as Record<string, unknown> & { readonly source: string };
       const source = context.sources.find((s) => s.id === args.source);

@@ -2,12 +2,15 @@ import type { SandboxGate } from "./sandbox-gate.js";
 import type { SourceGate } from "./source-gate.js";
 import type { z } from "zod";
 import { type RunPhase, type SpecialistName, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
+import type { BriefCheck } from "../../shared/schemas/brief.js";
 import {
+  type FindingsDelta,
   type RcaReport,
   type RcaVerdict,
   type RepoFindings,
   type RepoFindingsOutput,
   type TriagePlan,
+  findingsDeltaSchema,
   rcaNarrativeSchema,
   rcaVerdictSchema,
   repoFindingsOutputSchema,
@@ -66,7 +69,17 @@ export interface RunOrchestratorDeps {
   readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "crossCheckRounds">;
   /** Installed skills, to name the pinned version of each one used under the RCA's "Related". */
   readonly skills: PinnedSkills;
+  /** The run's evidence ledger: its checks go into the brief ("Already checked") before each prompt. */
+  readonly ledger: EvidenceCurator;
 }
+
+/** Hands the run's checks so far to the brief (and lets every agent of the run see their digests from then on). */
+export interface EvidenceCurator {
+  curate(runId: string): BriefCheck[];
+}
+
+/** No ledger (the CLI): nothing is ever "already checked". */
+export const NO_EVIDENCE: EvidenceCurator = { curate: () => [] };
 
 export interface PinnedSkills {
   pinned(name: string): { readonly source: string; readonly commitSha: string } | null;
@@ -368,14 +381,14 @@ export class RunOrchestrator {
       .useBrowser(this.deps.browser.access(request, source)?.tools ?? null)
       .resume(sessionId);
     try {
+      // Only what changed comes back, merged into the findings (not a full rewrite).
       const result = await this.deps.structured.execute(
         this.deps.policy.apply(builder, { run, source }).value,
-        repoFindingsOutputSchema,
-        this.findingsValidator(investigation),
+        findingsDeltaSchema,
+        this.deltaValidator(investigation),
         this.context(run, source, signal),
       );
-      investigation.revise(result.value);
-      this.publishCompleted(run, source, investigation.repoId, result.value);
+      this.publishCompleted(run, source, investigation.repoId, investigation.applyDelta(result.value));
     } catch (error: unknown) {
       if (signal.aborted) throw error;
       this.deps.logger.warn("Cross-check failed; keeping the first findings", {
@@ -401,15 +414,38 @@ export class RunOrchestrator {
     });
   }
 
+  private deltaValidator(investigation: RepoInvestigation): z.ZodType<FindingsDelta> {
+    return findingsDeltaSchema.superRefine((delta, ctx) => {
+      if (delta.repoId !== investigation.repoId)
+        ctx.addIssue({ code: "custom", path: ["repoId"], message: `must be "${investigation.repoId}"` });
+      if (delta.specialist !== investigation.specialist)
+        ctx.addIssue({
+          code: "custom",
+          path: ["specialist"],
+          message: `must be "${investigation.specialist}"`,
+        });
+      if (delta.rootCause === "replace" && !delta.newRootCauseCandidate)
+        ctx.addIssue({
+          code: "custom",
+          path: ["newRootCauseCandidate"],
+          message: 'required when rootCause is "replace"',
+        });
+    });
+  }
+
   private requireBrief(run: Run): RunBrief {
     if (!run.brief) throw new Error("The run brief is missing; triage must create it first");
     return run.brief;
   }
 
-  /** The brief with the source-health map folded in: sources that went down since the last prompt become facts. */
+  /**
+   * The brief with the source-health map and the evidence ledger folded in: sources that went down since the last
+   * prompt become facts, and the checks made so far become "Already checked".
+   */
   private currentBrief(run: Run): RunBrief {
     const brief = this.requireBrief(run);
     brief.recordSourceHealth(this.deps.sourceGate.health(run.id));
+    brief.recordChecks(this.deps.ledger.curate(run.id));
     return brief;
   }
 

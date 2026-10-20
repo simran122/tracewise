@@ -52,6 +52,14 @@ export const unreachableCode = (error: unknown): string | null => {
   return null;
 };
 
+const UNREACHABLE_CODE_PATTERN = new RegExp(
+  `\\b(${[...new Set(Object.values(UNREACHABLE_KEYS))].join("|")})\\b`,
+);
+
+/** The unreachable code a text names (an agent's excerpt "connect ECONNREFUSED 10.0.0.1:22" → "ECONNREFUSED"). */
+export const unreachableCodeIn = (text: string): string | null =>
+  UNREACHABLE_CODE_PATTERN.exec(text)?.[1] ?? null;
+
 /** Tracewise's own connect deadline expired. */
 export class ConnectTimeoutError extends Error {
   readonly code = "CONNECT_TIMEOUT";

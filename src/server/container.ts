@@ -102,13 +102,20 @@ import {
   GuardedSessionPolicy,
   RunWorkspaces,
 } from "./orchestrator/guarded-session-policy.js";
-import { NO_SKILLS, type PinnedSkills, RunOrchestrator } from "./orchestrator/run-orchestrator.js";
+import {
+  type EvidenceCurator,
+  NO_EVIDENCE,
+  NO_SKILLS,
+  type PinnedSkills,
+  RunOrchestrator,
+} from "./orchestrator/run-orchestrator.js";
 import { FixOrchestrator } from "./orchestrator/fix-orchestrator.js";
 import { GitRepoChanges } from "./fix/repo-changes.js";
 import { type SandboxGate, noSandboxQuestion } from "./orchestrator/sandbox-gate.js";
 import { type SourceGate, noSourceCheck } from "./orchestrator/source-gate.js";
 import { SourceCheckBroker } from "./application/source-check.js";
 import { SourceHealthLog } from "./data/source-health.js";
+import { EvidenceLedger } from "./data/evidence-ledger.js";
 import { ReadOnlyInvestigationPolicy, type SessionPolicy } from "./orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "./orchestrator/structured-session.js";
 import { ApprovalBroker, ApprovalDecisions } from "./permissions/approval-broker.js";
@@ -220,7 +227,11 @@ const buildOrchestrator = (
   core: Core,
   policy: SessionPolicy,
   parts: AgentParts,
-  gates: { readonly sandbox: SandboxGate; readonly sources: SourceGate },
+  gates: {
+    readonly sandbox: SandboxGate;
+    readonly sources: SourceGate;
+    readonly ledger: EvidenceCurator;
+  },
   memory: PastFixLookup,
   browser: BrowserPolicy,
   skills: PinnedSkills,
@@ -228,6 +239,7 @@ const buildOrchestrator = (
   new RunOrchestrator({
     sandboxGate: gates.sandbox,
     sourceGate: gates.sources,
+    ledger: gates.ledger,
     memory,
     browser,
     structured: parts.structured,
@@ -264,7 +276,7 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
       core,
       new ReadOnlyInvestigationPolicy(),
       buildAgentParts(core),
-      { sandbox: noSandboxQuestion, sources: noSourceCheck },
+      { sandbox: noSandboxQuestion, sources: noSourceCheck, ledger: NO_EVIDENCE },
       NO_FIX_MEMORY,
       NO_BROWSER,
       NO_SKILLS,
@@ -340,6 +352,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   // Source reachability (pre-flight + failures later in a run): data tools write it, the orchestrator reads it.
   const sourceHealth = new SourceHealthLog();
+  // What each run already checked (data-source reads): repeats get the digest, the brief gets "Already checked".
+  const ledger = new EvidenceLedger(clock, config.ledgerFreshMs);
   const sourceChecks = new SourceCheckBroker(
     { health: (projectId, environment, timeoutMs) => tester.health(projectId, environment, timeoutMs) },
     sourceHealth,
@@ -400,6 +414,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     release: (runId) => {
       registry.revokeLease(chatLease(runId));
       workspaces.release(chatLease(runId));
+      // The chat after a run records its own checks; they go when its Lead closes (a live run keeps its ledger).
+      if (!runs.isActive(runId)) ledger.forget(runId);
     },
     auth: claude,
     idleMs: config.leadIdleMs,
@@ -411,7 +427,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       core,
       policy,
       parts,
-      { sandbox: sandboxChoices, sources: sourceChecks },
+      { sandbox: sandboxChoices, sources: sourceChecks, ledger },
       memory,
       browser,
       skills,
@@ -449,6 +465,9 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       (runId) => {
         sourceHealth.forget(runId);
       },
+      (runId) => {
+        ledger.forget(runId);
+      },
     ],
     events,
     clock,
@@ -463,6 +482,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     parts.prompts,
     policy,
     browser,
+    ledger,
     events,
     clock,
     logger,
@@ -588,6 +608,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     fixApprovals,
     audit,
     sourceHealth,
+    ledger,
   );
   const directJira = new McpJiraGateway(atlassianTools);
   const facade = new DebugAgentFacade({

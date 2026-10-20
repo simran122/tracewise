@@ -22,6 +22,10 @@ export const pastFixSchema = z.strictObject({
 
 export type PastFix = z.infer<typeof pastFixSchema>;
 
+/** How past RCAs are framed for agents, wherever they appear: earlier runs, not facts about this one. */
+export const PAST_RUNS_NOTE =
+  "Past runs (fix memory), not this run: they may not apply now. Check each date and confidence, and verify before relying on one.";
+
 /** Memory page sorts. `relevance` (best match first) applies only while searching. */
 export const MEMORY_SORTS = ["relevance", "date", "severity", "title"] as const;
 export type MemorySort = (typeof MEMORY_SORTS)[number];

@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { z } from "zod";
 import { ValidationError } from "../core/errors.js";
-import { FIX_MEMORY_TABLE_SQL, indexExistingRuns } from "../memory/fix-memory.js";
+import { FIX_MEMORY_TABLE_SQL, FORGET_INCONCLUSIVE_SQL, indexExistingRuns } from "../memory/fix-memory.js";
 import { SKILLS_TABLES_SQL, SKILL_LISTINGS_SQL, SKILL_TREES_SQL } from "../skills/skill-catalog.js";
 import { migrateProjectUrls } from "./migrations/project-urls.js";
 import { dropEnvironmentSites } from "./migrations/drop-environment-sites.js";
@@ -313,6 +313,11 @@ const MIGRATIONS: readonly Migration[] = [
     // Your note on what a data source needs from your network (e.g. "Needs WireGuard"), shown when it's unreachable.
     version: 26,
     sql: `ALTER TABLE data_sources ADD COLUMN network_hint TEXT;`,
+  },
+  {
+    // Fix memory keeps only RCAs that found a root cause: inconclusive ones indexed before that are dropped.
+    version: 27,
+    sql: FORGET_INCONCLUSIVE_SQL,
   },
 ];
 

@@ -26,10 +26,13 @@ import { noSandboxQuestion } from "../../../src/server/orchestrator/sandbox-gate
 import { type SourceGate, noSourceCheck } from "../../../src/server/orchestrator/source-gate.js";
 import type { SourceHealth } from "../../../src/shared/schemas/source-health.js";
 import {
+  type EvidenceCurator,
+  NO_EVIDENCE,
   NO_SKILLS,
   RunOrchestrator,
   withSkillsUsed,
 } from "../../../src/server/orchestrator/run-orchestrator.js";
+import type { FindingsDelta } from "../../../src/shared/schemas/rca.js";
 import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
 import {
@@ -54,13 +57,30 @@ type Script = (spec: SessionSpec, index: number) => ScriptedTurn | Error;
 const specialistOf = (spec: SessionSpec): SpecialistName =>
   SPECIALIST_NAMES.find((name) => name === spec.agent) ?? "dbg-debugger";
 
+const repoOfSpec = (spec: SessionSpec): string => (spec.cwd === "/repos/shop-web" ? "shop-web" : "shop-api");
+
+/** A cross-check's answer: nothing changed, unless `changes` says what did. */
+const delta = (spec: SessionSpec, changes: Partial<FindingsDelta> = {}): FindingsDelta => ({
+  repoId: repoOfSpec(spec),
+  specialist: specialistOf(spec),
+  rootCause: "keep",
+  newRootCauseCandidate: null,
+  confidence: null,
+  note: null,
+  evidence: [],
+  ruledOut: [],
+  openQuestions: [],
+  ...changes,
+});
+
 const happyScript: Script = (spec) => {
   if (spec.agent === TRIAGE_AGENT_NAME && spec.resumeSessionId === null) {
     return { structuredOutput: sampleTriagePlan(), sessionId: "triage-session" };
   }
   if (spec.agent === TRIAGE_AGENT_NAME) return { structuredOutput: sampleRcaNarrative() };
-  const repoId = spec.cwd === "/repos/shop-web" ? "shop-web" : "shop-api";
-  return { structuredOutput: sampleFindings(repoId, specialistOf(spec)) };
+  // A resumed specialist is the cross-check round: it answers with what changed only.
+  if (spec.resumeSessionId !== null) return { structuredOutput: delta(spec) };
+  return { structuredOutput: sampleFindings(repoOfSpec(spec), specialistOf(spec)) };
 };
 
 const setup = (
@@ -69,6 +89,7 @@ const setup = (
   crossCheckRounds = 0,
   browser: BrowserPolicy = NO_BROWSER,
   sourceGate: SourceGate = noSourceCheck,
+  ledger: EvidenceCurator = NO_EVIDENCE,
 ) => {
   const runner = new ScriptedSessionRunner(script);
   const events: RunEvent[] = [];
@@ -78,6 +99,7 @@ const setup = (
   const orchestrator = new RunOrchestrator({
     sandboxGate: noSandboxQuestion,
     sourceGate,
+    ledger,
     memory: NO_FIX_MEMORY,
     browser,
     skills: NO_SKILLS,
@@ -304,7 +326,8 @@ describe("RunOrchestrator", () => {
     (askOtherRepos: string[]): Script =>
     (spec, index) => {
       const base = happyScript(spec, index);
-      if (base instanceof Error || spec.agent === TRIAGE_AGENT_NAME) return base;
+      if (base instanceof Error || spec.agent === TRIAGE_AGENT_NAME || spec.resumeSessionId !== null)
+        return base;
       const findings = sampleFindings(
         spec.cwd === "/repos/shop-web" ? "shop-web" : "shop-api",
         specialistOf(spec),
@@ -338,6 +361,117 @@ describe("RunOrchestrator", () => {
         c.spec.resumeSessionId !== null,
     );
     expect(webCheck?.spec.prompt).toContain("- shop-api: Does the cart send qty or quantity?");
+  });
+
+  it("skips the cross-check when no specialist found a root-cause candidate (nothing in code to reconcile)", async () => {
+    const nothingFound: Script = (spec, index) => {
+      const base = happyScript(spec, index);
+      if (base instanceof Error || spec.agent === TRIAGE_AGENT_NAME || spec.resumeSessionId !== null)
+        return base;
+      return {
+        ...base,
+        structuredOutput: {
+          ...sampleFindings(repoOfSpec(spec), specialistOf(spec)),
+          rootCauseCandidate: null,
+        },
+      };
+    };
+    const { runner, execute } = setup(nothingFound, 2, 1);
+    expect((await execute()).status).toBe("succeeded");
+    expect(
+      runner.calls.filter((c) => c.spec.agent !== TRIAGE_AGENT_NAME && c.spec.resumeSessionId !== null),
+    ).toHaveLength(0);
+  });
+
+  it("merges the cross-check's delta into the findings instead of taking a rewrite", async () => {
+    const withDelta: Script = (spec, index) => {
+      if (
+        spec.agent !== TRIAGE_AGENT_NAME &&
+        spec.resumeSessionId !== null &&
+        repoOfSpec(spec) === "shop-api"
+      )
+        return {
+          structuredOutput: delta(spec, {
+            rootCause: "replace",
+            newRootCauseCandidate: { location: "shop-web:src/api/quote.js:6", mechanism: "Sends quantity" },
+            confidence: "medium",
+            note: "shop-web's request explains the 400 here.",
+            evidence: [
+              {
+                kind: "code",
+                source: "shop-web",
+                reference: "shop-web:src/api/quote.js:6",
+                excerpt: "quantity",
+              },
+            ],
+          }),
+        };
+      return happyScript(spec, index);
+    };
+    const { runner, execute } = setup(withDelta, 2, 1);
+    const run = await execute();
+    expect(run.status).toBe("succeeded");
+    const api = run.investigations.find((inv) => inv.repoId === "shop-api")?.findings;
+    const original = sampleFindings("shop-api", "dbg-api-debugger");
+    expect(api?.rootCauseCandidate?.location).toBe("shop-web:src/api/quote.js:6");
+    expect(api?.confidence).toBe("medium");
+    expect(api?.summary).toBe(
+      `${original.summary}\n\nCross-check: shop-web's request explains the 400 here.`,
+    );
+    // The earlier evidence stays; the new item is added, not swapped in.
+    expect(api?.evidence.map((e) => e.reference)).toEqual([
+      ...original.evidence.map((e) => e.reference),
+      "shop-web:src/api/quote.js:6",
+    ]);
+    // "keep" leaves shop-web's findings exactly as they were.
+    expect(run.investigations.find((inv) => inv.repoId === "shop-web")?.findings).toEqual(
+      sampleFindings("shop-web", "dbg-frontend-debugger"),
+    );
+    // The round asks for a delta, with its limits, and says not to re-check what's settled.
+    const check = runner.calls.find(
+      (c) => c.spec.resumeSessionId !== null && c.spec.agent !== TRIAGE_AGENT_NAME,
+    );
+    expect(check?.spec.prompt).toContain("Return **only what changed**");
+    expect(check?.spec.prompt).toContain('"note" at most 400 characters');
+    expect(check?.spec.prompt).toContain("Don't re-check hypotheses marked refuted");
+  });
+
+  it("puts the evidence ledger's checks into the brief as 'Already checked', never another agent's raw output", async () => {
+    const raw = `${"x".repeat(250)}RAW-TAIL-ONLY-IN-THE-FULL-RESULT`;
+    const ledger: EvidenceCurator = {
+      curate: () => [
+        {
+          key: "k1",
+          source: "orders-db",
+          check: 'pg_query {"sql":"SELECT 1"}',
+          at: "2026-10-16T09:58:00.000Z",
+          // A digest: 200 characters at most, cut before the raw tail.
+          result: raw.slice(0, 200),
+        },
+      ],
+    };
+    const { runner, execute } = setup(happyScript, 2, 0, NO_BROWSER, noSourceCheck, ledger);
+    await execute();
+    const specialists = runner.calls.filter((c) => c.spec.agent !== TRIAGE_AGENT_NAME);
+    expect(specialists.length).toBeGreaterThan(0);
+    for (const call of specialists) {
+      expect(call.spec.prompt).toContain("Already checked in this run");
+      expect(call.spec.prompt).toContain('- orders-db · pg_query {"sql":"SELECT 1"} · 09:58 UTC · xxx');
+      expect(call.spec.prompt).not.toContain("RAW-TAIL-ONLY-IN-THE-FULL-RESULT");
+    }
+  });
+
+  it("puts the report limits into the investigation and synthesis prompts", async () => {
+    const { runner, execute } = setup(happyScript);
+    await execute();
+    const investigation = runner.calls.find((c) => c.spec.agent !== TRIAGE_AGENT_NAME);
+    expect(investigation?.spec.prompt).toContain('"summary" at most\n1200 characters');
+    expect(investigation?.spec.prompt).toContain("at most 8 evidence items");
+    const synthesis = runner.calls.find(
+      (c) => c.spec.agent === TRIAGE_AGENT_NAME && c.spec.resumeSessionId !== null,
+    );
+    expect(synthesis?.spec.prompt).toContain('"title" at most 160 characters');
+    expect(synthesis?.spec.prompt).toContain("most 1500 characters");
   });
 
   it("skips the cross-check when it is disabled or not needed", async () => {

@@ -20,14 +20,24 @@ Read this block first in a new session; the detailed history follows under "Prog
 database-container suite (`check:full`, Docker) is not run: no Docker here, `npm run check` is the bar. The app runs as a
 launchd service at http://localhost:4317: `npm run service:install` once builds it and starts it at every login (it
 restarts if it crashes); `npm run service:restart` after every change; logs in `~/.debug-agent/logs/server.log`.
-Database at migration **26**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
+Database at migration **27**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
 
 **Shipped 2026-10-20: wrong-RCA prevention (P4d run 97dbc07c, `~/.debug-agent/handoff/p4d-run1-findings.md` top fixes 1–2 + the safety bug):**
 - **Source reachability is a precondition** (§8a): a pre-flight tests every data source of the run's environment in parallel before triage (`ConnectionTester.health`, 8 s each); an unreachable one pauses the run at **"Can't reach: X (server)" → Retry / Continue without** (`SourceCheckBroker`, status `awaitingSourceCheck`); it asks in Auto too and continues without after 2 min. Connect failures (`ECONNREFUSED`, `ETIMEDOUT`, `EHOSTUNREACH`, `ENETUNREACH`, `ENOTFOUND`, `EAI_AGAIN`, SSH handshake timeout, Tracewise's 15 s connect deadline) are classified by a lookup map (`source-health.ts`) into `SOURCE_UNREACHABLE (<code>)` with a fixed "probably your VPN; record it as a gap, tell the user" hint; a failure mid-run never pauses. The per-run source-health map becomes brief facts. Optional per-source **Network note** (e.g. "Needs WireGuard"; migration 26 `data_sources.network_hint`). Protocol, triage and synthesis prompts: an unreachable source is never a symptom or a root cause.
 - **Inconclusive RCAs, gated Fix:** `rootCause.kind: found | inconclusive` (required from agents, defaults to `found` on stored RCAs); the RCA tab shows an **Inconclusive** pill and what blocked it. Fix changes carry `kind: code | operational | none`; `fixTargets` takes only `code`. Fix it is off (with the reason) for inconclusive or low-confidence RCAs (`fixBlockReason`, shared server/web) and asks first in a small confirmation listing the repos with uncommitted / unpushed work (`GET /api/runs/:id/fix`, read-only git).
 - **Safety:** with the run's sandbox on, a Bash call with `dangerouslyDisableSandbox` asks in every mode (`UnsandboxedCommandHandler`, `askAlways`, §9.2).
 - **Fix-phase time discipline (top fix 3, 2026-10-20):** the fix prompt runs the repo's checks **once at HEAD first**, bounded (runner timeout flags), and reports checks that fail there for environmental reasons (local service, network, credentials, hangs) as `FixReport.preExistingFailures` instead of chasing them; after the change, no new failures. Fix sessions cap every Bash command at **3 min** (`fixTime.bashTimeoutMs` → `BASH_MAX_TIMEOUT_MS`, plus `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` so a command that hits it stops instead of going to the background). A **soft budget of 15 min** per repo (`fixTime.softBudgetMs`) stops the session and resumes it once with a wrap-up prompt: it returns its FixReport with `remaining`; the 60 min hard limit stays. Sandbox on: `network.allowLocalBinding: true`, so a local Redis/DB is reachable (macOS; Linux can't). Every session runs in its own process group, killed as a whole when it ends. `/fix` opens the same confirmation as Fix it. The disabled Fix it's reason sits under the actions (and describes the button).
-- Next from the findings: top fixes 4–6 (evidence ledger, cross-check delta, Lead digest/control, RCA revision from chat, SSE multiplexing).
+- **Stop repeated work (top fixes 4–5 + leftovers, 2026-10-20):**
+  - **Evidence ledger** (`EvidenceLedger`, per run, cleared when the run ends and when a finished run's chat Lead closes): every data-source read (connector reads, `kms_fetch`; never code/file reads, approved actions or confirmations) is recorded by the data-tool layer, keyed by tool + normalised arguments (defaults applied, key order and whitespace ignored; time-range arguments are part of them); value: seq, agent, time, a ≤200-char redacted and PII-masked digest or the error class (`SOURCE_UNREACHABLE (ECONNREFUSED)`). An exact repeat within `DEBUG_AGENT_LEDGER_FRESH_MS` (10 min) gets "Already fetched at HH:MM UTC (seq N) by <agent>: <digest>. Pass refresh:true if the data may have changed." (every evidence tool takes `refresh`). Cross-agent rule in §8a-bis.
+  - **Brief:** "Already checked" lines (source · check · when · result, deduped by check, newest 12) curated from the ledger before each prompt; facts dedupe by source + check key (a connect failure by source + code: one `ECONNREFUSED` fact, the higher confidence kept); open questions dedupe by their words.
+  - **Lead chat:** `userMessage` and `chatOpening` get the full ledger (Lead only), the chat conclusions from during the run (`leadAnswerSchema.conclusion` → `brief.chatNotes`, persisted, Lead prompts only) and "fetch only what may have changed since, and say why".
+  - **Cross-check** only when root-cause candidates sit in different repos, or one does and another repo was asked something; no candidate anywhere skips it. It returns a delta (`findingsDeltaSchema`: keep / replace / withdraw the candidate, new confidence, a note, only new evidence / ruled-out / questions), merged by `RepoInvestigation.applyDelta`; the prompt says not to re-check what's refuted or already checked, and to propose no new fixes.
+  - **Limits in the prompts:** findings (summary 1200, 8 evidence, excerpt 600, …), RCA (title 160, summary 1500, rootCause.summary 200, short lists 5) and delta limits, from `REPORT_LIMITS` / `DELTA_LIMITS`.
+  - **Redis:** every tool takes `db` (0–15; a second connection per db, selected by the app); `data_sources_list` shows each Redis source's default db (from its URL, never the URL); `redis_info` has `errorstats`. No stored setting, so no migration for it.
+  - **Eager core tools:** `dbg-data` lists the core tools of the run's source kinds (plus `data_sources_list`) with `_meta["anthropic/alwaysLoad"]: true`, which Claude Code 2.1.x reads as "never deferred behind ToolSearch" (checked in the installed CLI 2.1.304).
+  - **Fix memory** never indexes an inconclusive RCA (migration 27 drops ones indexed earlier); `memory_search` and triage frame results as "past runs, may not apply" with date and confidence.
+  - **Network guard:** `nc`/`ncat`/`telnet`/`socat` to localhost / 127.0.0.1 / ::1 pass on to the local rules; remote hosts are blocked with "agents reach other machines only through the app's data tools…" (no more "never over SSH").
+- Next from the findings: top fix 6 (Lead digest/control, RCA revision from chat, SSE multiplexing).
 
 **Shipped 2026-10-19 (not folded into the phases below):**
 - **KMS credential access** for agents: a per-environment master key in the Keychain; `kms_verify` (checks a ciphertext decrypts, returns length/shape only), `kms_allow_host` (you approve a host once, per project), and `kms_fetch` (decrypts and GETs a DSP API server-side — the agent never sees the token, hosts must be approved). Generic to any project/DSP.
@@ -635,7 +645,7 @@ sequenceDiagram
   1. Triage creates the brief.
   2. Specialists receive the brief, never each other's output.
   3. The Lead absorbs their findings into the brief.
-  4. **Cross-check round (at most 1):** if findings disagree (root causes point to different places) or leave open questions, each specialist's **own** session is resumed with the updated brief to re-examine its repo.
+  4. **Cross-check round (at most 1):** only when it can change the answer (root-cause candidates in different repos, or one candidate and a question for another repo; none anywhere skips it), each specialist's **own** session is resumed with the updated brief and returns a **delta** (what changed only), merged into its findings.
   5. Synthesis uses the brief plus all findings.
 - **Continuity:** each agent keeps its own context by resuming its own session (triage → RCA synthesis; investigation → cross-check → fix).
 - **Messaging (way A, your choice):**
@@ -645,6 +655,7 @@ sequenceDiagram
   - Every message appears in the run's timeline. Every message has the Lead on one side; agents never message each other.
 - **Runs are separate teams:** each run has its own Lead, agents, brief, inboxes, approvals, and tokens; nothing crosses between runs except the read-only memory of past RCAs. Two runs that may edit cannot share a repo at the same time; investigation-only runs can run side by side.
 - **Why:** prevents context pollution and cross-agent prompt injection (one compromised or confused agent can't steer the others directly). Every shared fact carries evidence, so the RCA stays traceable.
+- **Evidence ledger and isolation (2026-10-20):** the ledger holds only digests (≤200 characters, redacted, PII-masked) or error classes, never raw tool output. On an exact repeat within the freshness window: the agent that made the check and the Lead (the hub, which sees the full ledger) get the digest; **another specialist gets it only once the check has been curated into the brief** ("Already checked", done before each prompt); before that its repeat simply runs (no note, no hint of what another agent saw), so a specialist never learns anything the brief doesn't show it. The full ledger and the chat's conclusions go into Lead prompts only, never into specialist, cross-check or fix prompts.
 
 ### 8b. RCA template (schema-enforced)
 
@@ -826,6 +837,7 @@ Agents only see the run's environment's data sources, listed by name via `data_s
 **Redis** (`redis`)
 - **Tools:** `redis_get`, `redis_ttl`, `redis_type`, `redis_scan(pattern, count≤1000)`, `redis_hgetall`, `redis_lrange`, `redis_smembers`, `redis_zrange` (all size-capped), `redis_info(section)`, `redis_memory_usage(key)`
 - **Read-only:** `ReadOnlyQueryProxy` command allowlist; no `KEYS *`, no `MONITOR`, no writes, no `EVAL`.
+- **Databases:** every tool takes `db` (default: the URL's, shown by `data_sources_list`); `redis_info` also has `errorstats`.
 
 **Fix memory**
 - **Tool:** `memory_search(query, limit≤5)`, scoped to the run's project. Returns past RCA summaries, root causes, `repo:file:line`, and fix descriptions.

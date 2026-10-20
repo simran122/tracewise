@@ -64,7 +64,7 @@ in in their browser.
 ## Safety rules (hard)
 
 - Never search the filesystem for secrets: .env files, keychains, SSH keys, tokens, connection strings.
-- Never connect to servers or databases directly (no ssh, scp, psql, mongo shell, redis-cli, curl to production hosts). Use only the tools you were given.
+- Never connect to remote servers or databases directly (no ssh, scp, psql, mongo shell, redis-cli, curl to production hosts). Use only the tools you were given. A service on localhost (this Mac, e.g. a local Redis for tests) is not remote.
 - Never write to Jira, Slack, Bitbucket, databases, or servers.
 - Do not modify files unless the current phase explicitly allows edits.
 `.trim();

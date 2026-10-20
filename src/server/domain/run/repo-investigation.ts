@@ -1,7 +1,43 @@
 import type { SpecialistName } from "../../../shared/constants.js";
 import type { RepoFix } from "../../../shared/schemas/fix.js";
-import type { RepoFindings } from "../../../shared/schemas/rca.js";
+import type { FindingsDelta, RepoFindings } from "../../../shared/schemas/rca.js";
 import { IllegalStateTransitionError } from "../../core/errors.js";
+
+/** Stored findings caps (repoFindingsSchema). */
+const MAX_EVIDENCE = 25;
+const MAX_LIST = 10;
+
+const appendUnique = <T>(
+  items: readonly T[],
+  added: readonly T[],
+  keyOf: (item: T) => string,
+  max: number,
+): T[] => {
+  const seen = new Set(items.map(keyOf));
+  return [...items, ...added.filter((item) => !seen.has(keyOf(item)))].slice(0, max);
+};
+
+const ROOT_CAUSE: Readonly<
+  Record<
+    FindingsDelta["rootCause"],
+    (current: RepoFindings, delta: FindingsDelta) => RepoFindings["rootCauseCandidate"]
+  >
+> = {
+  keep: (current) => current.rootCauseCandidate,
+  replace: (current, delta) => delta.newRootCauseCandidate ?? current.rootCauseCandidate,
+  withdraw: () => null,
+};
+
+/** The findings after a cross-check: the candidate per the delta, new items appended, the note added to the summary. */
+export const mergeFindingsDelta = (current: RepoFindings, delta: FindingsDelta): RepoFindings => ({
+  ...current,
+  rootCauseCandidate: ROOT_CAUSE[delta.rootCause](current, delta),
+  confidence: delta.confidence ?? current.confidence,
+  summary: delta.note ? `${current.summary}\n\nCross-check: ${delta.note}` : current.summary,
+  evidence: appendUnique(current.evidence, delta.evidence, (e) => `${e.source}|${e.reference}`, MAX_EVIDENCE),
+  ruledOut: appendUnique(current.ruledOut, delta.ruledOut, (r) => r.hypothesis, MAX_LIST),
+  openQuestions: appendUnique(current.openQuestions, delta.openQuestions, (q) => q, MAX_LIST),
+});
 
 export type InvestigationStatus = "pending" | "running" | "completed" | "failed";
 
@@ -81,6 +117,15 @@ export class RepoInvestigation {
   revise(findings: RepoFindings): void {
     this.require("completed", "revise findings");
     this.findingsValue = findings;
+  }
+
+  /** Cross-check round: folds what changed into the findings; what the delta doesn't mention stays. */
+  applyDelta(delta: FindingsDelta): RepoFindings {
+    const current = this.findings;
+    if (!current) throw new IllegalStateTransitionError(this.statusValue, "apply a cross-check");
+    const merged = mergeFindingsDelta(current, delta);
+    this.revise(merged);
+    return merged;
   }
 
   /** The fix phase resumes this investigation's own session, so only a completed investigation can be fixed. */

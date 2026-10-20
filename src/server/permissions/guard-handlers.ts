@@ -95,27 +95,47 @@ export class SecretAccessHandler extends PermissionHandler {
   }
 }
 
-const REMOTE_PROGRAMS = new Set([
-  "ssh",
-  "scp",
-  "sftp",
-  "mosh",
-  "telnet",
-  "nc",
-  "ncat",
-  "socat",
-  "ftp",
-  "rsh",
-]);
+/** Log in to or copy from another machine: always remote. */
+const SHELL_PROGRAMS = new Set(["ssh", "scp", "sftp", "mosh", "rsh", "ftp"]);
 
-/** 2. Agents reach servers only through the app's connectors, never with your SSH keys. */
+/** Open a raw connection to a host: remote unless every host they name is this Mac (a local service). */
+const SOCKET_PROGRAMS = new Set(["nc", "ncat", "telnet", "socat"]);
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+
+/**
+ * The hosts a socket command names: its arguments that aren't flags or ports (`nc -z localhost 6379`), or the host in
+ * socat's addresses (`TCP:127.0.0.1:6379`). Flag values (`-w 3`) are numbers, so they read as ports.
+ */
+const socketHosts = (program: string, args: readonly string[]): string[] =>
+  program === "socat"
+    ? args.flatMap((arg) => {
+        const host = /^(?:TCP|UDP|TCP4|TCP6|UDP4|UDP6|TCP-CONNECT|OPENSSL)[^:]*:([^:,]+)/i.exec(arg)?.[1];
+        return host ? [host] : [];
+      })
+    : args.filter((arg) => !arg.startsWith("-") && !/^\d+(-\d+)?$/.test(arg));
+
+/** Every host is this Mac, and it names at least one (a bare `nc -l` listener isn't judged here). */
+const onlyLoopback = (program: string, args: readonly string[]): boolean => {
+  const hosts = socketHosts(program, args);
+  return hosts.length > 0 && hosts.every((host) => LOOPBACK_HOSTS.has(host.toLowerCase()));
+};
+
+const REMOTE_MESSAGE =
+  "Blocked: agents reach other machines only through the app's data tools (servers, databases, APIs), never " +
+  "directly from your Mac. Services on localhost are fine.";
+
+/**
+ * 2. Agents reach other machines only through the app's connectors, never with your SSH keys or raw sockets.
+ * localhost is this Mac, not remote: `nc -z localhost 6379` passes on to the local rules (sandbox, permissions).
+ */
 export class RemoteAccessHandler extends PermissionHandler {
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (!isBash(request)) return null;
-    const message =
-      "Blocked: agents reach servers only through the app's connectors, never over SSH from your Mac.";
+    const message = REMOTE_MESSAGE;
     for (const { program, args } of bashCommands(request)) {
-      if (REMOTE_PROGRAMS.has(program)) return deny(message);
+      if (SHELL_PROGRAMS.has(program)) return deny(message);
+      if (SOCKET_PROGRAMS.has(program) && !onlyLoopback(program, args)) return deny(message);
       if (program === "rsync" && args.some((arg) => /^[^/]*:/.test(arg))) return deny(message);
       if (
         program === "kubectl" &&

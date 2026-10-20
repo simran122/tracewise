@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RunBrief } from "../../../src/server/domain/run/run-brief.js";
+import { runBriefSchema } from "../../../src/shared/schemas/brief.js";
 import { profile } from "../../support/permissions.js";
 import { sampleFindings, sampleTriagePlan } from "../../support/samples.js";
 
@@ -79,13 +80,13 @@ describe("RunBrief", () => {
     expect(brief().needsCrossCheck([web, sameRepo])).toBe(false);
     // One found the cause, the other found nothing wrong in its repo: nothing to reconcile.
     expect(brief().needsCrossCheck([web, { ...api, rootCauseCandidate: null }])).toBe(false);
-    // Nobody found a cause: the other repos' facts may help.
+    // Nobody found a cause: no candidate in code to reconcile (run 97dbc07c's round only re-checked settled things).
     expect(
       brief().needsCrossCheck([
         { ...web, rootCauseCandidate: null },
-        { ...api, rootCauseCandidate: null },
+        { ...api, rootCauseCandidate: null, askOtherRepos: ["Is the dev host up?"] },
       ]),
-    ).toBe(true);
+    ).toBe(false);
     // A question another repo's specialist can settle is worth a round…
     expect(brief().needsCrossCheck([web, { ...sameRepo, askOtherRepos: ["Does shop-web send qty?"] }])).toBe(
       true,
@@ -108,6 +109,107 @@ describe("RunBrief", () => {
     subject.absorb(sampleFindings("shop-api", "dbg-api-debugger"));
     expect(subject.factsFromOthers("shop-web").every((f) => f.source.repoId !== "shop-web")).toBe(true);
     expect(subject.factsFromOthers("shop-web").some((f) => f.source.repoId === "shop-api")).toBe(true);
+  });
+
+  it("merges repeats of one check into one fact, by source and check, not by wording (run 97dbc07c)", () => {
+    const subject = brief();
+    subject.recordSourceHealth([
+      {
+        sourceId: "parallel-dev",
+        name: "Parallel Dev",
+        kind: "server",
+        state: "unreachable",
+        code: "ECONNREFUSED",
+        detail: null,
+        networkHint: null,
+        seen: "preflight",
+        skipped: true,
+      },
+      // Seen again later in the run: the same failure.
+      {
+        sourceId: "parallel-dev",
+        name: "Parallel Dev",
+        kind: "server",
+        state: "unreachable",
+        code: "ECONNREFUSED",
+        detail: null,
+        networkHint: null,
+        seen: "midRun",
+        skipped: false,
+      },
+    ]);
+    const refused = (excerpt: string, reference: string) => ({
+      ...sampleFindings("shop-api", "dbg-api-debugger"),
+      rootCauseCandidate: null,
+      confidence: "high" as const,
+      evidence: [
+        { kind: "log" as const, source: "server", dataSourceId: "parallel-dev", reference, excerpt },
+      ],
+    });
+    subject.absorb(refused("connect ECONNREFUSED 10.8.0.1:22", "server_logs parallel-dev 06:31"));
+    subject.absorb(
+      refused("SOURCE_UNREACHABLE (ECONNREFUSED): Couldn't reach Parallel Dev", "server_diagnose"),
+    );
+    const facts = subject.toDto().facts.filter((f) => f.statement.includes("ECONNREFUSED"));
+    expect(facts).toHaveLength(1);
+    // Different checks of the same source stay separate facts.
+    subject.absorb(refused("disk 91% full", "server_diagnose disk"));
+    expect(subject.toDto().facts.some((f) => f.statement.includes("disk 91% full"))).toBe(true);
+  });
+
+  it("dedupes open questions that ask the same thing in other words", () => {
+    const subject = brief();
+    subject.addOpenQuestion("Is the VPN on?");
+    subject.addOpenQuestion("is the vpn ON");
+    subject.absorb({
+      ...sampleFindings("shop-api", "dbg-api-debugger"),
+      openQuestions: ["Is the VPN (WireGuard) on?", "Should an empty cart return 0?"],
+    });
+    expect(subject.toDto().openQuestions).toEqual([
+      "Is the VPN (WireGuard) on?",
+      "Should an empty cart return 0?",
+    ]);
+  });
+
+  it("keeps 'Already checked' lines deduped by check and capped, newest last", () => {
+    const subject = brief();
+    const check = (n: number, result = `result ${String(n)}`) => ({
+      key: `k${String(n)}`,
+      source: "orders-db",
+      check: `pg_query ${String(n)}`,
+      at: "2026-10-16T10:00:00.000Z",
+      result,
+    });
+    subject.recordChecks([check(1), check(2)]);
+    subject.recordChecks([check(1, "newer result")]);
+    expect(subject.toDto().checked.map((c) => [c.key, c.result])).toEqual([
+      ["k2", "result 2"],
+      ["k1", "newer result"],
+    ]);
+    subject.recordChecks(Array.from({ length: 20 }, (_, i) => check(i + 10)));
+    expect(subject.toDto().checked).toHaveLength(12);
+    expect(subject.toDto().checked.at(-1)?.key).toBe("k29");
+  });
+
+  it("keeps the chat's conclusions, deduped, and restores briefs stored before them", () => {
+    const subject = brief();
+    subject.addChatNote({
+      at: "2026-10-16T10:00:00.000Z",
+      asked: "Worst error?",
+      concluded: "TikTok 40100 bursts",
+    });
+    subject.addChatNote({
+      at: "2026-10-16T10:01:00.000Z",
+      asked: "Again?",
+      concluded: "tiktok 40100  bursts",
+    });
+    expect(subject.toDto().chatNotes).toHaveLength(1);
+    // A brief stored before the ledger: no "checked" or "chatNotes".
+    const old: Record<string, unknown> = { ...brief().toDto() };
+    delete old["checked"];
+    delete old["chatNotes"];
+    const restored = RunBrief.restore(runBriefSchema.parse(old));
+    expect(restored.toDto()).toMatchObject({ checked: [], chatNotes: [] });
   });
 
   it("caps facts so the brief stays small", () => {

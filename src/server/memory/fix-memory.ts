@@ -50,15 +50,26 @@ const document = (run: string, project: string, rca: RcaReport): Record<string, 
   fix: [...rca.fix.changes.map((c) => c.description), ...rca.fix.verification, ...rca.prevention].join("\n"),
 });
 
+/**
+ * Only RCAs that found a root cause are remembered: an inconclusive one (sources unreachable, missing access) would
+ * anchor later runs on "what blocked it" instead of a cause.
+ */
+export const isRememberable = (rca: RcaReport): boolean => rca.rootCause.kind !== "inconclusive";
+
 /** Used by the migration that creates the table, to index RCAs saved before it existed. */
 export const indexExistingRuns = (db: DatabaseSync): void => {
   const insert = db.prepare(INSERT_SQL);
   const runs = db.prepare("SELECT id, project_id, rca_json FROM runs WHERE rca_json IS NOT NULL").all();
   for (const row of runs) {
     const rca = rcaReportSchema.safeParse(JSON.parse(String(row["rca_json"])));
-    if (rca.success) insert.run(document(String(row["id"]), String(row["project_id"]), rca.data));
+    if (rca.success && isRememberable(rca.data))
+      insert.run(document(String(row["id"]), String(row["project_id"]), rca.data));
   }
 };
+
+/** Migration: drops inconclusive RCAs indexed before they were left out. */
+export const FORGET_INCONCLUSIVE_SQL = `DELETE FROM fix_memory WHERE run_id IN (
+  SELECT id FROM runs WHERE json_extract(rca_json, '$.rootCause.kind') = 'inconclusive')`;
 
 /**
  * Words of a free-text query as an FTS5 expression: each word quoted (so FTS syntax like NEAR, OR, `*` or quotes in
@@ -142,7 +153,8 @@ export class FixMemory implements PastFixLookup, MemoryCatalog {
     const rca = row?.rca_json ? rcaReportSchema.safeParse(JSON.parse(row.rca_json)) : null;
     this.db.transaction(() => {
       this.db.run(DELETE_SQL, { run: runId });
-      if (row && rca?.success) this.db.run(INSERT_SQL, document(runId, row.project_id, rca.data));
+      if (row && rca?.success && isRememberable(rca.data))
+        this.db.run(INSERT_SQL, document(runId, row.project_id, rca.data));
     });
   }
 

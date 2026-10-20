@@ -31,6 +31,8 @@ const toolsSchema = z.object({
       name: z.string(),
       description: z.string(),
       inputSchema: z.looseObject({ type: z.literal("object") }),
+      // `anthropic/alwaysLoad` on core tools: Claude Code loads them up front instead of behind ToolSearch.
+      _meta: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
 });

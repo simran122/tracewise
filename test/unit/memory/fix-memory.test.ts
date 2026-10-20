@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import { memorySearchTool } from "../../../src/server/data/data-tools.js";
 import {
   FIX_MEMORY_TABLE_SQL,
+  FORGET_INCONCLUSIVE_SQL,
   FixMemory,
   ftsQuery,
   indexExistingRuns,
 } from "../../../src/server/memory/fix-memory.js";
 import { Database } from "../../../src/server/persistence/database.js";
 import type { RcaReport } from "../../../src/shared/schemas/rca.js";
-import { type MemoryQuery, memoryQuerySchema } from "../../../src/shared/schemas/memory.js";
+import { type MemoryQuery, PAST_RUNS_NOTE, memoryQuerySchema } from "../../../src/shared/schemas/memory.js";
 import { sampleRca } from "../../support/samples.js";
 
 const timeoutRca = sampleRca({
@@ -149,8 +150,45 @@ describe("FixMemory", () => {
     const run = (query: string) =>
       tool.run(tool.input.parse({ query }), { ...context, secretsFor: () => Promise.resolve({}) });
     expect(await run("pool exhausted")).toBe("No similar past RCAs in this project.");
-    expect(JSON.parse(await run("quote quantity"))).toEqual([
-      expect.objectContaining({ runId: "run-cart", rootCause: sampleRca().rootCause }),
+    const [note, ...json] = (await run("quote quantity")).split("\n");
+    // Framed as past runs that may not apply, each with its date and confidence.
+    expect(note).toBe(PAST_RUNS_NOTE);
+    expect(JSON.parse(json.join("\n"))).toEqual([
+      expect.objectContaining({
+        runId: "run-cart",
+        date: "2026-10-10",
+        confidence: sampleRca().confidence,
+        rootCause: sampleRca().rootCause,
+      }),
+    ]);
+  });
+
+  it("never remembers an inconclusive RCA, so it can't anchor later runs", () => {
+    const { db, memory } = setup();
+    const blocked = sampleRca({
+      title: "Inconclusive: checkout pool couldn't be read",
+      rootCause: {
+        kind: "inconclusive",
+        location: "unknown",
+        mechanism: "The checkout pool's database was unreachable",
+        summary: "Couldn't conclude: the database was unreachable.",
+      },
+    });
+    insertRun(db, "run-blocked", "shop", blocked, "2026-10-15T10:00:00Z");
+    memory.indexRun("run-blocked");
+    expect(
+      memory.search("shop", "checkout pool unreachable", { limit: 5 }).map((f) => f.runId),
+    ).not.toContain("run-blocked");
+    // Migration 27: one indexed before the rule is dropped.
+    db.run(
+      `INSERT INTO fix_memory (run_id, project_id, title, symptoms, root_cause, files, fix)
+       VALUES ('run-blocked', 'shop', 'Inconclusive checkout pool', '', '', '', '')`,
+    );
+    expect(memory.search("shop", "inconclusive", { limit: 5 }).map((f) => f.runId)).toEqual(["run-blocked"]);
+    db.run(FORGET_INCONCLUSIVE_SQL);
+    expect(memory.search("shop", "inconclusive", { limit: 5 })).toEqual([]);
+    expect(memory.search("shop", "checkout timeout pool", { limit: 5 }).map((f) => f.runId)).toEqual([
+      "run-pool",
     ]);
   });
 });

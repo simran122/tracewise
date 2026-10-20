@@ -4,10 +4,15 @@ import type { EnvironmentKind } from "../../shared/constants.js";
 import {
   DATA_SOURCE_LABELS,
   type DataSourceConfig,
+  type DataSourceKind,
   knownProvider,
   providerLabel,
 } from "../../shared/schemas/data-source.js";
+import type { EventSource } from "../domain/run/run-events.js";
+import { EvidenceLedger } from "./evidence-ledger.js";
+import { redisDefaultDb } from "./connectors/redis.js";
 import type { PastFixLookup } from "../memory/fix-memory.js";
+import { PAST_RUNS_NOTE } from "../../shared/schemas/memory.js";
 import type { DataSourceService } from "./data-source-service.js";
 import { Redactor } from "./redactor.js";
 import type { StoredDataSource } from "../persistence/data-source-store.js";
@@ -29,6 +34,8 @@ export interface DataToolScope {
   readonly runId: string;
   readonly projectId: string;
   readonly environment: EnvironmentKind;
+  /** Which lane of the run is calling (the Lead, or a repo's agent): the evidence ledger tells them apart. */
+  readonly source?: EventSource;
 }
 
 export interface DataToolContext extends DataToolScope {
@@ -63,6 +70,14 @@ export interface DataTool {
    * it runs without asking again (gets parsed arguments). Keeps two agents from both prompting for the same thing.
    */
   readonly settled?: (args: unknown, scope: { readonly projectId: string }) => boolean;
+  /**
+   * A read of a data source whose result is evidence (database, Redis, server, Coroot, Kubernetes, API reads): it's
+   * recorded in the run's evidence ledger, and an exact repeat gets the earlier digest unless it passes `refresh`.
+   * Never code or file reads, approved actions or confirmations.
+   */
+  readonly evidence?: boolean;
+  /** The kind of source it reads (connector tools): its core tools load eagerly when the run has such a source. */
+  readonly sourceKind?: DataSourceKind;
   run(args: unknown, context: DataToolContext): Promise<string>;
 }
 
@@ -79,7 +94,47 @@ export interface DataToolDescriptor {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
+  /** MCP tool metadata: `anthropic/alwaysLoad` keeps a core tool out of Claude Code's deferred tool search. */
+  readonly _meta?: Readonly<Record<string, unknown>>;
 }
+
+/**
+ * Core tools Claude Code loads up front instead of behind ToolSearch (run 97dbc07c: ~12 round-trips just to load
+ * them). Claude Code 2.1.x reads `_meta["anthropic/alwaysLoad"] === true` on an MCP tool as "never deferred".
+ * Connector tools count only when the run has a source of their kind.
+ */
+const EAGER_TOOLS: ReadonlySet<string> = new Set([
+  "data_sources_list",
+  "pg_list_tables",
+  "pg_query",
+  "mongo_list_collections",
+  "mongo_find",
+  "mongo_aggregate",
+  "mongo_count",
+  "redis_scan",
+  "redis_get",
+  "redis_info",
+  "coroot_list_applications",
+  "coroot_get_application_status",
+  "server_log_targets",
+  "server_logs",
+  "server_diagnose",
+  "k8s_pods",
+  "k8s_events",
+  "k8s_logs",
+  "api_docs",
+  "api_get",
+]);
+
+const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
+
+/** The argument every evidence tool takes on top of its own. */
+export const REFRESH_ARG = "refresh";
+const REFRESH_SCHEMA = {
+  type: "boolean",
+  description:
+    "Run it again even if this exact check was already made in this run (the data may have changed). Say why.",
+} as const;
 
 export interface DataToolResult {
   readonly text: string;
@@ -104,29 +159,44 @@ const apiFacts = (config: DataSourceConfig): Record<string, string> => {
   };
 };
 
+/** Which Redis database the tools read unless told otherwise (the URL's; never the URL itself). */
+const redisFacts = async (
+  source: StoredDataSource,
+  context: DataToolContext,
+): Promise<Record<string, string | number>> => {
+  if (source.config.kind !== "redis") return {};
+  const url = (await context.secretsFor(source))["url"] ?? "";
+  return {
+    db: redisDefaultDb(url),
+    dbNote:
+      "The database the Redis tools read by default. Pass db to read another (redis_info keyspace lists them).",
+  };
+};
+
 /** Lists this run's sources by name: agents address data by name, never by host or credentials. */
 export const dataSourcesListTool: DataTool = {
   name: "data_sources_list",
   description:
     "Lists the data sources you may read in this run's environment (databases, Coroot, servers, HTTP APIs), by name " +
-    "and kind; APIs also give their provider and docs link. Use the name with the other data tools. You never get " +
-    "hosts or credentials.",
+    "and kind; APIs also give their provider and docs link, Redis its default database. Use the name with the other " +
+    "data tools. You never get hosts or credentials.",
   input: z.strictObject({}),
-  run: (_args, context) =>
-    Promise.resolve(
-      context.sources.length === 0
-        ? `No data sources are set up for the ${context.environment} environment.`
-        : JSON.stringify(
-            context.sources.map((s) => ({
+  run: async (_args, context) =>
+    context.sources.length === 0
+      ? `No data sources are set up for the ${context.environment} environment.`
+      : JSON.stringify(
+          await Promise.all(
+            context.sources.map(async (s) => ({
               name: s.id,
               kind: DATA_SOURCE_LABELS[s.config.kind],
               label: s.name,
               ...apiFacts(s.config),
+              ...(await redisFacts(s, context)),
             })),
-            null,
-            2,
           ),
-    ),
+          null,
+          2,
+        ),
 };
 
 const MAX_RESULT_CHARS = 20_000;
@@ -150,6 +220,8 @@ export class DataToolService implements FixActionCatalog {
     private readonly audit: AuditTrail,
     /** The run's source-health map: a source that can't be reached mid-run is recorded there (and in the brief). */
     private readonly health: SourceHealthRecorder = IGNORE_SOURCE_HEALTH,
+    /** The run's evidence ledger: repeats of a fresh check get its digest. None: every call runs. */
+    private readonly ledger: EvidenceLedger | null = null,
   ) {
     this.tools = new Map(tools.map((tool) => [tool.name, tool]));
   }
@@ -211,17 +283,35 @@ export class DataToolService implements FixActionCatalog {
     return tool?.preview ? tool : null;
   }
 
-  describe(): DataToolDescriptor[] {
-    return [...this.tools.values()].map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: z.toJSONSchema(tool.input),
-    }));
+  /**
+   * The tools as MCP lists them. With the session's scope, the core tools for the kinds of source its environment has
+   * are marked to load eagerly.
+   */
+  describe(scope?: Pick<DataToolScope, "projectId" | "environment">): DataToolDescriptor[] {
+    const kinds = new Set(
+      scope ? this.sources.forEnvironment(scope.projectId, scope.environment).map((s) => s.config.kind) : [],
+    );
+    return [...this.tools.values()].map((tool) => {
+      const schema = z.toJSONSchema(tool.input) as Record<string, unknown> & {
+        readonly properties?: Record<string, unknown>;
+      };
+      const eager =
+        scope !== undefined && EAGER_TOOLS.has(tool.name) && (!tool.sourceKind || kinds.has(tool.sourceKind));
+      return {
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.evidence
+          ? { ...schema, properties: { ...schema.properties, [REFRESH_ARG]: REFRESH_SCHEMA } }
+          : schema,
+        ...(eager ? { _meta: ALWAYS_LOAD } : {}),
+      };
+    });
   }
 
   async call(name: string, args: unknown, scope: DataToolScope): Promise<DataToolResult> {
     const tool = this.tools.get(name);
     if (!tool) return { text: `Unknown data tool "${name}".`, isError: true };
+    if (tool.evidence) return this.callEvidence(tool, args, scope);
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) return { text: `Invalid arguments: ${parsed.error.message}`, isError: true };
     if (tool.confirm) {
@@ -260,6 +350,31 @@ export class DataToolService implements FixActionCatalog {
     return result;
   }
 
+  /**
+   * A data-source read: an exact repeat of a fresh check this caller may see gets the earlier digest (unless
+   * `refresh`), anything else runs and is recorded.
+   */
+  private async callEvidence(tool: DataTool, args: unknown, scope: DataToolScope): Promise<DataToolResult> {
+    const { [REFRESH_ARG]: refresh, ...rest } = (args ?? {}) as Record<string, unknown>;
+    if (refresh !== undefined && typeof refresh !== "boolean")
+      return { text: "Invalid arguments: refresh must be true or false.", isError: true };
+    const parsed = tool.input.safeParse(rest);
+    if (!parsed.success) return { text: `Invalid arguments: ${parsed.error.message}`, isError: true };
+    if (!this.ledger) return this.run(tool, parsed.data, scope);
+    const earlier = refresh ? null : this.ledger.lookup(scope.runId, tool.name, parsed.data, scope.source);
+    if (earlier) return { text: EvidenceLedger.repeatText(earlier), isError: false };
+    const result = await this.execute(tool, parsed.data, scope);
+    this.ledger.record(scope.runId, {
+      tool: tool.name,
+      args: parsed.data,
+      source: scope.source,
+      text: result.text,
+      isError: result.isError,
+      ...(result.errorClass ? { errorClass: result.errorClass } : {}),
+    });
+    return { text: result.text, isError: result.isError };
+  }
+
   /** A confirmation runs only against your answer to exactly this call (any environment), and is audited. */
   private async runConfirmed(
     tool: DataTool,
@@ -289,6 +404,16 @@ export class DataToolService implements FixActionCatalog {
   }
 
   private async run(tool: DataTool, args: unknown, scope: DataToolScope): Promise<DataToolResult> {
+    const { text, isError } = await this.execute(tool, args, scope);
+    return { text, isError };
+  }
+
+  /** Runs a tool; a typed failure also says its class (for the evidence ledger). */
+  private async execute(
+    tool: DataTool,
+    args: unknown,
+    scope: DataToolScope,
+  ): Promise<DataToolResult & { readonly errorClass?: string }> {
     const sources = this.sources.forEnvironment(scope.projectId, scope.environment);
     const context: DataToolContext = { ...scope, sources, secretsFor: (s) => this.sources.secretsFor(s) };
     const redactor = new Redactor(
@@ -315,7 +440,11 @@ export class DataToolService implements FixActionCatalog {
           skipped: false,
         });
         // The fixed hint only (no host or raw message): a precondition to report, not a lead.
-        return { text: redactor.redact(error.message), isError: true };
+        return {
+          text: redactor.redact(error.message),
+          isError: true,
+          errorClass: `SOURCE_UNREACHABLE (${error.code})`,
+        };
       }
       return { text: redactor.redact(errorWithCause(error)), isError: true };
     }
@@ -353,7 +482,8 @@ export const memorySearchTool = (memory: PastFixLookup): DataTool => ({
   name: "memory_search",
   description:
     "Searches this project's past RCAs (fix memory) by words: symptoms, error messages, file names, components. " +
-    "Returns what broke, the root cause location and the fix, with the run id. Past fixes are leads to verify, not proof.",
+    "Returns what broke, the root cause location and the fix, with the run id, date and confidence. Past runs may not " +
+    "apply now: leads to verify, not proof.",
   input: z.strictObject({
     query: z
       .string()
@@ -369,10 +499,11 @@ export const memorySearchTool = (memory: PastFixLookup): DataTool => ({
     return Promise.resolve(
       found.length === 0
         ? "No similar past RCAs in this project."
-        : JSON.stringify(
+        : `${PAST_RUNS_NOTE}\n${JSON.stringify(
             found.map((fix) => ({
               runId: fix.runId,
-              when: fix.createdAt,
+              date: fix.createdAt.slice(0, 10),
+              confidence: fix.confidence,
               environment: fix.environment,
               title: fix.title,
               rootCause: fix.rootCause,
@@ -381,7 +512,7 @@ export const memorySearchTool = (memory: PastFixLookup): DataTool => ({
             })),
             null,
             2,
-          ),
+          )}`,
     );
   },
 });

@@ -183,6 +183,7 @@ export const kmsAllowHostTool = (kms: KmsService): DataTool => ({
 
 export const kmsFetchTool = (kms: KmsService): DataTool => ({
   name: "kms_fetch",
+  evidence: true,
   description:
     "GETs an HTTPS API with a credential from the database: decrypts the ciphertext with this environment's KMS key " +
     "and adds it to the request server-side. You never see the token. The host must be approved first " +

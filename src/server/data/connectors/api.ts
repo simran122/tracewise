@@ -198,6 +198,7 @@ export const apiConnector = (docs: ApiDocs): Connector<"api", ApiSession> => ({
   tools: [
     sourceTool<ApiSession>({
       name: "api_docs",
+      evidence: false,
       description:
         "What earlier runs learned about this API source's provider: its confirmed address, notes from its docs " +
         "(endpoints, fields, how it takes its key). Read these first; read the provider's docs only when there are " +
@@ -248,6 +249,7 @@ export const apiConnector = (docs: ApiDocs): Connector<"api", ApiSession> => ({
     }),
     sourceTool<ApiSession>({
       name: "api_docs_save",
+      evidence: false,
       description:
         "Save what you learned from this provider's API docs, so later runs skip reading them: base paths, the " +
         "endpoints and fields you used, paging, limits, and (with key_as) how it takes its key. Replaces earlier notes: " +

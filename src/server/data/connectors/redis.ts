@@ -31,6 +31,31 @@ interface RedisReader {
   read(command: ReadCommand, ...args: string[]): Promise<unknown>;
 }
 
+/** The connection per database: the URL's own, and one more per other `db` an agent asks for. */
+interface RedisDatabases {
+  /** The reader for `db`, or the URL's database when it's undefined. */
+  db(db: number | undefined): Promise<RedisReader>;
+}
+
+/** Redis's default config has 16 databases (0–15). */
+const MAX_DB = 15;
+
+/** The database a Redis URL selects (`redis://host:6379/1` → 1); none in the URL: 0. */
+export const redisDefaultDb = (url: string): number => {
+  const path = URL.canParse(url) ? new URL(url).pathname.replace(/^\//, "") : "";
+  return /^\d+$/.test(path) ? Number(path) : 0;
+};
+
+const dbArg = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_DB)
+  .optional()
+  .describe(
+    "Database number (SELECT); default: the source's own (data_sources_list shows it). redis_info keyspace lists the databases with keys",
+  );
+
 const reply = z.union([z.string(), z.number(), z.null(), z.array(z.unknown())]);
 const scanReply = z.tuple([z.string(), z.array(z.string())]);
 const capText = (value: string | null): string | null =>
@@ -176,8 +201,11 @@ const TOOLS: readonly SourceToolSpec<RedisReader>[] = [
   }),
   sourceTool<RedisReader>({
     name: "redis_info",
-    description: "Server info for one section (server, clients, memory, stats, replication, keyspace).",
-    input: z.object({ section: z.enum(["server", "clients", "memory", "stats", "replication", "keyspace"]) }),
+    description:
+      "Server info for one section (server, clients, memory, stats, replication, keyspace, errorstats: error counts by type).",
+    input: z.object({
+      section: z.enum(["server", "clients", "memory", "stats", "replication", "keyspace", "errorstats"]),
+    }),
     run: async (r, a) => z.string().parse(await r.read("INFO", String(a["section"]))),
   }),
   sourceTool<RedisReader>({
@@ -191,28 +219,63 @@ const TOOLS: readonly SourceToolSpec<RedisReader>[] = [
 const isReadCommand = (value: string): value is ReadCommand =>
   (READ_COMMANDS as readonly string[]).includes(value);
 
-export const redisConnector: Connector<"redis", RedisReader> = {
+/** Every tool takes `db` (run 97dbc07c: the app lived in db1 while the tools could only read the URL's db0). */
+const withDb = (spec: SourceToolSpec<RedisReader>): SourceToolSpec<RedisDatabases> => ({
+  ...spec,
+  input: spec.input.extend({ db: dbArg }),
+  run: async (databases, args, scope) =>
+    spec.run(await databases.db(args["db"] as number | undefined), args, scope),
+});
+
+export const redisConnector: Connector<"redis", RedisDatabases> = {
   kind: "redis",
-  open: async (_source, secrets): Promise<OpenConnection<RedisReader>> => {
+  open: async (_source, secrets): Promise<OpenConnection<RedisDatabases>> => {
     // Loaded on first use.
     const { createClient } = await import("redis");
-    const client = createClient({
-      url: secrets["url"] ?? "",
-      name: "tracewise-read-only",
-      socket: { connectTimeout: 10_000, reconnectStrategy: false },
-    });
-    client.on("error", () => undefined);
-    await client.connect();
-    const reader: RedisReader = {
+    const url = secrets["url"] ?? "";
+    const own = redisDefaultDb(url);
+    type Client = ReturnType<typeof createClient>;
+    const connect = async (db: number): Promise<Client> => {
+      const client = createClient({
+        url,
+        name: "tracewise-read-only",
+        socket: { connectTimeout: 10_000, reconnectStrategy: false },
+      });
+      client.on("error", () => undefined);
+      await client.connect();
+      // Choosing the database is the app's setup of the connection, never a command an agent sends.
+      if (db !== own) await client.SELECT(db);
+      return client;
+    };
+    const readerOf = (client: Client): RedisReader => ({
       read: (command, ...args) => {
         // Defence in depth: even a typo in this file can't send anything outside the allowlist.
         if (!isReadCommand(command)) throw new Error(`Refused Redis command ${String(command)}.`);
         return client.sendCommand([command, ...args]);
       },
+    });
+    const clients = new Map<number, Promise<Client>>([[own, Promise.resolve(await connect(own))]]);
+    const clientFor = (db: number): Promise<Client> => {
+      const known = clients.get(db);
+      if (known) return known;
+      const opened = connect(db);
+      clients.set(db, opened);
+      // A failed connect isn't kept: the next call tries again.
+      opened.catch(() => clients.delete(db));
+      return opened;
     };
-    return { handle: reader, close: () => client.close() };
+    return {
+      handle: { db: async (db) => readerOf(await clientFor(db ?? own)) },
+      close: async () => {
+        const opened = await Promise.allSettled(clients.values());
+        await Promise.all(
+          opened.flatMap((o) => (o.status === "fulfilled" ? [o.value.close().catch(() => undefined)] : [])),
+        );
+      },
+    };
   },
-  test: async (r, scope): Promise<ConnectionTestResult> => {
+  test: async (databases, scope): Promise<ConnectionTestResult> => {
+    const r = await databases.db(undefined);
     await r.read("PING");
     const info = z.string().parse(await r.read("INFO", "server"));
     const version = /redis_version:(\S+)/.exec(info)?.[1] ?? "?";
@@ -228,5 +291,5 @@ export const redisConnector: Connector<"redis", RedisReader> = {
           : [],
     };
   },
-  tools: TOOLS,
+  tools: TOOLS.map(withDb),
 };

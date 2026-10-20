@@ -30,6 +30,11 @@ import type { BrowserPolicy } from "../browser/browser-policy.js";
 import type { StructuredSessionExecutor } from "../orchestrator/structured-session.js";
 import type { SessionPermissionContext } from "../permissions/permission-sessions.js";
 
+/** The run's evidence ledger as the Lead (the hub) sees it: every data check, with who made it. */
+export interface LedgerSummary {
+  summary(runId: string): string;
+}
+
 /** Finds a live run (and its stop signal) by id. Implemented by the RunManager. */
 export interface ActiveRunLookup {
   activeRun(runId: string): { readonly run: Run; readonly signal: AbortSignal } | null;
@@ -112,6 +117,8 @@ export class LeadChannel {
     private readonly policy: SessionPolicy,
     /** Chrome for your chat turns with the Lead ("go to this site"); agents' questions don't get it. */
     private readonly browser: BrowserPolicy,
+    /** What the run already checked: your chat with the Lead starts from it instead of re-querying. */
+    private readonly ledger: LedgerSummary,
     private readonly events: EventPublisher<RunEvent>,
     private readonly clock: Clock,
     private readonly logger: Logger,
@@ -174,8 +181,10 @@ export class LeadChannel {
                 run,
                 otherRepos,
                 this.browser.access(run.request, LEAD_SOURCE),
+                this.ledger.summary(run.id),
               ),
               otherRepos,
+              text,
             );
     return this.enqueue(run.id, () => this.userTurn(run, signal, you, answer));
   }
@@ -264,6 +273,8 @@ export class LeadChannel {
     from: Participant,
     prompt: string,
     otherRepos: readonly string[],
+    /** Your message, when it's you asking: the Lead's conclusion is kept with it. */
+    yourMessage: string | null = null,
   ): Promise<string> {
     const sessionId = run.triageSessionId;
     const brief = run.brief;
@@ -322,6 +333,13 @@ export class LeadChannel {
       );
     }
     if (answer.openQuestion) brief.addOpenQuestion(answer.openQuestion);
+    // The chat after the run is a new session: what you concluded with the Lead now reaches it through the brief.
+    if (yourMessage !== null && answer.conclusion)
+      brief.addChatNote({
+        at: this.clock.now().toISOString(),
+        asked: yourMessage,
+        concluded: answer.conclusion,
+      });
     this.events.publish(
       new AgentMessageSent(run.id, this.clock.now(), LEAD_SOURCE, lead(), from, answer.answer),
     );
@@ -371,7 +389,7 @@ export class LeadChannel {
     const result = await turn(
       (opened) =>
         opened && !resume
-          ? this.prompts.chatOpening(text, brief, run, browser)
+          ? this.prompts.chatOpening(text, brief, run, browser, this.ledger.summary(run.id))
           : this.prompts.chatTurn(text, run),
       chatLimits,
     ).catch((error: unknown) => {

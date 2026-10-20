@@ -206,9 +206,14 @@ export const registerDataToolRoutes = (
   typed.post(
     "/internal/data/tools",
     { schema: { headers: sessionHeader }, preHandler: loopbackOnly },
-    (request) => ({
-      tools: sessions.resolve(request.headers["x-dbg-session"]) ? tools.describe() : [],
-    }),
+    (request) => {
+      const context = sessions.resolve(request.headers["x-dbg-session"]);
+      return {
+        tools: context
+          ? tools.describe({ projectId: context.projectId, environment: context.environment.kind })
+          : [],
+      };
+    },
   );
 
   typed.post(
@@ -227,6 +232,7 @@ export const registerDataToolRoutes = (
         runId: context.runId,
         projectId: context.projectId,
         environment: context.environment.kind,
+        source: context.source,
       });
     },
   );
