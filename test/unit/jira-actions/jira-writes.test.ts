@@ -31,7 +31,7 @@ const ticket = (overrides: Partial<NonNullable<JiraTicketLookup["ticket"]>> = {}
     key: KEY,
     summary: "Cart total crashes",
     status: "To Do",
-    project: "SIL",
+    project: "ABC",
     description: "",
     assigneeAccountId: ME.accountId,
     comments: [],

@@ -7,14 +7,14 @@ import { FakeAtlassianTools, ME, issuePayload, searchPayload } from "../../suppo
 describe("McpJiraGateway", () => {
   it("lists my open bugs with the same JQL as the Claude proxy, asking only for the fields it shows", async () => {
     const tools = new FakeAtlassianTools();
-    const tickets = await new McpJiraGateway(tools).myTickets("SIL");
+    const tickets = await new McpJiraGateway(tools).myTickets("ABC");
 
     expect(tools.calls).toEqual([
       {
         name: "searchJiraIssuesUsingJql",
         args: {
           cloudId: "cloud-1",
-          jql: "project = SIL AND assignee = currentUser() AND issuetype = Bug AND statusCategory != Done ORDER BY updated DESC",
+          jql: "project = ABC AND assignee = currentUser() AND issuetype = Bug AND statusCategory != Done ORDER BY updated DESC",
           maxResults: 25,
           fields: ["summary", "status", "updated", "project"],
         },
@@ -22,11 +22,11 @@ describe("McpJiraGateway", () => {
     ]);
     expect(tickets).toEqual([
       {
-        key: "SIL-2",
+        key: "ABC-2",
         summary: "Login loops",
         status: "To Do",
-        project: "SIL",
-        url: "https://acme.atlassian.net/browse/SIL-2",
+        project: "ABC",
+        url: "https://acme.atlassian.net/browse/ABC-2",
         updated: "2026-10-18T09:00:00.000Z",
       },
     ]);
@@ -34,7 +34,7 @@ describe("McpJiraGateway", () => {
 
   it("refuses a project key that would rewrite the JQL, before any call", async () => {
     const tools = new FakeAtlassianTools();
-    await expect(new McpJiraGateway(tools).myTickets("SIL OR project = HR")).rejects.toBeInstanceOf(ValidationError);
+    await expect(new McpJiraGateway(tools).myTickets("ABC OR project = HR")).rejects.toBeInstanceOf(ValidationError);
     expect(tools.calls).toHaveLength(0);
   });
 
@@ -52,7 +52,7 @@ describe("McpJiraGateway", () => {
         key: "ABC-123",
         summary: "Cart total crashes",
         status: "In Progress",
-        project: "SIL",
+        project: "ABC",
         url: "https://acme.atlassian.net/browse/ABC-123",
         updated: "2026-10-16T11:21:05.524Z",
         description: "Clicking **Checkout** throws `null.toFixed`.",
@@ -107,7 +107,7 @@ describe("McpJiraGateway", () => {
       atlassianUserInfo: () => ({ data: ME }),
       searchJiraIssuesUsingJql: searchPayload,
     });
-    expect((await new McpJiraGateway(tools).ticket("SIL-404")).ticket).toBeNull();
+    expect((await new McpJiraGateway(tools).ticket("ABC-404")).ticket).toBeNull();
   });
 
   it("rejects a malformed key before any call", async () => {

@@ -82,7 +82,7 @@ describe("Jira login (Settings → Jira)", () => {
     tools.calls.length = 0;
     const myWork = await s.http.inject({ method: "GET", url: "/api/jira/my-work", headers });
     expect(myWork.statusCode).toBe(200);
-    expect(myWork.json<{ key: string }[]>().map((ticket) => ticket.key)).toEqual(["SIL-2"]);
+    expect(myWork.json<{ key: string }[]>().map((ticket) => ticket.key)).toEqual(["ABC-2"]);
     expect(tools.calls.map((call) => call.name)).toEqual(["searchJiraIssuesUsingJql"]);
     expect(launcher.launched.filter((spec) => spec.args.includes("--setting-sources"))).toEqual([]);
 

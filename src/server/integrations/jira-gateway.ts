@@ -59,7 +59,7 @@ export const jiraIntegrationResult = z.object({
  */
 const JQL_MINE = "assignee = currentUser() AND issuetype = Bug AND statusCategory != Done ORDER BY updated DESC";
 
-/** A Jira project key (`SIL`); anything else would change the JQL's meaning. */
+/** A Jira project key (`ABC`); anything else would change the JQL's meaning. */
 const projectKeySchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,49}$/, "Not a Jira project key");
 
 /** "My work" JQL, shared by every gateway so they list exactly the same tickets. */
@@ -100,7 +100,7 @@ export class ClaudeJiraGateway implements JiraGateway {
       fetcherPreamble,
       cloudIdStep(),
       `Then search Jira issues once with this JQL (maxResults ${String(MY_WORK_LIMIT)}): ${jql}`,
-      "Return cloudId and `tickets`, each {key, summary, status, project (the project KEY, e.g. SIL), url, updated (ISO)}.",
+      "Return cloudId and `tickets`, each {key, summary, status, project (the project KEY, e.g. ABC), url, updated (ISO)}.",
       "Return only issues the search returned; if none, return an empty tickets list.",
     ].join("\n");
     const result = await this.session.ask(prompt, jiraIntegrationResult);

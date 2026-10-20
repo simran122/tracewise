@@ -21,7 +21,7 @@ const signedIn = { require: (): Promise<void> => Promise.resolve() };
 describe("ClaudeJiraGateway", () => {
   it("fetches my open bugs with no project filter", async () => {
     const { session, prompts } = fakeSession({
-      tickets: [{ key: "ABC-1", summary: "Boom", status: "To Do", project: "SIL" }],
+      tickets: [{ key: "ABC-1", summary: "Boom", status: "To Do", project: "ABC" }],
     });
     const tickets = await new ClaudeJiraGateway(session, signedIn).myTickets();
 
@@ -34,30 +34,30 @@ describe("ClaudeJiraGateway", () => {
 
   it("scopes the search to one project key when given", async () => {
     const { session, prompts } = fakeSession({ tickets: [] });
-    await new ClaudeJiraGateway(session, signedIn).myTickets("SIL");
-    expect(prompts[0]).toContain("project = SIL AND assignee = currentUser()");
+    await new ClaudeJiraGateway(session, signedIn).myTickets("ABC");
+    expect(prompts[0]).toContain("project = ABC AND assignee = currentUser()");
   });
 
   it("returns the ticket and the current user's account id for an ownership check", async () => {
     const { session } = fakeSession({
-      ticket: { key: "SIL-2", summary: "X", status: "Open", project: "SIL", assigneeAccountId: "acc-1" },
+      ticket: { key: "ABC-2", summary: "X", status: "Open", project: "ABC", assigneeAccountId: "acc-1" },
       currentUserAccountId: "acc-1",
     });
-    const lookup = await new ClaudeJiraGateway(session, signedIn).ticket("SIL-2");
+    const lookup = await new ClaudeJiraGateway(session, signedIn).ticket("ABC-2");
     expect(lookup.ticket?.assigneeAccountId).toBe("acc-1");
     expect(lookup.currentUserAccountId).toBe("acc-1");
   });
 
   it("treats a missing ticket as not found", async () => {
     const { session } = fakeSession({ ticket: null, currentUserAccountId: "acc-1" });
-    const lookup = await new ClaudeJiraGateway(session, signedIn).ticket("SIL-9");
+    const lookup = await new ClaudeJiraGateway(session, signedIn).ticket("ABC-9");
     expect(lookup.ticket).toBeNull();
   });
 
   it("rejects a project key that would change the JQL", async () => {
     const { session, prompts } = fakeSession({ tickets: [] });
     await expect(
-      new ClaudeJiraGateway(session, signedIn).myTickets("SIL OR assignee != currentUser()"),
+      new ClaudeJiraGateway(session, signedIn).myTickets("ABC OR assignee != currentUser()"),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(prompts).toHaveLength(0);
   });

@@ -8,7 +8,7 @@ export const jiraTicketSummarySchema = z.object({
   key: z.string().min(1),
   summary: z.string().default(""),
   status: z.string().default(""),
-  /** Project key (e.g. `SIL`), used to resolve the Tracewise project. */
+  /** Project key (e.g. `ABC`), used to resolve the Tracewise project. */
   project: z.string().default(""),
   url: z.string().optional(),
   /** ISO timestamp of the last update. */

@@ -116,7 +116,7 @@ export const issuePayload = (overrides: Record<string, unknown> = {}): unknown =
     appliedContentFormat: "markdown",
     fields: {
       summary: "Cart total crashes",
-      project: { id: "10042", key: "SIL", name: "Silverpush", projectTypeKey: "software" },
+      project: { id: "10042", key: "ABC", name: "Acme", projectTypeKey: "software" },
       status: {
         name: "In Progress",
         id: "3",
@@ -163,12 +163,12 @@ export const searchPayload = (): unknown => ({
     issues: [
       {
         id: "1",
-        key: "SIL-2",
+        key: "ABC-2",
         fields: {
           summary: "Login loops",
           status: { name: "To Do" },
           updated: "2026-10-18T09:00:00.000+0000",
-          project: { key: "SIL" },
+          project: { key: "ABC" },
         },
       },
     ],
