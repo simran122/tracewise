@@ -20,11 +20,17 @@ import {
 import { assembleRca } from "../reporting/rca-assembler.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
-import { ClaudeCommandBuilder } from "../claude/session-spec.js";
+import { ClaudeCommandBuilder, type SessionSpec } from "../claude/session-spec.js";
 import type { SessionContext } from "../claude/session-runner.js";
 import { mapWithConcurrency } from "../core/concurrency.js";
 import type { AppConfig } from "../core/config.js";
-import { RunStoppedError, SessionLimitExceededError, errorMessage } from "../core/errors.js";
+import {
+  AgentStoppedError,
+  RunStoppedError,
+  STOPPED_BY_YOU,
+  SessionLimitExceededError,
+  errorMessage,
+} from "../core/errors.js";
 import type { EventPublisher } from "../core/event-bus.js";
 import type { Logger } from "../core/logger.js";
 import type { Clock, IdGenerator } from "../core/system.js";
@@ -41,6 +47,7 @@ import {
   type RunEvent,
   RunFailed,
   RunStatusChanged,
+  SessionStarted,
   ToolCallRequested,
 } from "../domain/run/run-events.js";
 import type { RunRequest } from "../domain/run/run-request.js";
@@ -49,6 +56,7 @@ import type { BrowserPolicy } from "../browser/browser-policy.js";
 import { Run } from "../domain/run/run.js";
 import type { SessionPolicy } from "./session-policy.js";
 import type { StructuredSessionExecutor } from "./structured-session.js";
+import { AGENT_WRAP_UP_LIMITS, type LaneSignals, type UnreadLeadNotes, runInLane } from "./lane-controls.js";
 
 export interface RunOrchestratorDeps {
   readonly structured: StructuredSessionExecutor;
@@ -71,6 +79,10 @@ export interface RunOrchestratorDeps {
   readonly skills: PinnedSkills;
   /** The run's evidence ledger: its checks go into the brief ("Already checked") before each prompt. */
   readonly ledger: EvidenceCurator;
+  /** Each agent's own stop ("Report now" / "Stop"), beside the run's. */
+  readonly lanes: LaneSignals;
+  /** The Lead's notes an agent hadn't read: a "report now" hands them over. */
+  readonly notes: UnreadLeadNotes;
 }
 
 /** Hands the run's checks so far to the brief (and lets every agent of the run see their digests from then on). */
@@ -333,9 +345,9 @@ export class RunOrchestrator {
       throw new Error("Every repository investigation failed; see the investigation errors for details");
     }
 
+    // Each lane's findings went into the brief as it finished (investigateRepo).
     const brief = this.requireBrief(run);
     const completed = investigations.filter((inv) => inv.findings !== null);
-    for (const inv of completed) if (inv.findings) brief.absorb(inv.findings);
     const findings = completed.flatMap((inv) => (inv.findings ? [inv.findings] : []));
     if (this.deps.config.crossCheckRounds > 0 && brief.needsCrossCheck(findings)) {
       await mapWithConcurrency(completed, this.deps.config.investigationConcurrency, (investigation) =>
@@ -380,14 +392,21 @@ export class RunOrchestrator {
       .additionalDirectories(request.project.siblingRepoPaths(investigation.repoId), false)
       .useBrowser(this.deps.browser.access(request, source)?.tools ?? null)
       .resume(sessionId);
+    const spec = this.deps.policy.apply(builder, { run, source }).value;
+    const validator = this.deltaValidator(investigation);
     try {
       // Only what changed comes back, merged into the findings (not a full rewrite).
-      const result = await this.deps.structured.execute(
-        this.deps.policy.apply(builder, { run, source }).value,
-        findingsDeltaSchema,
-        this.deltaValidator(investigation),
-        this.context(run, source, signal),
-      );
+      const result = await runInLane(this.deps.lanes, run.id, investigation.repoId, signal, {
+        run: (lane) =>
+          this.deps.structured.execute(spec, findingsDeltaSchema, validator, this.context(run, source, lane)),
+        wrapUp: () => (lane) =>
+          this.deps.structured.execute(
+            this.wrapUpSpec(spec, sessionId, this.wrapUpPrompt(run, investigation.repoId, "delta")),
+            findingsDeltaSchema,
+            validator,
+            { ...this.context(run, source, lane), limits: AGENT_WRAP_UP_LIMITS },
+          ),
+      });
       this.publishCompleted(run, source, investigation.repoId, investigation.applyDelta(result.value));
     } catch (error: unknown) {
       if (signal.aborted) throw error;
@@ -396,7 +415,19 @@ export class RunOrchestrator {
         repoId: investigation.repoId,
         error: errorMessage(error),
       });
+      // The lane's cross-check is over either way: its first findings stand.
+      if (investigation.findings)
+        this.publishCompleted(run, source, investigation.repoId, investigation.findings);
     }
+  }
+
+  /** The stopped session resumed with "report now": no tools, only its structured result. */
+  private wrapUpSpec(spec: SessionSpec, sessionId: string, prompt: string): SessionSpec {
+    return ClaudeCommandBuilder.from(spec).resume(sessionId).withPrompt(prompt).value;
+  }
+
+  private wrapUpPrompt(run: Run, repoId: string, result: "findings" | "delta"): string {
+    return this.deps.prompts.agentWrapUp(result, this.deps.notes.take(run.id, repoId));
   }
 
   private findingsValidator(investigation: RepoInvestigation): z.ZodType<RepoFindingsOutput> {
@@ -479,18 +510,40 @@ export class RunOrchestrator {
       .additionalDirectories(request.project.siblingRepoPaths(investigation.repoId), false)
       .useBrowser(browser?.tools ?? null);
 
+    const spec = this.deps.policy.apply(builder, { run, source }).value;
+    const validator = this.findingsValidator(investigation);
     try {
-      const result = await this.deps.structured.execute(
-        this.deps.policy.apply(builder, { run, source }).value,
-        repoFindingsOutputSchema,
-        this.findingsValidator(investigation),
-        this.context(run, source, signal),
-      );
+      const result = await runInLane(this.deps.lanes, run.id, investigation.repoId, signal, {
+        // The session's id is kept as soon as it starts, so "Report now" can resume it mid-investigation.
+        run: (lane) =>
+          this.deps.structured.execute(
+            spec,
+            repoFindingsOutputSchema,
+            validator,
+            this.context(run, source, lane, (id) => {
+              investigation.attachSession(id);
+            }),
+          ),
+        wrapUp: () => {
+          const sessionId = investigation.sessionId;
+          return sessionId
+            ? (lane) =>
+                this.deps.structured.execute(
+                  this.wrapUpSpec(spec, sessionId, this.wrapUpPrompt(run, investigation.repoId, "findings")),
+                  repoFindingsOutputSchema,
+                  validator,
+                  { ...this.context(run, source, lane), limits: AGENT_WRAP_UP_LIMITS },
+                )
+            : null;
+        },
+      });
       investigation.attachSession(result.sessionId);
       investigation.complete(result.value);
+      // Into the brief as soon as this lane is done: the Lead and the chat see it while the others still work.
+      this.requireBrief(run).absorb(result.value);
       this.publishCompleted(run, source, investigation.repoId, result.value);
     } catch (error: unknown) {
-      const reason = errorMessage(error);
+      const reason = error instanceof AgentStoppedError ? STOPPED_BY_YOU : errorMessage(error);
       investigation.fail(reason);
       this.publish(
         new InvestigationFailed(run.id, this.deps.clock.now(), source, investigation.repoId, reason),
@@ -589,7 +642,13 @@ export class RunOrchestrator {
     return { ...plan, assignments: plan.assignments.map((a) => ({ ...a, specialist: pinned })) };
   }
 
-  private context(run: Run, source: EventSource, signal: AbortSignal): SessionContext {
+  private context(
+    run: Run,
+    source: EventSource,
+    signal: AbortSignal,
+    /** Told each session id as it starts (a stopped session is resumed by it). */
+    onSession: (sessionId: string) => void = () => undefined,
+  ): SessionContext {
     const phase: RunPhase = source.phase === "run" ? "triage" : source.phase;
     return {
       runId: run.id,
@@ -597,6 +656,7 @@ export class RunOrchestrator {
       limits: this.deps.config.sessionLimits[phase],
       signal,
       onEvent: (event) => {
+        if (event instanceof SessionStarted) onSession(event.sessionId);
         if (event instanceof ToolCallRequested && event.toolName === "Skill") {
           const skill = event.input["skill"];
           if (typeof skill === "string") run.recordSkillUse(skill);

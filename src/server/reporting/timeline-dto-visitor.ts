@@ -9,6 +9,7 @@ import type {
   ApprovalRequested,
   ApprovalResolved,
   JiraActionFinished,
+  LeadNoteUndelivered,
   InvestigationCompleted,
   InvestigationFailed,
   InvestigationStarted,
@@ -213,6 +214,10 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
       outcome: event.outcome,
       detail: event.detail,
     };
+  }
+
+  visitLeadNoteUndelivered(event: LeadNoteUndelivered): RunEventDto {
+    return { ...this.base(event), type: "leadNoteUndelivered", message: event.message };
   }
 
   visitAgentMessageSent(event: AgentMessageSent): RunEventDto {

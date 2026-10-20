@@ -96,6 +96,21 @@ export class RunStoppedError extends DomainError {
   readonly code = "RUN_STOPPED";
 }
 
+/** What a hard-stopped agent's lane says (and what synthesis lists under evidence gaps). */
+export const STOPPED_BY_YOU = "Stopped by you";
+
+/**
+ * You (or the Lead, on your request) stopped one agent of a run; the run and its other agents go on. `wrapUp`: it is
+ * asked to report what it found first; `stop`: it ends at once.
+ */
+export class AgentStoppedError extends DomainError {
+  readonly code = "AGENT_STOPPED";
+
+  constructor(readonly how: "wrapUp" | "stop") {
+    super(how === "wrapUp" ? "Asked to report now" : STOPPED_BY_YOU);
+  }
+}
+
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 

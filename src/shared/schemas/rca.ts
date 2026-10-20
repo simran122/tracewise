@@ -310,6 +310,10 @@ export const rcaReportSchema = z.strictObject({
   openQuestions: z.array(text),
   /** Set by the independent verify step; absent on runs from before it existed. */
   verification: rcaVerdictSchema.optional(),
+  /** You approved the Lead's correction from chat: this RCA replaced the earlier one (no versions are kept). */
+  revisedFromChat: z
+    .strictObject({ at: z.string(), whatChanged: z.array(z.string().min(1).max(200)).max(5) })
+    .optional(),
 });
 
 /**
@@ -357,6 +361,51 @@ export const soloRcaOutputSchema = rcaNarrativeSchema.extend({
 });
 
 export type SoloRcaOutput = z.infer<typeof soloRcaOutputSchema>;
+
+/** At most this many "what changed" lines with an RCA revision, each one short. */
+export const REVISION_LIMITS = { whatChanged: 5, line: 200 } as const;
+
+/**
+ * The Lead's correction of a finished RCA from chat (the `rca_propose_revision` tool): the full revised RCA in the
+ * same contract a solo investigation writes (root-cause kind, fix change kinds, evidence), and what changed. You
+ * approve it before it replaces the stored RCA.
+ */
+export const rcaRevisionSchema = z.strictObject({
+  rca: soloRcaOutputSchema.describe("The complete revised RCA: every section, not only what changed"),
+  whatChanged: z
+    .array(z.string().min(1).max(REVISION_LIMITS.line))
+    .min(1)
+    .max(REVISION_LIMITS.whatChanged)
+    .describe("What this revision changes and why, one short line each"),
+});
+
+export type RcaRevision = z.infer<typeof rcaRevisionSchema>;
+
+/** The RCA's headline facts, before and after: what a revision's compact diff compares. */
+export const rcaHeadlineSchema = z.strictObject({
+  title: z.string(),
+  rootCause: z.string(),
+  confidence: z.string(),
+  fixes: z.array(z.string()),
+});
+export type RcaHeadline = z.infer<typeof rcaHeadlineSchema>;
+
+export const rcaHeadline = (rca: RcaReport): RcaHeadline => ({
+  title: rca.title,
+  rootCause:
+    rca.rootCause.kind === "inconclusive"
+      ? `Inconclusive: ${rca.rootCause.summary ?? rca.rootCause.mechanism}`
+      : `${rca.rootCause.summary ?? rca.rootCause.mechanism} (${rca.rootCause.location})`,
+  confidence: rca.confidence,
+  fixes: rca.fix.changes.map((change) => `${change.repoId} (${change.kind}): ${change.description}`),
+});
+
+/** What an RCA revision's approval holds: what changed, the stored RCA's headline, and the full revised RCA. */
+export const rcaRevisionInputSchema = z.strictObject({
+  whatChanged: z.array(z.string()),
+  before: rcaHeadlineSchema,
+  revised: rcaReportSchema,
+});
 export type EvidenceKind = z.infer<typeof evidenceKindSchema>;
 export type EvidenceItem = z.infer<typeof evidenceItemSchema>;
 export type CodeLocation = z.infer<typeof codeLocationSchema>;

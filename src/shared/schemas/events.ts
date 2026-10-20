@@ -39,8 +39,8 @@ const participantSchema = z.strictObject({
   repoId: z.string().nullable(),
 });
 
-/** What an approval is for: a tool call, or a Jira write drafted for you (PLAN §9.3). */
-export const APPROVAL_KINDS = ["tool", "jiraComment", "jiraTransition"] as const;
+/** What an approval is for: a tool call, a Jira write drafted for you (PLAN §9.3), or the Lead's RCA revision. */
+export const APPROVAL_KINDS = ["tool", "jiraComment", "jiraTransition", "rcaRevision"] as const;
 
 export const approvalDecisionSchema = z.enum(["approved", "denied", "expired"]);
 
@@ -188,6 +188,8 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     /** The sources the run goes on without. */
     unavailable: z.array(z.string()),
   }),
+  /** A Lead note its agent never read before its lane or the run ended (repoId: the agent's lane). */
+  z.strictObject({ ...base, type: z.literal("leadNoteUndelivered"), message: z.string() }),
   z.strictObject({
     ...base,
     type: z.literal("sandboxChosen"),

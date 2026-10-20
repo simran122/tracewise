@@ -41,6 +41,7 @@ export interface RunEventVisitor<TResult> {
   visitSourceCheckRequested(event: SourceCheckRequested): TResult;
   visitSourceCheckAnswered(event: SourceCheckAnswered): TResult;
   visitJiraActionFinished(event: JiraActionFinished): TResult;
+  visitLeadNoteUndelivered(event: LeadNoteUndelivered): TResult;
 }
 
 /** Visitor pattern: every renderer (CLI, timeline DTO, Slack, Jira) implements {@link RunEventVisitor}. */
@@ -531,5 +532,22 @@ export class JiraActionFinished extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitJiraActionFinished(this);
+  }
+}
+
+/** A Lead note its agent never read (the lane ended first, or the run ended): said once instead of vanishing. */
+export class LeadNoteUndelivered extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly repoId: string,
+    readonly message: string,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitLeadNoteUndelivered(this);
   }
 }

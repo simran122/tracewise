@@ -88,7 +88,10 @@ export class ProjectCredentialService {
   async remove(projectId: string, id: string): Promise<void> {
     this.require(projectId, id);
     await this.secrets.delete(account(id));
-    this.db.run("DELETE FROM project_credentials WHERE id = :id AND project_id = :projectId", { id, projectId });
+    this.db.run("DELETE FROM project_credentials WHERE id = :id AND project_id = :projectId", {
+      id,
+      projectId,
+    });
   }
 
   /** Removes every credential of a project (used when the project is deleted). */
@@ -101,11 +104,14 @@ export class ProjectCredentialService {
   saveLoginRecipe(projectId: string, id: string, recipe: LoginRecipe | null): ProjectCredentialDto {
     if (this.require(projectId, id).kind !== "login")
       throw new ValidationError("Only a login credential has a login recipe.");
-    this.db.run("UPDATE project_credentials SET login_json = :login WHERE id = :id AND project_id = :projectId", {
-      id,
-      projectId,
-      login: recipe ? JSON.stringify(loginRecipeSchema.parse(recipe)) : null,
-    });
+    this.db.run(
+      "UPDATE project_credentials SET login_json = :login WHERE id = :id AND project_id = :projectId",
+      {
+        id,
+        projectId,
+        login: recipe ? JSON.stringify(loginRecipeSchema.parse(recipe)) : null,
+      },
+    );
     return this.require(projectId, id);
   }
 
@@ -113,7 +119,11 @@ export class ProjectCredentialService {
    * Server-side only, for the tool that uses a credential: only this project's and environment's. Null when it or its
    * secret is gone.
    */
-  async secretFor(projectId: string, environment: EnvironmentKind, id: string): Promise<CredentialSecret | null> {
+  async secretFor(
+    projectId: string,
+    environment: EnvironmentKind,
+    id: string,
+  ): Promise<CredentialSecret | null> {
     const row = this.db.get(
       "SELECT * FROM project_credentials WHERE id = :id AND project_id = :projectId AND environment = :environment",
       credentialRow,

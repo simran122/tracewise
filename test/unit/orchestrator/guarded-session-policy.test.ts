@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentCatalog } from "../../../src/server/agents/agent-catalog.js";
+import { TRIAGE_AGENT_NAME } from "../../../src/shared/constants.js";
 import { describe, expect, it } from "vitest";
 import { ClaudeCommandBuilder } from "../../../src/server/claude/session-spec.js";
 import { Run } from "../../../src/server/domain/run/run.js";
@@ -136,5 +137,42 @@ describe("GuardedSessionPolicy", () => {
 
     const api = build("dbg-api-debugger");
     expect(api.args).not.toContain("--plugin-dir");
+  });
+
+  it("gives each session its bridge tools: agents ask and read notes, a fix reads notes, the Lead answering you revises", () => {
+    const tools = (
+      source: { phase: "repoInvestigation" | "fix" | "triage"; repoId?: string },
+      agent: string,
+      answersUser = false,
+    ): { allowed: string; own: string[] } => {
+      const args = ClaudeCommandBuilder.from(
+        policy.apply(
+          new ClaudeCommandBuilder("/repos/shop-web", "p", "opus").asAgent(
+            agent,
+            new AgentCatalog().definitions("opus"),
+          ),
+          { run, source, answersUser },
+        ).value,
+      ).build("claude", {}).args;
+      const agents = JSON.parse(valueAfter(args, "--agents")) as Record<string, { tools?: string[] }>;
+      return { allowed: valueAfter(args, "--allowedTools"), own: agents[agent]?.tools ?? [] };
+    };
+    const ask = "mcp__dbg-bridge__ask_lead";
+    const notes = "mcp__dbg-bridge__check_lead_messages";
+    const revise = "mcp__dbg-bridge__rca_propose_revision";
+
+    const specialist = tools({ phase: "repoInvestigation", repoId: "shop-web" }, "dbg-frontend-debugger");
+    expect(specialist.own).toEqual(expect.arrayContaining([ask, notes]));
+    expect(specialist.own).not.toContain(revise);
+
+    const fix = tools({ phase: "fix", repoId: "shop-web" }, "dbg-frontend-debugger");
+    expect(fix.own).toContain(notes);
+    expect(fix.allowed).toContain(notes);
+    expect(fix.own).not.toContain(ask);
+
+    const lead = tools({ phase: "triage" }, TRIAGE_AGENT_NAME, true);
+    expect(lead.own).toContain(revise);
+    expect(lead.allowed).toContain(revise);
+    expect(tools({ phase: "triage" }, TRIAGE_AGENT_NAME).own).not.toContain(revise);
   });
 });

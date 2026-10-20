@@ -20,6 +20,13 @@ describe("parseInput", () => {
     expect(parsed.kind === "command" && [parsed.command.name, parsed.argument]).toEqual(["mode", "auto"]);
   });
 
+  it("parses /stop with and without a repo", () => {
+    const one = parseInput("/stop shop-api");
+    expect(one.kind === "command" && [one.command.name, one.argument]).toEqual(["stop", "shop-api"]);
+    const all = parseInput("/stop");
+    expect(all.kind === "command" && [all.command.name, all.argument]).toEqual(["stop", ""]);
+  });
+
   it("reports unknown commands instead of sending them", () => {
     expect(parseInput("/nope")).toEqual({ kind: "unknown", name: "nope" });
   });

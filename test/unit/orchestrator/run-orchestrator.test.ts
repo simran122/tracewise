@@ -22,6 +22,7 @@ import {
   RunStatusChanged,
 } from "../../../src/server/domain/run/run-events.js";
 import type { RunRequest } from "../../../src/server/domain/run/run-request.js";
+import type { Run } from "../../../src/server/domain/run/run.js";
 import { noSandboxQuestion } from "../../../src/server/orchestrator/sandbox-gate.js";
 import { type SourceGate, noSourceCheck } from "../../../src/server/orchestrator/source-gate.js";
 import type { SourceHealth } from "../../../src/shared/schemas/source-health.js";
@@ -34,6 +35,13 @@ import {
 } from "../../../src/server/orchestrator/run-orchestrator.js";
 import type { FindingsDelta } from "../../../src/shared/schemas/rca.js";
 import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
+import {
+  LaneControls,
+  type LaneSignals,
+  NO_LANES,
+  NO_NOTES,
+  type UnreadLeadNotes,
+} from "../../../src/server/orchestrator/lane-controls.js";
 import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
 import {
   FixedClock,
@@ -90,6 +98,8 @@ const setup = (
   browser: BrowserPolicy = NO_BROWSER,
   sourceGate: SourceGate = noSourceCheck,
   ledger: EvidenceCurator = NO_EVIDENCE,
+  lanes: LaneSignals = NO_LANES,
+  notes: UnreadLeadNotes = NO_NOTES,
 ) => {
   const runner = new ScriptedSessionRunner(script);
   const events: RunEvent[] = [];
@@ -100,6 +110,8 @@ const setup = (
     sandboxGate: noSandboxQuestion,
     sourceGate,
     ledger,
+    lanes,
+    notes,
     memory: NO_FIX_MEMORY,
     browser,
     skills: NO_SKILLS,
@@ -124,7 +136,7 @@ const setup = (
   });
   const execute = (request: RunRequest = sampleRequest(), signal = new AbortController().signal) =>
     orchestrator.execute(orchestrator.create(request), signal);
-  return { runner, events, execute };
+  return { runner, events, execute, orchestrator };
 };
 
 const statuses = (events: readonly RunEvent[]): string[] =>
@@ -480,6 +492,99 @@ describe("RunOrchestrator", () => {
     expect(
       runner.calls.filter((c) => c.spec.agent !== TRIAGE_AGENT_NAME && c.spec.resumeSessionId !== null),
     ).toHaveLength(0);
+  });
+});
+
+describe("stopping one agent (Report now / Stop)", () => {
+  /** shop-api works until it's stopped; "report now" resumes it, and it answers with what it has. */
+  const stoppable = (lanes: LaneControls, how: "wrapUp" | "stop"): Script => {
+    return (spec, index) => {
+      const first = happyScript(spec, index);
+      if (spec.agent === TRIAGE_AGENT_NAME || repoOfSpec(spec) !== "shop-api") return first;
+      if (spec.resumeSessionId === null) {
+        setTimeout(() => lanes.stop("id-1", "shop-api", how), 0);
+        return { structuredOutput: null, sessionId: "api-session", hang: true };
+      }
+      return {
+        structuredOutput: {
+          ...sampleFindings("shop-api", specialistOf(spec)),
+          summary: "Partial: multiplies by qty; didn't check the cache.",
+          openQuestions: ["Not checked: the quote cache"],
+        },
+      };
+    };
+  };
+
+  it("Report now: the agent resumes its own session, reports what it has, and synthesis uses it", async () => {
+    const lanes = new LaneControls();
+    const notes = { take: () => ["Check the quote cache too."] };
+    const { runner, execute } = setup(
+      stoppable(lanes, "wrapUp"),
+      2,
+      0,
+      NO_BROWSER,
+      noSourceCheck,
+      NO_EVIDENCE,
+      lanes,
+      notes,
+    );
+    const run = await execute();
+
+    expect(run.status).toBe("succeeded");
+    const wrapUp = runner.calls.find((c) => c.spec.prompt.startsWith("# The user asked you to report now"));
+    expect(wrapUp?.spec.resumeSessionId).toBe("api-session");
+    expect(wrapUp?.spec.prompt).toContain("- Check the quote cache too.");
+    expect(wrapUp?.context.limits).toEqual({ maxToolCalls: 1, timeoutMs: 120_000 });
+    expect(run.investigation("shop-api").findings?.summary).toContain("Partial:");
+    const synthesis = runner.calls.find((c) => c.spec.prompt.includes("# Phase 3 of 3"));
+    expect(synthesis?.spec.prompt).toContain("Partial: multiplies by qty");
+    expect(run.rca?.openQuestions).toContain("Not checked: the quote cache");
+  });
+
+  it("Stop: the agent ends at once, shows under evidence gaps, and the other agents go on", async () => {
+    const lanes = new LaneControls();
+    const { events, execute } = setup(
+      stoppable(lanes, "stop"),
+      2,
+      0,
+      NO_BROWSER,
+      noSourceCheck,
+      NO_EVIDENCE,
+      lanes,
+    );
+    const run = await execute();
+
+    expect(run.status).toBe("succeeded");
+    expect(run.investigation("shop-web").status).toBe("completed");
+    expect(run.investigation("shop-api")).toMatchObject({ status: "failed", failure: "Stopped by you" });
+    expect(events.find((e) => e instanceof InvestigationFailed)).toMatchObject({ reason: "Stopped by you" });
+    expect(
+      run.rca?.evidenceGaps.some((gap) => gap.includes("shop-api") && gap.includes("Stopped by you")),
+    ).toBe(true);
+  });
+
+  it("absorbs each lane into the brief as soon as it finishes, while others still work", async () => {
+    const lanes = new LaneControls();
+    const seen = { brief: "" };
+    let run: Run | null = null;
+    const script: Script = (spec, index) => {
+      if (
+        spec.agent !== TRIAGE_AGENT_NAME &&
+        repoOfSpec(spec) === "shop-api" &&
+        spec.resumeSessionId === null
+      ) {
+        setTimeout(() => {
+          seen.brief = JSON.stringify(run?.brief?.toDto().facts ?? []);
+          lanes.stop(run?.id ?? "", "shop-api", "stop");
+        }, 5);
+        return { structuredOutput: null, hang: true };
+      }
+      return happyScript(spec, index);
+    };
+    const { orchestrator } = setup(script, 2, 0, NO_BROWSER, noSourceCheck, NO_EVIDENCE, lanes);
+    run = orchestrator.create(sampleRequest());
+    await orchestrator.execute(run, new AbortController().signal);
+    expect(seen.brief).toContain('"repoId":"shop-web"');
   });
 });
 

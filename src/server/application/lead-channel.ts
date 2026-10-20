@@ -1,4 +1,4 @@
-import { type LeadAnswer, leadAnswerSchema } from "../../shared/schemas/lead.js";
+import { type LeadAnswer, type StopHow, leadAnswerSchema } from "../../shared/schemas/lead.js";
 import { type EffortLevel, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
@@ -17,6 +17,7 @@ import type { Logger } from "../core/logger.js";
 import type { Clock } from "../core/system.js";
 import {
   AgentMessageSent,
+  LeadNoteUndelivered,
   LeadTurnEnded,
   LeadTurnStarted,
   type Participant,
@@ -33,6 +34,17 @@ import type { SessionPermissionContext } from "../permissions/permission-session
 /** The run's evidence ledger as the Lead (the hub) sees it: every data check, with who made it. */
 export interface LedgerSummary {
   summary(runId: string): string;
+}
+
+/** The Lead's live view of its run (`RunStatusDigest`): the `<run_status>` digest, and which agents still work. */
+export interface LeadRunView {
+  render(run: Run): string;
+  runningLanes(runId: string): readonly string[];
+}
+
+/** Stops one agent of a live run, audited (`AgentControl`): the Lead does it only on your chat message. */
+export interface AgentStopper {
+  stop(runId: string, repoId: string, how: StopHow, by: "you" | "lead", actor: "dashboard"): Promise<void>;
 }
 
 /** Finds a live run (and its stop signal) by id. Implemented by the RunManager. */
@@ -78,10 +90,22 @@ export class LeadInbox {
     return messages;
   }
 
-  forgetRun(runId: string): void {
+  /** Notes waiting in a lane's inbox (the Lead's status digest shows the count). */
+  unread(runId: string, repoId: string): number {
+    return this.pending.get(`${runId}|${repoId}`)?.length ?? 0;
+  }
+
+  /** Forgets the run, handing back the notes nobody read, so they're reported instead of vanishing. */
+  forgetRun(runId: string): { readonly repoId: string; readonly message: string }[] {
+    const unread = [...this.pending].flatMap(([key, messages]) =>
+      key.startsWith(`${runId}|`)
+        ? messages.map((message) => ({ repoId: key.slice(runId.length + 1), message }))
+        : [],
+    );
     for (const map of [this.pending, this.seen]) {
       for (const key of map.keys()) if (key.startsWith(`${runId}|`)) map.delete(key);
     }
+    return unread;
   }
 }
 
@@ -119,6 +143,9 @@ export class LeadChannel {
     private readonly browser: BrowserPolicy,
     /** What the run already checked: your chat with the Lead starts from it instead of re-querying. */
     private readonly ledger: LedgerSummary,
+    /** Who is working on what, in every Lead prompt (never an agent's). */
+    private readonly view: LeadRunView,
+    private readonly stopper: AgentStopper,
     private readonly events: EventPublisher<RunEvent>,
     private readonly clock: Clock,
     private readonly logger: Logger,
@@ -142,11 +169,12 @@ export class LeadChannel {
     this.asked.set(key, count);
 
     const from: Participant = { role: "specialist", agent: asker.specialist, repoId };
-    const otherRepos = live.run.investigations.map((inv) => inv.repoId).filter((id) => id !== repoId);
+    // Notes reach only agents still working (run 97dbc07c: 7 notes went to finished lanes, none read).
+    const otherRepos = this.view.runningLanes(live.run.id).filter((id) => id !== repoId);
     const brief = live.run.brief;
     if (!brief) return "The Lead is not available yet.";
     this.announce(live.run, from, question);
-    const prompt = this.prompts.leadQuestion(from, question, brief, otherRepos);
+    const prompt = this.prompts.leadQuestion(from, question, brief, otherRepos, this.view.render(live.run));
     return this.enqueue(live.run.id, () =>
       this.answer(live.run, live.signal, from, prompt, otherRepos).catch((error: unknown) => {
         this.logger.warn("The Lead could not answer", { runId: live.run.id, error: errorMessage(error) });
@@ -164,14 +192,15 @@ export class LeadChannel {
     if (!run.triageSessionId || !brief)
       return "This run has no Lead session to talk to (it ended before triage finished).";
     const you: Participant = { role: "user", agent: "you", repoId: null };
-    const otherRepos = live ? run.investigations.map((inv) => inv.repoId) : [];
     // Your message shows at once; the Lead's turn starts when its earlier answers are done.
     this.announce(run, you, text);
     const answer =
-      otherRepos.length === 0
+      !live || run.investigations.length === 0
         ? (turnSignal: AbortSignal) => this.chat(run, turnSignal, text, brief)
-        : (turnSignal: AbortSignal) =>
-            this.answer(
+        : (turnSignal: AbortSignal) => {
+            // Read when the turn starts (it may wait for earlier answers): only agents still working get notes.
+            const working = this.view.runningLanes(run.id);
+            return this.answer(
               run,
               turnSignal,
               you,
@@ -179,14 +208,21 @@ export class LeadChannel {
                 text,
                 brief,
                 run,
-                otherRepos,
+                working,
                 this.browser.access(run.request, LEAD_SOURCE),
                 this.ledger.summary(run.id),
+                this.view.render(run),
               ),
-              otherRepos,
+              working,
               text,
             );
+          };
     return this.enqueue(run.id, () => this.userTurn(run, signal, you, answer));
+  }
+
+  /** The Lead is answering one of your messages on this run (an RCA revision is proposed only then). */
+  isAnsweringUser(runId: string): boolean {
+    return this.turns.has(runId);
   }
 
   /** Stops the Lead's answer to you on this run. False when it isn't answering (nothing to stop). */
@@ -260,10 +296,23 @@ export class LeadChannel {
     return repoId ? this.inbox.take(context.runId, repoId) : [];
   }
 
+  /** The run ended: notes its agents never read are said once (`leadNoteUndelivered`) instead of vanishing. */
   forgetRun(runId: string): void {
-    this.inbox.forgetRun(runId);
+    for (const note of this.inbox.forgetRun(runId)) this.undelivered(runId, note.repoId, note.message);
     this.queues.delete(runId);
     for (const key of this.asked.keys()) if (key.startsWith(`${runId}|`)) this.asked.delete(key);
+  }
+
+  private undelivered(runId: string, repoId: string, message: string): void {
+    this.events.publish(
+      new LeadNoteUndelivered(
+        runId,
+        this.clock.now(),
+        { phase: "repoInvestigation", repoId },
+        repoId,
+        message,
+      ),
+    );
   }
 
   /** The Lead's answer from its own resumed session. Throws when it can't answer; callers decide what's said. */
@@ -272,6 +321,7 @@ export class LeadChannel {
     signal: AbortSignal,
     from: Participant,
     prompt: string,
+    /** Agents still working: the only ones a note can reach. */
     otherRepos: readonly string[],
     /** Your message, when it's you asking: the Lead's conclusion is kept with it. */
     yourMessage: string | null = null,
@@ -288,7 +338,7 @@ export class LeadChannel {
       .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
       .useBrowser(yours ? (this.browser.access(request, LEAD_SOURCE)?.tools ?? null) : null)
       .resume(sessionId);
-    const policySpec = this.policy.apply(builder, { run, source: LEAD_SOURCE }).value;
+    const policySpec = this.policy.apply(builder, { run, source: LEAD_SOURCE, answersUser: yours }).value;
     // Your messages think at the chat effort; agents' questions keep the run's.
     const spec = yours
       ? ClaudeCommandBuilder.from(policySpec).effort(this.options.chatEffort()).value
@@ -300,9 +350,24 @@ export class LeadChannel {
           ctx.addIssue({
             code: "custom",
             path: ["forward", index, "repoId"],
-            message: `must be one of: ${otherRepos.join(", ") || "(none)"}`,
+            message: `must be one of: ${otherRepos.join(", ") || "(none: no agent is working)"}`,
           });
         }
+      });
+      // Only your message can stop an agent, and only one of this run that is still working.
+      answer.stop.forEach((stop, index) => {
+        if (!yours)
+          ctx.addIssue({
+            code: "custom",
+            path: ["stop", index],
+            message: "only the user can ask to stop an agent; leave stop empty",
+          });
+        else if (!otherRepos.includes(stop.repoId))
+          ctx.addIssue({
+            code: "custom",
+            path: ["stop", index, "repoId"],
+            message: `must be a working agent of this run: ${otherRepos.join(", ") || "(none)"}`,
+          });
       });
     });
 
@@ -319,6 +384,11 @@ export class LeadChannel {
     const answer: LeadAnswer = result.value;
 
     for (const note of answer.forward) {
+      // The lane may have finished while the Lead wrote: the note is reported, not left unread.
+      if (!this.view.runningLanes(run.id).includes(note.repoId)) {
+        this.undelivered(run.id, note.repoId, note.message);
+        continue;
+      }
       if (!this.inbox.push(run.id, note.repoId, note.message)) continue;
       const to = run.investigations.find((inv) => inv.repoId === note.repoId);
       this.events.publish(
@@ -332,6 +402,16 @@ export class LeadChannel {
         ),
       );
     }
+    if (yours)
+      for (const stop of answer.stop)
+        await this.stopper
+          .stop(run.id, stop.repoId, stop.how, "lead", "dashboard")
+          .catch((error: unknown) => {
+            this.logger.warn("The Lead couldn't stop an agent", {
+              runId: run.id,
+              error: errorMessage(error),
+            });
+          });
     if (answer.openQuestion) brief.addOpenQuestion(answer.openQuestion);
     // The chat after the run is a new session: what you concluded with the Lead now reaches it through the brief.
     if (yourMessage !== null && answer.conclusion)
@@ -368,7 +448,7 @@ export class LeadChannel {
       .additionalDirectories(request.project.siblingRepoPaths(request.project.primaryRepo.id), true)
       .useBrowser(browser?.tools ?? null);
     // Its own lease: closing the chat Lead never frees a fix's sessions, and a fix ending never frees the Lead's.
-    const context = { run, source: LEAD_SOURCE, lease: chatLease(run.id) };
+    const context = { run, source: LEAD_SOURCE, lease: chatLease(run.id), answersUser: true };
     // What it runs with: when this changes (Settings, skills, the project), the open Lead is replaced.
     const setup = JSON.stringify([effort, this.policy.fingerprint(builder, context)]);
     // Built only when a session is started: a Lead kept open reuses its permission token and MCP config.
@@ -389,8 +469,15 @@ export class LeadChannel {
     const result = await turn(
       (opened) =>
         opened && !resume
-          ? this.prompts.chatOpening(text, brief, run, browser, this.ledger.summary(run.id))
-          : this.prompts.chatTurn(text, run),
+          ? this.prompts.chatOpening(
+              text,
+              brief,
+              run,
+              browser,
+              this.ledger.summary(run.id),
+              this.view.render(run),
+            )
+          : this.prompts.chatTurn(text, this.view.render(run)),
       chatLimits,
     ).catch((error: unknown) => {
       // Stopped at its limit, the Lead hears "the user doesn't want to proceed" from Claude Code: the app says what

@@ -7,6 +7,7 @@ import type { SessionSpec } from "../../src/server/claude/session-spec.js";
 import { JsonLogger, type Logger } from "../../src/server/core/logger.js";
 import type { ProcessLauncher, ProcessSpec, RunningProcess } from "../../src/server/core/process.js";
 import type { Clock, IdGenerator } from "../../src/server/core/system.js";
+import { SessionStarted } from "../../src/server/domain/run/run-events.js";
 
 export class FixedClock implements Clock {
   constructor(private current = new Date("2026-10-16T10:00:00.000Z")) {}
@@ -39,6 +40,8 @@ export const memoryLogger = (): { logger: Logger; lines: string[] } => {
 export interface ScriptedTurn {
   readonly structuredOutput: unknown;
   readonly sessionId?: string;
+  /** The session starts (its id is announced) and works until it's stopped: then it fails with the stop's reason. */
+  readonly hang?: true;
 }
 
 /** SessionRunner fake: answers each call through `script`, records every spec it was given. */
@@ -53,6 +56,18 @@ export class ScriptedSessionRunner implements SessionRunner {
     const turn = this.script(spec, index);
     if (turn instanceof Error) return Promise.reject(turn);
     const sessionId = turn.sessionId ?? `session-${index + 1}`;
+    if (turn.hang) {
+      context.onEvent(
+        new SessionStarted(context.runId, new Date(), context.source, sessionId, spec.model, spec.cwd),
+      );
+      return new Promise((_resolve, reject) => {
+        const stop = (): void => {
+          reject(context.signal.reason instanceof Error ? context.signal.reason : new Error("stopped"));
+        };
+        if (context.signal.aborted) stop();
+        else context.signal.addEventListener("abort", stop, { once: true });
+      });
+    }
     return Promise.resolve({
       init: { sessionId, model: spec.model, cwd: spec.cwd, mcpServers: [] },
       result: {

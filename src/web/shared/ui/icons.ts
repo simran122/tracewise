@@ -75,6 +75,7 @@ import circleHelp from "lucide-static/icons/circle-help.svg?url";
 import shieldQuestion from "lucide-static/icons/shield-question.svg?url";
 import arrowRight from "lucide-static/icons/arrow-right.svg?url";
 import link from "lucide-static/icons/link.svg?url";
+import ellipsis from "lucide-static/icons/ellipsis.svg?url";
 
 export const ICONS = {
   compass: compass,
@@ -153,6 +154,7 @@ export const ICONS = {
   "shield-question": shieldQuestion,
   "arrow-right": arrowRight,
   link: link,
+  ellipsis: ellipsis,
 } as const satisfies Readonly<Record<string, string>>;
 
 export type IconName = keyof typeof ICONS;

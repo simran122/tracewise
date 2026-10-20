@@ -596,3 +596,24 @@ describe("Jira drafts in the conversation", () => {
     expect(currentActivity(events.slice(0, 2)).map((a) => a.doing)).toEqual(["Triaging"]);
   });
 });
+
+describe("buildConversation: the Lead's notes and RCA updates", () => {
+  it("says when an agent never read a Lead note, in that agent's lane", () => {
+    const items = buildConversation([
+      ev({
+        type: "leadNoteUndelivered",
+        phase: "repoInvestigation",
+        repoId: "shop-api",
+        message: "Look at the cache.",
+      }),
+    ]);
+    expect(items).toEqual([
+      expect.objectContaining({
+        kind: "notice",
+        lane: "shop-api",
+        tone: "neutral",
+        text: "shop-api never read the Lead's note: Look at the cache.",
+      }),
+    ]);
+  });
+});

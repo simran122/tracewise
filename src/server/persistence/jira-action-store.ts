@@ -8,30 +8,15 @@ import {
   type JiraDraftPurpose,
 } from "../../shared/schemas/jira-actions.js";
 import type { Clock } from "../core/system.js";
-import type { ApprovalSnapshot } from "../domain/approval/approval.js";
+import { type ApprovalSnapshot, snapshotFromDto } from "../domain/approval/approval.js";
 import type { JiraActionRecords, JiraActionRow, NewJiraAction } from "../jira-actions/jira-drafts.js";
 import type { Database } from "./database.js";
 import type { SqliteApprovalStore } from "./stores.js";
 
 const snapshotRow = z.object({
-  snapshot_json: z.string().transform((text): ApprovalSnapshot => {
-    const dto = approvalDtoSchema.parse(JSON.parse(text));
-    const { repoId } = dto.source;
-    return {
-      id: dto.id,
-      runId: dto.runId,
-      kind: dto.kind,
-      source: repoId === undefined ? { phase: dto.source.phase } : { phase: dto.source.phase, repoId },
-      toolName: dto.toolName,
-      input: dto.input,
-      reason: dto.reason,
-      status: dto.status,
-      decidedVia: dto.decidedVia,
-      note: dto.note,
-      createdAt: dto.createdAt,
-      decidedAt: dto.decidedAt,
-    };
-  }),
+  snapshot_json: z
+    .string()
+    .transform((text): ApprovalSnapshot => snapshotFromDto(approvalDtoSchema.parse(JSON.parse(text)))),
 });
 
 const actionRow = z.object({

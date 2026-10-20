@@ -49,6 +49,10 @@ import type {
 } from "../persistence/stores.js";
 import type { Actor, CommandBus } from "./command-bus.js";
 import type { LeadChannel } from "./lead-channel.js";
+import type { AgentControl } from "./agent-control.js";
+import type { RcaRevisions } from "./rca-revisions.js";
+import type { StopHow } from "../../shared/schemas/lead.js";
+import { rcaRevisionSchema } from "../../shared/schemas/rca.js";
 import {
   DecideApprovalCommand,
   DraftJiraCommentCommand,
@@ -62,6 +66,7 @@ import {
   FixRunCommand,
   AnswerSourceCheckCommand,
   ChooseSandboxCommand,
+  RcaReviseCommand,
   StartRunCommand,
   StopRunCommand,
 } from "./commands.js";
@@ -116,6 +121,10 @@ export interface FacadeDeps {
   readonly gate: PermissionGate;
   readonly sessions: PermissionSessionRegistry;
   readonly lead: LeadChannel;
+  /** The Lead's RCA corrections from chat, waiting for your Approve (PLAN §8a-bis). */
+  readonly rcaRevisions: Pick<RcaRevisions, "propose" | "apply">;
+  /** "Report now" / "Stop" on one agent of a live run. */
+  readonly agents: Pick<AgentControl, "stop">;
   readonly settings: SettingsStore;
   readonly sandboxChoices: SandboxChoiceBroker;
   /** "Can't reach: …" before triage (Retry / Continue without). */
@@ -398,6 +407,14 @@ export class DebugAgentFacade {
   }
 
   async decideApproval(approvalId: string, decision: DecisionRequest, actor: Actor): Promise<ApprovalDto> {
+    // Your Approve on the Lead's RCA revision replaces the stored RCA: its own audited command.
+    if (decision.approve && this.approval(approvalId).kind === "rcaRevision") {
+      await this.deps.commands.execute(
+        new RcaReviseCommand(this.deps.rcaRevisions, approvalId, DECISION_CHANNEL[actor]),
+        actor,
+      );
+      return this.approval(approvalId);
+    }
     await this.deps.commands.execute(
       new DecideApprovalCommand(
         this.deps.approvals,
@@ -608,6 +625,34 @@ export class DebugAgentFacade {
   async askLead(sessionToken: string, question: string): Promise<string> {
     const context = this.deps.sessions.resolve(sessionToken);
     return context ? this.deps.lead.ask(context, question) : "Unknown session.";
+  }
+
+  /**
+   * The Lead's `rca_propose_revision` (bridge tool): becomes "Update the RCA with these corrections?" in the chat. Only
+   * while the Lead answers one of your messages; what's wrong with it goes back to the Lead as text, so it can fix it.
+   */
+  proposeRcaRevision(sessionToken: string, input: unknown): string {
+    const context = this.deps.sessions.resolve(sessionToken);
+    if (context?.source.phase !== "triage") return "Only the run's Lead can propose an RCA revision.";
+    if (!this.deps.lead.isAnsweringUser(context.runId))
+      return "Propose an RCA revision only when the user asks for it in the chat.";
+    const parsed = rcaRevisionSchema.safeParse(input);
+    if (!parsed.success)
+      return `Not proposed: fix these and call it again.\n${parsed.error.issues
+        .map((issue) => `- ${issue.path.join(".") || "(root)"}: ${issue.message}`)
+        .join("\n")}`;
+    try {
+      this.deps.rcaRevisions.propose(context.runId, parsed.data);
+    } catch (error: unknown) {
+      return `Not proposed: ${errorMessage(error)}`;
+    }
+    return 'Proposed. The user sees "Update the RCA with these corrections?" in the chat and decides; tell them what changed in one or two lines. Don\'t propose it again unless they ask for changes.';
+  }
+
+  /** "Report now" / "Stop" on one agent of a live run (its activity row, `/stop <repo>`). */
+  async stopAgent(runId: string, repoId: string, how: StopHow, actor: Actor): Promise<void> {
+    this.getRun(runId);
+    await this.deps.agents.stop(runId, repoId, how, "you", actor);
   }
 
   leadMessages(sessionToken: string): string[] {

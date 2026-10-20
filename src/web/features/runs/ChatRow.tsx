@@ -18,15 +18,19 @@ import type {
   StepStatus,
   ToolStep,
 } from "./conversation.js";
-import { toolLabel, toolSummary } from "./conversation.js";
+import { LEAD_LANE, toolLabel, toolSummary } from "./conversation.js";
+import type { StopHow } from "../../../shared/schemas/lead.js";
+import { Menu, type MenuAction } from "../../shared/ui/Menu.js";
 import { SandboxCard } from "./SandboxCard.js";
 import { SourceCheckCard } from "./SourceCheckCard.js";
 
 type Item<K extends ChatItem["kind"]> = Extract<ChatItem, { kind: K }>;
 
-interface RowContext {
+export interface RowContext {
   readonly runId: string;
   readonly timeZone: string;
+  /** "Report now" / "Stop" on a working agent's row; absent when nothing can be stopped (the run isn't live). */
+  readonly stopAgent?: (repoId: string, how: StopHow) => void;
 }
 
 const Sender = ({ agent, to }: { readonly agent: string; readonly to?: string | null }): ReactElement => {
@@ -215,11 +219,11 @@ const ApprovalRow = ({ item }: { readonly item: Item<"approval"> }): ReactElemen
 const RcaRow = ({ item, ctx }: { readonly item: Item<"rca">; readonly ctx: RowContext }): ReactElement => (
   <div className="chat-group">
     <Sender agent="lead" />
-    <article className="card rca-card" aria-label="RCA ready">
+    <article className="card rca-card" aria-label={item.updated ? "RCA updated" : "RCA ready"}>
       <span className="rca-card-head">
         <Icon name="circle-check" size={16} />
         <span className="grow">
-          <span className="label">RCA ready</span>
+          <span className="label">{item.updated ? "RCA updated" : "RCA ready"}</span>
           <b className="rca-card-title">{item.title}</b>
           <span className="rca-card-pills">
             <Pill tone={SEVERITY_TONE[item.severity]}>{item.severity.toUpperCase()}</Pill>
@@ -323,12 +327,41 @@ const Elapsed = ({ since }: { readonly since: string }): ReactElement => {
   return <span className="muted">{duration(Math.max(0, now - Date.parse(since)))}</span>;
 };
 
-const ActivityRow = ({ item }: { readonly item: Item<"activity"> }): ReactElement => (
+/** A working agent's own controls (PLAN §8a-bis): it reports what it found now, or it ends at once. */
+const agentActions = (repoId: string, stop: (repoId: string, how: StopHow) => void): MenuAction[] => [
+  {
+    id: "wrapUp",
+    label: "Report now",
+    icon: "file-text",
+    onSelect: () => {
+      stop(repoId, "wrapUp");
+    },
+  },
+  {
+    id: "stop",
+    label: "Stop",
+    icon: "square",
+    onSelect: () => {
+      stop(repoId, "stop");
+    },
+  },
+];
+
+const ActivityRow = ({
+  item,
+  ctx,
+}: {
+  readonly item: Item<"activity">;
+  readonly ctx: RowContext;
+}): ReactElement => (
   <div className="activity" role="status">
     <AgentIcon agent={agentMeta(item.agent)} size={16} working />
     <b>{agentMeta(item.agent).name}</b>
     <span>{item.doing}…</span>
     <Elapsed since={item.since} />
+    {ctx.stopAgent && item.lane !== LEAD_LANE ? (
+      <Menu label={`${item.lane} agent`} actions={agentActions(item.lane, ctx.stopAgent)} />
+    ) : null}
   </div>
 );
 

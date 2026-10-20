@@ -7,6 +7,7 @@ import {
   useChooseSandbox,
   useDecideApproval,
   useSendMessage,
+  useStopAgent,
   useStopMessage,
   useStopRun,
   useTimeZone,
@@ -14,6 +15,7 @@ import {
 import { useRunDrafts, useRunEvents } from "../../shared/api/run-stream.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
 import { RUN_MODES } from "../../../shared/constants.js";
+import type { StopHow } from "../../../shared/schemas/lead.js";
 import { MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
 import { RUN_STATUS, isLive } from "../../shared/lib/status.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
@@ -66,6 +68,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const send = useSendMessage(run.id);
   const stop = useStopRun();
   const stopAnswer = useStopMessage(run.id);
+  const stopAgent = useStopAgent(run.id);
   const decide = useDecideApproval();
   const chooseSandbox = useChooseSandbox(run.id);
   const changeMode = useChangeMode(run.id);
@@ -140,10 +143,23 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
     );
   };
 
+  /** One agent: its lane shows what happens next (its report, or "failed: Stopped by you"). */
+  const stopOne = (repoId: string, how: StopHow): void => {
+    stopAgent.mutate({ repoId, how }, { onError: fail });
+  };
+
   const actions: CommandActions = {
-    stop: () => {
-      // The chat shows "You stopped this run." when it has stopped.
-      stop.mutate(run.id, { onError: fail });
+    stop: (repo) => {
+      if (!repo) {
+        // The chat shows "You stopped this run." when it has stopped.
+        stop.mutate(run.id, { onError: fail });
+        return;
+      }
+      if (!run.investigations.some((inv) => inv.repoId === repo)) {
+        say(`No agent works in ${repo} in this run.`, "err");
+        return;
+      }
+      stopOne(repo, "stop");
     },
     approve: () => {
       decideLatest(true);
@@ -220,7 +236,16 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
             className="messages"
             estimateSize={90}
             followOutput
-            renderItem={(item) => <ChatRow item={item} ctx={{ runId: run.id, timeZone }} />}
+            renderItem={(item) => (
+              <ChatRow
+                item={item}
+                ctx={
+                  isLive(run.status)
+                    ? { runId: run.id, timeZone, stopAgent: stopOne }
+                    : { runId: run.id, timeZone }
+                }
+              />
+            )}
           />
           <ChatWidthHandle area={chatArea} />
         </div>

@@ -11,7 +11,7 @@ import { useTimeZone } from "../../shared/api/queries.js";
 import type { Tone } from "../../shared/lib/status.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
-import { dateTime, zoneName } from "../../shared/lib/format.js";
+import { dateTime, hourMinute, zoneName } from "../../shared/lib/format.js";
 import {
   CONFIDENCE_TONE,
   FIX_STATUS_TONE,
@@ -331,6 +331,11 @@ const SummaryCard = ({
         </p>
       ) : null}
       <h2 className="doc-title">{rca.title}</h2>
+      {rca.revisedFromChat ? (
+        <p className="muted rca-revised" title={rca.revisedFromChat.whatChanged.join("\n")}>
+          Updated from chat · {hourMinute(rca.revisedFromChat.at, timeZone)}
+        </p>
+      ) : null}
       {inconclusive ? (
         // No root cause to point at: what blocked the conclusion instead.
         <p className="rca-blocked">

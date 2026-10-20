@@ -29,6 +29,10 @@ export const clockTime = (iso: string, timeZone: string): string =>
     timeZone,
   });
 
+/** "14:05" in the user's zone. */
+export const hourMinute = (iso: string, timeZone: string): string =>
+  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone });
+
 export const dateTime = (iso: string, timeZone: string): string =>
   new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone });
 

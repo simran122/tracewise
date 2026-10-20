@@ -1983,3 +1983,47 @@ kbd {
   min-height: 0;
   overflow: auto;
 }
+
+// The Lead's RCA revision: what changed, then before → after for the headline facts that differ. No fills.
+.revision-changes {
+  display: block;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.revision-diff {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.revision-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 10px;
+
+  dt {
+    color: var(--muted);
+  }
+
+  dd {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+  }
+
+  del {
+    color: var(--muted);
+  }
+
+  ins {
+    text-decoration: none;
+  }
+}
+
+// "Updated from chat · 14:05" under the RCA's title: the RCA was replaced by your approved correction.
+.rca-revised {
+  display: block;
+  margin-top: -6px;
+  font-size: 12px;
+}

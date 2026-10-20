@@ -1,6 +1,7 @@
 /** Chat commands typed in the composer (PLAN §14). */
 export interface CommandActions {
-  readonly stop: () => void;
+  /** No repo: stop the run; a repo: stop that agent only. */
+  readonly stop: (repo: string) => void;
   readonly approve: () => void;
   readonly deny: (reason: string) => void;
   readonly openRca: () => void;
@@ -14,6 +15,8 @@ export interface ChatCommand {
   readonly name: string;
   /** What follows the name, e.g. `<reason>`; null when the command takes none (picking it runs it right away). */
   readonly argument: string | null;
+  /** The argument may be left out: `/stop` typed in full and Enter runs it at once (picking it still fills it in). */
+  readonly optional?: true;
   readonly help: string;
   readonly run: (actions: CommandActions, argument: string) => void;
 }
@@ -37,10 +40,11 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: "stop",
-    argument: null,
-    help: "Stop this run",
-    run: (a: CommandActions): void => {
-      a.stop();
+    argument: "[repo]",
+    optional: true,
+    help: "Stop this run, or one repo's agent",
+    run: (a: CommandActions, repo: string): void => {
+      a.stop(repo);
     },
   },
   {

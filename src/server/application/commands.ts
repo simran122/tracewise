@@ -7,7 +7,9 @@ import type { Run } from "../domain/run/run.js";
 import { NotFoundError, ValidationError } from "../core/errors.js";
 import type { ApprovalDecider } from "../permissions/approval-broker.js";
 import type { ProjectStore, RunStore, SettingsStore } from "../persistence/stores.js";
+import type { StopHow } from "../../shared/schemas/lead.js";
 import type { Command } from "./command-bus.js";
+import type { RcaRevisions } from "./rca-revisions.js";
 import type { ProjectRemover } from "./project-remover.js";
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
@@ -281,5 +283,46 @@ export class DraftJiraCommentCommand implements Command<ApprovalSnapshot> {
 
   execute(): Promise<ApprovalSnapshot> {
     return this.draft();
+  }
+}
+
+/** "Report now" / "Stop" on one agent of a live run: you, or the Lead on your request (PLAN §8a-bis). */
+export class StopAgentCommand implements Command<void> {
+  readonly name = "run.agent.stop";
+
+  constructor(
+    private readonly runId: string,
+    private readonly repoId: string,
+    private readonly how: StopHow,
+    /** Who asked: you (the activity row, `/stop <repo>`), or the Lead acting on your chat message. */
+    private readonly by: "you" | "lead",
+    private readonly stop: () => void,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId, repoId: this.repoId, how: this.how, by: this.by };
+  }
+
+  execute(): void {
+    this.stop();
+  }
+}
+
+/** Your Approve on the Lead's RCA revision: it replaces the stored RCA (no versions are kept). */
+export class RcaReviseCommand implements Command<ApprovalSnapshot> {
+  readonly name = "rca.revise";
+
+  constructor(
+    private readonly revisions: Pick<RcaRevisions, "apply">,
+    private readonly approvalId: string,
+    private readonly via: DecisionChannel,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { approvalId: this.approvalId, via: this.via };
+  }
+
+  execute(): ApprovalSnapshot {
+    return this.revisions.apply(this.approvalId, this.via);
   }
 }

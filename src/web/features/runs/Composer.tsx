@@ -81,7 +81,9 @@ export const Composer = ({
     },
     Enter: () => {
       const command = options[index];
-      if (command) pick(command);
+      // A command typed in full whose argument is optional (`/stop`) runs as typed.
+      if (command?.optional && text.trim().toLowerCase() === `/${command.name}`) submit();
+      else if (command) pick(command);
     },
     Tab: () => {
       const command = options[index];

@@ -8,7 +8,14 @@ import type { BrowserPolicy } from "../browser/browser-policy.js";
 import { ClaudeCommandBuilder } from "../claude/session-spec.js";
 import { mapWithConcurrency } from "../core/concurrency.js";
 import type { AppConfig, SessionLimits } from "../core/config.js";
-import { RunStoppedError, SessionLimitExceededError, ValidationError, errorMessage } from "../core/errors.js";
+import {
+  AgentStoppedError,
+  RunStoppedError,
+  STOPPED_BY_YOU,
+  SessionLimitExceededError,
+  ValidationError,
+  errorMessage,
+} from "../core/errors.js";
 import type { EventPublisher } from "../core/event-bus.js";
 import type { Logger } from "../core/logger.js";
 import type { Clock } from "../core/system.js";
@@ -27,6 +34,7 @@ import { mergeFixes } from "../fix/merge-fixes.js";
 import type { RepoChanges } from "../fix/repo-changes.js";
 import type { SessionPolicy } from "./session-policy.js";
 import type { StructuredSessionExecutor } from "./structured-session.js";
+import { AGENT_WRAP_UP_LIMITS, type LaneSignals, type UnreadLeadNotes, runInLane } from "./lane-controls.js";
 
 export interface FixOrchestratorDeps {
   readonly structured: StructuredSessionExecutor;
@@ -39,6 +47,10 @@ export interface FixOrchestratorDeps {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "fixTime">;
+  /** Each fix agent's own stop ("Report now" / "Stop"), beside the run's. */
+  readonly lanes: LaneSignals;
+  /** The Lead's notes a fix agent hadn't read: a "report now" hands them over. */
+  readonly notes: UnreadLeadNotes;
 }
 
 const RUN_SOURCE: EventSource = { phase: "run" };
@@ -182,24 +194,39 @@ export class FixOrchestrator {
     }, fixTime.softBudgetMs);
     let report: FixReport;
     try {
-      report = await session(
-        spec.prompt,
-        this.deps.config.sessionLimits.fix,
-        AbortSignal.any([signal, budget.signal]),
-      ).catch((error: unknown) => {
-        if (!budget.signal.aborted || signal.aborted) throw error;
-        this.deps.logger.info("Fix reached its soft budget; asking it to wrap up", { runId: run.id, repoId });
-        // A resume of the same session id (Claude Code keeps it on --resume): it keeps everything it did.
-        return session(this.deps.prompts.fixWrapUp(fixTime), FIX_WRAP_UP_LIMITS, signal);
+      report = await runInLane(this.deps.lanes, run.id, repoId, signal, {
+        run: (lane) =>
+          session(
+            spec.prompt,
+            this.deps.config.sessionLimits.fix,
+            AbortSignal.any([lane, budget.signal]),
+          ).catch((error: unknown) => {
+            if (!budget.signal.aborted || lane.aborted) throw error;
+            this.deps.logger.info("Fix reached its soft budget; asking it to wrap up", {
+              runId: run.id,
+              repoId,
+            });
+            // A resume of the same session id (Claude Code keeps it on --resume): it keeps everything it did.
+            return session(this.deps.prompts.fixWrapUp(fixTime), FIX_WRAP_UP_LIMITS, lane);
+          }),
+        // "Report now" from you (or the Lead on your request): the same resume, with your reason.
+        wrapUp: () => (lane) =>
+          session(
+            this.deps.prompts.agentWrapUp("fix", this.deps.notes.take(run.id, repoId)),
+            AGENT_WRAP_UP_LIMITS,
+            lane,
+          ),
       });
     } catch (error: unknown) {
       if (signal.aborted) throw error instanceof Error ? error : new RunStoppedError("Run was stopped");
-      this.deps.logger.warn("Fix session failed", { runId: run.id, repoId, error: errorMessage(error) });
-      // The session may have edited files before it failed: the diff below still shows them.
+      const stopped = error instanceof AgentStoppedError;
+      if (!stopped)
+        this.deps.logger.warn("Fix session failed", { runId: run.id, repoId, error: errorMessage(error) });
+      // The session may have edited files before it failed or was stopped: the diff below still shows them.
       report = {
         repoId,
         outcome: "failed",
-        summary: `The fix session failed: ${errorMessage(error)}`,
+        summary: stopped ? `${STOPPED_BY_YOU}.` : `The fix session failed: ${errorMessage(error)}`,
         checks: [],
         uiVerification: null,
         machineActions: [],

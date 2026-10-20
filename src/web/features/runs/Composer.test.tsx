@@ -33,7 +33,10 @@ describe("Composer: / command menu", () => {
 
     await userEvent.type(input, "st");
     const options = screen.getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["/stopStop this run", "/statusShow where the run is"]);
+    expect(options.map((o) => o.textContent)).toEqual([
+      "/stop [repo]Stop this run, or one repo's agent",
+      "/statusShow where the run is",
+    ]);
     expect(screen.queryByText("<reason>")).toBeNull();
     expect(input).toHaveAttribute("aria-activedescendant", options[0]?.id);
     await userEvent.keyboard("{ArrowDown}");
@@ -68,6 +71,15 @@ describe("Composer: / command menu", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     await userEvent.click(input);
     expect(screen.getByRole("listbox")).toBeInTheDocument();
+  });
+
+  it("/stop stops the run; /stop <repo> stops only that repo's agent", async () => {
+    const { actions, input } = setup();
+    await userEvent.type(input, "/stop{Enter}");
+    expect(actions.stop).toHaveBeenLastCalledWith("");
+    expect(input).toHaveValue("");
+    await userEvent.type(input, "/stop shop-api{Enter}");
+    expect(actions.stop).toHaveBeenLastCalledWith("shop-api");
   });
 
   it("picks with the mouse too", async () => {

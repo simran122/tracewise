@@ -10,7 +10,12 @@ import type { ApprovalDto, HealthNotice, RunDetail, RunSummary } from "../../sha
 import { HEALTH_NOTICE_KINDS, approvalDtoSchema } from "../../shared/schemas/api.js";
 import { runEventDtoSchema, runStatusSchema, type StoredRunEvent } from "../../shared/schemas/events.js";
 import { type ProjectDto, projectSchema } from "../../shared/schemas/project.js";
-import { rcaReportSchema, repoFindingsSchema, triagePlanSchema } from "../../shared/schemas/rca.js";
+import {
+  type RcaReport,
+  rcaReportSchema,
+  repoFindingsSchema,
+  triagePlanSchema,
+} from "../../shared/schemas/rca.js";
 import { repoFixSchema } from "../../shared/schemas/fix.js";
 import { JIRA_ACTION_STATES } from "../../shared/schemas/jira-actions.js";
 import { runBriefSchema } from "../../shared/schemas/brief.js";
@@ -151,6 +156,20 @@ export class RunStore {
       id: runId,
       session: sessionId,
     });
+  }
+
+  /** Your approved RCA revision replaces the stored RCA (no versions are kept). False when the run has no RCA. */
+  replaceRca(runId: string, rca: RcaReport): boolean {
+    return (
+      this.db.run(
+        "UPDATE runs SET rca_json = :rca, updated_at = :now WHERE id = :id AND rca_json IS NOT NULL",
+        {
+          id: runId,
+          rca: JSON.stringify(rca),
+          now: this.clock.now().toISOString(),
+        },
+      ) > 0
+    );
   }
 
   save(run: Run): void {

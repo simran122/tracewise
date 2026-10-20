@@ -61,6 +61,7 @@ import { openEventStream } from "./sse.js";
 import type { MemoryCatalog } from "../memory/fix-memory.js";
 import { memoryPageSchema, memoryQuerySchema } from "../../shared/schemas/memory.js";
 import { APPROVAL_KINDS, type RunEventDto } from "../../shared/schemas/events.js";
+import { stopAgentRequestSchema } from "../../shared/schemas/lead.js";
 import { LoopbackOnlyGuard, OriginGuard, SessionGuard, runGuards } from "./guards.js";
 
 export interface HttpOptions {
@@ -405,6 +406,21 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       return reply.code(202).send();
     });
 
+    // One agent of a live run: "Report now" (wrapUp) or "Stop"; the run and its other agents go on.
+    api.post(
+      "/api/runs/:id/agents/:repoId/stop",
+      {
+        schema: {
+          params: z.strictObject({ id: z.string().min(1), repoId: z.string().min(1) }),
+          body: stopAgentRequestSchema,
+        },
+      },
+      async (request, reply) => {
+        await facade.stopAgent(request.params.id, request.params.repoId, request.body.how, "dashboard");
+        return reply.code(202).send();
+      },
+    );
+
     api.delete("/api/runs/:id", { schema: { params: idParams } }, async (request, reply) => {
       await facade.deleteRun(request.params.id, "dashboard");
       return reply.code(204).send();
@@ -638,6 +654,18 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
     },
     async (request) => ({
       answer: await facade.askLead(request.headers["x-dbg-session"], request.body.question),
+    }),
+  );
+
+  // The Lead's `rca_propose_revision`: the body is checked by the facade, so the Lead hears what to fix.
+  app.post(
+    "/internal/rca-revision",
+    {
+      schema: { body: z.strictObject({ revision: z.unknown() }), headers: sessionHeader },
+      preHandler: runGuards([new LoopbackOnlyGuard()]),
+    },
+    (request) => ({
+      message: facade.proposeRcaRevision(request.headers["x-dbg-session"], request.body.revision),
     }),
   );
 

@@ -42,6 +42,7 @@ import { type SavedApiDocs, savedApiDocsSchema } from "../../../shared/schemas/d
 import { type AppSettings, appSettingsSchema } from "../../../shared/schemas/settings.js";
 import { type ClaudeStatus, claudeStatusSchema } from "../../../shared/schemas/claude.js";
 import type { RunMode } from "../../../shared/constants.js";
+import type { StopHow } from "../../../shared/schemas/lead.js";
 import { RUN_STATUS } from "../lib/status.js";
 import { request, requestVoid } from "./http.js";
 import { queryKeys } from "./keys.js";
@@ -229,6 +230,18 @@ export const useSendMessage = (runId: string): UseMutationResult<void, Error, st
   useMutation({
     mutationFn: (text: string) =>
       requestVoid(`/api/runs/${encodeURIComponent(runId)}/messages`, { method: "POST", body: { text } }),
+  });
+
+/** "Report now" / "Stop" on one agent of a live run; its lane shows what happens next. */
+export const useStopAgent = (
+  runId: string,
+): UseMutationResult<void, Error, { readonly repoId: string; readonly how: StopHow }> =>
+  useMutation({
+    mutationFn: ({ repoId, how }: { readonly repoId: string; readonly how: StopHow }) =>
+      requestVoid(`/api/runs/${encodeURIComponent(runId)}/agents/${encodeURIComponent(repoId)}/stop`, {
+        method: "POST",
+        body: { how },
+      }),
   });
 
 export const useStopMessage = (runId: string): UseMutationResult<void, Error, void> =>

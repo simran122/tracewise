@@ -9,6 +9,7 @@ import type {
   ApprovalRequested,
   ApprovalResolved,
   JiraActionFinished,
+  LeadNoteUndelivered,
   InvestigationCompleted,
   InvestigationFailed,
   InvestigationStarted,
@@ -160,5 +161,9 @@ export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer
   visitJiraActionFinished(event: JiraActionFinished): string {
     const detail = event.detail ? `: ${oneLine(event.detail)}` : "";
     return `${event.outcome === "sent" ? "✓ sent to Jira" : "✗ Jira update failed"} (${event.issueKey})${detail}`;
+  }
+
+  visitLeadNoteUndelivered(event: LeadNoteUndelivered): string {
+    return `✉ unread by ${event.repoId}: ${oneLine(event.message)}`;
   }
 }

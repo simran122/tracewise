@@ -23,6 +23,8 @@ export type DataBridge = (
 export interface LeadBridge {
   ask(token: string, question: string): Promise<string>;
   messages(token: string): Promise<string[]>;
+  /** The Lead's `rca_propose_revision`. */
+  proposeRca?(token: string, revision: Record<string, unknown>): Promise<string>;
 }
 
 export type AskPermission = (
@@ -41,6 +43,8 @@ export interface FakeSession {
   /** Bridge tools `ask_lead` and `check_lead_messages`. */
   askLead(question: string): Promise<string>;
   checkMessages(): Promise<string[]>;
+  /** Bridge tool `rca_propose_revision` (the Lead answering you). */
+  proposeRca(revision: Record<string, unknown>): Promise<string>;
   /** A `dbg-data` tool call (data sources, memory). */
   callData(
     name: string,
@@ -264,6 +268,12 @@ export class FakeClaudeLauncher implements ProcessLauncher, InteractiveProcessLa
         return this.dataBridge && token
           ? this.dataBridge(token, name, args)
           : Promise.resolve({ text: "no data bridge", isError: true });
+      },
+      proposeRca: (revision) => {
+        const token = tokenFrom(spec);
+        return this.leadBridge?.proposeRca && token
+          ? this.leadBridge.proposeRca(token, revision)
+          : Promise.resolve("no bridge");
       },
       checkMessages: () => {
         const token = tokenFrom(spec);

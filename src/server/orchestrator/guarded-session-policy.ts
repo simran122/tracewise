@@ -43,7 +43,20 @@ const BRIDGE_SERVER = "dbg-bridge";
 export const APPROVE_TOOL = `mcp__${BRIDGE_SERVER}__approve`;
 export const ASK_LEAD_TOOL = `mcp__${BRIDGE_SERVER}__ask_lead`;
 export const CHECK_MESSAGES_TOOL = `mcp__${BRIDGE_SERVER}__check_lead_messages`;
+export const RCA_REVISION_TOOL = `mcp__${BRIDGE_SERVER}__rca_propose_revision`;
 const LEAD_TOOLS = [ASK_LEAD_TOOL, CHECK_MESSAGES_TOOL] as const;
+
+/** Bridge tools by phase (lookup map): specialists ask the Lead and read its notes; a fix reads them between edits. */
+const PHASE_BRIDGE_TOOLS: Readonly<
+  Partial<Record<SessionPolicyContext["source"]["phase"], readonly string[]>>
+> = {
+  repoInvestigation: LEAD_TOOLS,
+  fix: [CHECK_MESSAGES_TOOL],
+};
+
+/** The Lead answering you may propose an RCA revision; agents get their phase's bridge tools. */
+const bridgeToolsFor = (context: SessionPolicyContext): readonly string[] =>
+  context.answersUser ? [RCA_REVISION_TOOL] : (PHASE_BRIDGE_TOOLS[context.source.phase] ?? []);
 const DATA_SERVER = "dbg-data";
 
 /**
@@ -136,14 +149,14 @@ export class GuardedSessionPolicy implements SessionPolicy {
     const dataTools = this.options.dataTools().map(dataToolName);
     const readOnlyDataTools = this.options.readOnlyDataTools().map(dataToolName);
 
-    const isSpecialist = source.phase === "repoInvestigation";
+    const bridgeTools = bridgeToolsFor(context);
     return builder
-      .grantTools(isSpecialist ? LEAD_TOOLS : [], [TRIAGE_AGENT_NAME])
+      .grantTools(bridgeTools, context.answersUser ? [] : [TRIAGE_AGENT_NAME])
       .grantTools(dataTools)
       .useSkillPlugins(skillPlugins)
       .permissions({
         mode: "manual",
-        allowedTools: isSpecialist ? [...LEAD_TOOLS, ...readOnlyDataTools] : readOnlyDataTools,
+        allowedTools: [...bridgeTools, ...readOnlyDataTools],
         disallowedTools: ALWAYS_DENIED_TOOLS,
         prompts: "host",
         promptTool: APPROVE_TOOL,

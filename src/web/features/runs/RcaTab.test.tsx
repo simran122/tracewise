@@ -117,6 +117,26 @@ const renderTab = (detail: RunDetail): { readonly fixes: string[] } => {
   return { fixes };
 };
 
+describe("RcaTab: an RCA updated from chat", () => {
+  it("shows a small 'Updated from chat · HH:MM' note under the title, and nothing on an original RCA", async () => {
+    renderTab(
+      run({
+        ...RCA,
+        revisedFromChat: { at: "2026-10-20T17:11:00.000Z", whatChanged: ["Root cause: TikTok 40100 bursts"] },
+      }),
+    );
+    const note = await screen.findByText(/^Updated from chat · \d\d:\d\d$/);
+    expect(note).toHaveClass("muted");
+    expect(note).toHaveAttribute("title", "Root cause: TikTok 40100 bursts");
+  });
+
+  it("has no note on an RCA that was never updated", async () => {
+    renderTab(run(RCA));
+    await screen.findByText(RCA.title);
+    expect(screen.queryByText(/Updated from chat/)).toBeNull();
+  });
+});
+
 describe("RcaTab: inconclusive RCAs and Fix it", () => {
   it("shows an inconclusive RCA as Inconclusive with what blocked it, and keeps Fix it off with the reason", async () => {
     renderTab(run(INCONCLUSIVE));

@@ -1,3 +1,4 @@
+import type { ApprovalDto } from "../../../shared/schemas/api.js";
 import type { APPROVAL_KINDS, DECISION_CHANNELS } from "../../../shared/schemas/events.js";
 import { IllegalStateTransitionError } from "../../core/errors.js";
 import type { ApprovalOutcome, EventSource } from "../run/run-events.js";
@@ -21,6 +22,25 @@ export interface ApprovalSnapshot {
   readonly createdAt: string;
   readonly decidedAt: string | null;
 }
+
+/** A stored approval's wire shape back as a snapshot (without the Jira send state the store joins in). */
+export const snapshotFromDto = (dto: ApprovalDto): ApprovalSnapshot => {
+  const { repoId } = dto.source;
+  return {
+    id: dto.id,
+    runId: dto.runId,
+    kind: dto.kind,
+    source: repoId === undefined ? { phase: dto.source.phase } : { phase: dto.source.phase, repoId },
+    toolName: dto.toolName,
+    input: dto.input,
+    reason: dto.reason,
+    status: dto.status,
+    decidedVia: dto.decidedVia,
+    note: dto.note,
+    createdAt: dto.createdAt,
+    decidedAt: dto.decidedAt,
+  };
+};
 
 /** A request for the user's decision. Decided exactly once. */
 export class Approval {

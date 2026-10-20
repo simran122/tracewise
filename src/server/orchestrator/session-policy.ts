@@ -11,6 +11,8 @@ export interface SessionPolicyContext {
    * or a chat Lead kept open beside the run (when it closes), so neither can free the other's.
    */
   readonly lease?: string;
+  /** The Lead answering the user (chat): it may propose an RCA revision (`rca_propose_revision`). */
+  readonly answersUser?: boolean;
 }
 
 /**

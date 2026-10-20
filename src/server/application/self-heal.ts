@@ -61,7 +61,11 @@ export class SelfHealPlanner {
         },
       ],
       environments: [
-        { kind: SELF_ENVIRONMENT, access: "readWrite", urls: [{ label: "Dashboard", url: this.dashboardUrl }] },
+        {
+          kind: SELF_ENVIRONMENT,
+          access: "readWrite",
+          urls: [{ label: "Dashboard", url: this.dashboardUrl }],
+        },
       ],
     };
     this.projects.save(project);

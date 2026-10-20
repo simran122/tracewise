@@ -6,6 +6,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { rcaRevisionSchema } from "../shared/schemas/rca.js";
 
 const url = process.env["DBG_PERMISSION_URL"];
 const token = process.env["DBG_SESSION_TOKEN"];
@@ -114,6 +115,28 @@ server.registerTool(
       );
     } catch (error: unknown) {
       return text(`Messages are unavailable (${error instanceof Error ? error.message : "error"}).`);
+    }
+  },
+);
+
+server.registerTool(
+  "rca_propose_revision",
+  {
+    description:
+      "Propose a corrected RCA when the user says it's wrong or out of date: the complete revised RCA and what changed. " +
+      "The user approves it in the chat before it replaces the stored RCA. Build it from what is already known.",
+    inputSchema: rcaRevisionSchema.shape,
+  },
+  async (args) => {
+    try {
+      const reply = z
+        .strictObject({ message: z.string() })
+        .parse(await post("/internal/rca-revision", { revision: args }));
+      return text(reply.message);
+    } catch (error: unknown) {
+      return text(
+        `Not proposed: the app is unavailable (${error instanceof Error ? error.message : "error"}).`,
+      );
     }
   },
 );

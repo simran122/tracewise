@@ -23,6 +23,16 @@ import { GitHubSkillSource, type SkillSourceAdapter } from "./skills/github-skil
 import { SkillCatalog, SqliteSourceCache } from "./skills/skill-catalog.js";
 import { FixApprovals } from "./data/fix-actions.js";
 import { SshKeyService } from "./ssh/ssh-keys.js";
+import { AgentControl } from "./application/agent-control.js";
+import { RcaRevisions } from "./application/rca-revisions.js";
+import { RunActivityTracker, RunStatusDigest } from "./application/run-status.js";
+import {
+  LaneControls,
+  type LaneSignals,
+  NO_LANES,
+  NO_NOTES,
+  type UnreadLeadNotes,
+} from "./orchestrator/lane-controls.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
 import { type BrowserPolicy, ClaudeInChromePolicy, NO_BROWSER } from "./browser/browser-policy.js";
 import { type SourceTester, connectorTools, testerFor } from "./data/connectors/connector.js";
@@ -231,6 +241,8 @@ const buildOrchestrator = (
     readonly sandbox: SandboxGate;
     readonly sources: SourceGate;
     readonly ledger: EvidenceCurator;
+    readonly lanes: LaneSignals;
+    readonly notes: UnreadLeadNotes;
   },
   memory: PastFixLookup,
   browser: BrowserPolicy,
@@ -240,6 +252,8 @@ const buildOrchestrator = (
     sandboxGate: gates.sandbox,
     sourceGate: gates.sources,
     ledger: gates.ledger,
+    lanes: gates.lanes,
+    notes: gates.notes,
     memory,
     browser,
     structured: parts.structured,
@@ -276,7 +290,13 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
       core,
       new ReadOnlyInvestigationPolicy(),
       buildAgentParts(core),
-      { sandbox: noSandboxQuestion, sources: noSourceCheck, ledger: NO_EVIDENCE },
+      {
+        sandbox: noSandboxQuestion,
+        sources: noSourceCheck,
+        ledger: NO_EVIDENCE,
+        lanes: NO_LANES,
+        notes: NO_NOTES,
+      },
       NO_FIX_MEMORY,
       NO_BROWSER,
       NO_SKILLS,
@@ -388,6 +408,12 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const parts = buildAgentParts(core);
   const inbox = new LeadInbox();
   let lead: LeadChannel | null = null;
+  // Each agent's own stop, and who is working on what (the Lead's status digest; never an agent's prompt).
+  const lanes = new LaneControls();
+  const tracker = new RunActivityTracker();
+  const statusDigest = new RunStatusDigest(tracker, inbox, clock);
+  const audit = new AuditLog(database, clock);
+  const commands = new CommandBus(audit, logger);
   const openLiveSession = (spec: SessionSpec, context: LiveSessionContext): ClaudeLiveSession =>
     new ClaudeLiveSession(
       spec,
@@ -427,7 +453,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       core,
       policy,
       parts,
-      { sandbox: sandboxChoices, sources: sourceChecks, ledger },
+      { sandbox: sandboxChoices, sources: sourceChecks, ledger, lanes, notes: inbox },
       memory,
       browser,
       skills,
@@ -443,6 +469,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       clock: core.clock,
       logger: core.logger,
       config: core.config,
+      lanes,
+      notes: inbox,
     }),
     runStore,
     approvals,
@@ -468,11 +496,16 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       (runId) => {
         ledger.forget(runId);
       },
+      (runId) => {
+        lanes.forgetRun(runId);
+        tracker.forget(runId);
+      },
     ],
     events,
     clock,
     logger,
   );
+  const agentControl = new AgentControl(commands, runs, lanes);
   lead = new LeadChannel(
     runs,
     inbox,
@@ -483,6 +516,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     policy,
     browser,
     ledger,
+    statusDigest,
+    agentControl,
     events,
     clock,
     logger,
@@ -496,6 +531,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   );
   events.subscribe(eventLog);
   events.subscribe(runs);
+  events.subscribe(tracker);
   // After RunManager: it saves the run's RCA on the same event, and the indexer reads it from there.
   events.subscribe(new FixMemoryIndexer(memory, logger));
   // Approve-only Jira writes (PLAN §9.3): drafts for Jira-triggered runs, after RunManager has saved the run.
@@ -535,8 +571,6 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   for (const runId of eventLog.openLeadTurns())
     events.publish(new LeadTurnEnded(runId, clock.now(), { phase: "triage" }, "interrupted"));
 
-  const audit = new AuditLog(database, clock);
-  const commands = new CommandBus(audit, logger);
   // `security -i` takes one ~4 KB line, so bigger values (OAuth tokens, kubeconfigs) are stored in chunks.
   const secrets = options.secrets ?? new ChunkedSecretStore(new MacKeychain(KEYCHAIN_SERVICE));
   // Tracewise's own Atlassian login: Jira reads go straight to Atlassian's MCP server, no model (PLAN §10).
@@ -611,6 +645,28 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     ledger,
   );
   const directJira = new McpJiraGateway(atlassianTools);
+  // The Lead's RCA corrections from chat: a pending "Update the RCA?" that replaces the stored RCA on your Approve.
+  const rcaRevisions = new RcaRevisions(
+    {
+      rca: (runId) => runStore.get(runId)?.rca ?? null,
+      repoIds: (runId) => {
+        const stored = runStore.get(runId);
+        return stored ? (projects.get(stored.projectId)?.repos.map((repo) => repo.id) ?? []) : null;
+      },
+      replaceRca: (runId, rca) => runStore.replaceRca(runId, rca),
+      busy: (runId) => {
+        const live = runs.activeRun(runId);
+        if (!live) return null;
+        return live.run.rca
+          ? "A fix is running: approve this when it ends."
+          : "The run is still working: approve this when it ends.";
+      },
+    },
+    approvalStore,
+    events,
+    ids,
+    clock,
+  );
   const facade = new DebugAgentFacade({
     commands,
     runs,
@@ -620,7 +676,10 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       tool: approvals,
       jiraComment: jiraDrafts,
       jiraTransition: jiraDrafts,
+      rcaRevision: rcaRevisions,
     }),
+    rcaRevisions,
+    agents: agentControl,
     approvalStore,
     events: eventLog,
     gate: new PermissionGate(approvals, { catalog: dataTools, approvals: fixApprovals }),

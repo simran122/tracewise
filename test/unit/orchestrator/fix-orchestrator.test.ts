@@ -11,6 +11,13 @@ import type { RepoChanges } from "../../../src/server/fix/repo-changes.js";
 import { FixOrchestrator, fixTargets } from "../../../src/server/orchestrator/fix-orchestrator.js";
 import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
+import {
+  LaneControls,
+  type LaneSignals,
+  NO_LANES,
+  NO_NOTES,
+  type UnreadLeadNotes,
+} from "../../../src/server/orchestrator/lane-controls.js";
 import { FixedClock, type ScriptedTurn, ScriptedSessionRunner, silentLogger } from "../../support/fakes.js";
 import { sampleFindings, sampleRca, sampleRequest } from "../../support/samples.js";
 import type { RcaReport } from "../../../src/shared/schemas/rca.js";
@@ -69,7 +76,12 @@ describe("fixTargets", () => {
   });
 });
 
-const setup = (script: () => ScriptedTurn | Error, softBudgetMs = 60_000) => {
+const setup = (
+  script: () => ScriptedTurn | Error,
+  softBudgetMs = 60_000,
+  lanes: LaneSignals = NO_LANES,
+  notes: UnreadLeadNotes = NO_NOTES,
+) => {
   const runner = new ScriptedSessionRunner(script);
   const events: RunEvent[] = [];
   const bus = new EventBus<RunEvent>(silentLogger());
@@ -95,6 +107,8 @@ const setup = (script: () => ScriptedTurn | Error, softBudgetMs = 60_000) => {
       },
       fixTime: { bashTimeoutMs: 180_000, softBudgetMs },
     },
+    lanes,
+    notes,
   });
   return { runner, events, fixer };
 };
@@ -150,6 +164,60 @@ describe("FixOrchestrator", () => {
       outcome: "failed",
       filesChanged: 1,
     });
+  });
+
+  it("a fix stopped mid-edit fails with its real diff kept, and asks it to check the Lead's notes", async () => {
+    const lanes = new LaneControls();
+    const { runner, fixer } = setup(
+      () => {
+        setTimeout(() => lanes.stop("run-1", "shop-web", "stop"), 0);
+        return { structuredOutput: null, hang: true };
+      },
+      60_000,
+      lanes,
+    );
+    const run = await fixer.execute(finishedRun(), new AbortController().signal);
+    expect(run.status).toBe("succeeded");
+    expect(runner.calls[0]?.spec.prompt).toContain("call check_lead_messages");
+    expect(run.investigations[0]?.fix).toMatchObject({
+      outcome: "failed",
+      summary: "Stopped by you.",
+      diff: "+      qty: line.count,\n",
+      filesChanged: ["src/api/quote.js"],
+    });
+  });
+
+  it("Report now on a fix: it resumes with your unread notes and reports what's left", async () => {
+    const lanes = new LaneControls();
+    const { runner, fixer } = setup(
+      () =>
+        runner.calls.length === 1
+          ? (setTimeout(() => lanes.stop("run-1", "shop-web", "wrapUp"), 0),
+            { structuredOutput: null, hang: true })
+          : {
+              structuredOutput: {
+                repoId: "shop-web",
+                outcome: "partial",
+                summary: "Renamed; tests not run.",
+                checks: [],
+                uiVerification: null,
+                machineActions: [],
+                rollback: ["git checkout -- src/api/quote.js"],
+                risks: [],
+                preExistingFailures: [],
+                remaining: ["Run npm test"],
+              },
+            },
+      60_000,
+      lanes,
+      { take: () => ["Stop after the rename."] },
+    );
+    const run = await fixer.execute(finishedRun(), new AbortController().signal);
+    const wrap = runner.calls[1]?.spec;
+    expect(wrap?.resumeSessionId).toBe("web-session");
+    expect(wrap?.prompt).toContain("# The user asked you to report now");
+    expect(wrap?.prompt).toContain("- Stop after the rename.");
+    expect(run.investigations[0]?.fix).toMatchObject({ outcome: "partial", remaining: ["Run npm test"] });
   });
 
   it("goes back to succeeded when you stop it, keeping the RCA's proposal", async () => {

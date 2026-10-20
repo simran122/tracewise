@@ -128,3 +128,79 @@ describe("ApprovalCard", () => {
     await expect.poll(() => sent).toHaveLength(1);
   });
 });
+
+describe("ApprovalCard: the Lead's RCA revision", () => {
+  const revised = {
+    title: "Dev is healthy: TikTok 40100 bursts",
+    summary: "s",
+    impact: { environment: "dev", affected: "a", severity: "sev3" },
+    timeline: [{ event: "e" }],
+    reproduction: { steps: ["r"] },
+    evidence: [{ kind: "log", source: "dev", reference: "06:30Z", excerpt: "40100" }],
+    rootCause: {
+      kind: "found",
+      location: "shop-api:src/c.ts:4",
+      mechanism: "m",
+      summary: "40100 isn't retried",
+    },
+    contributingFactors: [],
+    fix: {
+      status: "proposed",
+      changes: [{ repoId: "shop-api", kind: "code", description: "Retry 40100" }],
+      verification: [],
+    },
+    prevention: ["p"],
+    related: [],
+    ruledOut: [],
+    evidenceGaps: [],
+    confidence: "medium",
+    openQuestions: [],
+  };
+  const input = {
+    whatChanged: ["Root cause: TikTok bursts, not SSH."],
+    before: {
+      title: "Dev host refuses SSH :22",
+      rootCause: "SSH is refused (dev:22)",
+      confidence: "medium",
+      fixes: ["shop-api (operational): Open port 22"],
+    },
+    revised,
+  };
+
+  it("asks to update the RCA, lists what changed and only the headline facts that differ", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post("/api/approvals/r1/decision", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(
+          { error: "A fix is running: approve this when it ends.", code: "VALIDATION_FAILED" },
+          { status: 400 },
+        );
+      }),
+    );
+    const { container } = renderWithQuery(
+      <ApprovalCard
+        approvalId="r1"
+        kind="rcaRevision"
+        toolName="rca_propose_revision"
+        input={input}
+        reason="Update the RCA with these corrections?"
+        state="pending"
+        note={null}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Update the RCA" })).toBeInTheDocument();
+    expect(screen.getByText("Root cause: TikTok bursts, not SSH.")).toBeInTheDocument();
+    expect(screen.getByText("Dev host refuses SSH :22")).toBeInTheDocument();
+    expect(screen.getByText("Dev is healthy: TikTok 40100 bursts")).toBeInTheDocument();
+    expect(screen.getByText("shop-api (code): Retry 40100")).toBeInTheDocument();
+    // Confidence didn't change: not in the diff.
+    expect(screen.queryByText("Confidence")).toBeNull();
+    await expectAccessible(container);
+    await userEvent.click(screen.getByRole("button", { name: "Update the RCA" }));
+    expect(bodies).toEqual([{ approve: true }]);
+    // The refusal says why, under the buttons (never beside them).
+    const error = await screen.findByText("A fix is running: approve this when it ends.");
+    expect(error.closest(".row")).toBeNull();
+  });
+});
