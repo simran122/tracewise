@@ -30,6 +30,13 @@ export interface SessionSpec {
   readonly loadAddDirClaudeMd: boolean;
   readonly settingSources: readonly SettingSource[];
   readonly sandbox: boolean;
+  /**
+   * Fix phase: the most one Bash command may run (`BASH_MAX_TIMEOUT_MS` caps whatever timeout the agent asks for),
+   * with background tasks off, so a command that reaches it stops instead of moving to the background and holding
+   * the session open (Claude Code tools reference, "Foreground commands that move to the background"). null: CLI
+   * defaults.
+   */
+  readonly bashTimeoutCapMs: number | null;
   readonly resumeSessionId: string | null;
   readonly chrome: boolean;
   /** `--plugin-dir`: the app's plugin of approved skills for this session's agent (PLAN §10c). */
@@ -45,6 +52,13 @@ export interface SessionSpec {
 
 /** Built-in tool through which `--json-schema` results are returned (observed in a recorded run). */
 export const STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
+
+/**
+ * The sandbox as runs use it. `network.allowLocalBinding` lets sandboxed commands reach services on localhost (a dev
+ * database or cache on your Mac); without it they can't connect there. macOS only: on Linux a sandboxed command's
+ * localhost is its own (Claude Code sandboxing docs, "A command fails to reach a server on localhost").
+ */
+const SANDBOX_ON = { enabled: true, network: { allowLocalBinding: true } } as const;
 
 /** Environment variables that would switch Claude Code away from the subscription login. */
 const BILLING_OVERRIDE_ENV: ReadonlySet<string> = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
@@ -85,6 +99,7 @@ export class ClaudeCommandBuilder {
       loadAddDirClaudeMd: false,
       settingSources: ["project"],
       sandbox: false,
+      bashTimeoutCapMs: null,
       resumeSessionId: null,
       chrome: false,
       pluginDirs: [],
@@ -162,6 +177,10 @@ export class ClaudeCommandBuilder {
     return this.with({ sandbox: enabled });
   }
 
+  capBashTimeout(ms: number | null): this {
+    return this.with({ bashTimeoutCapMs: ms });
+  }
+
   effort(level: EffortLevel | null): this {
     return this.with({ effort: level });
   }
@@ -215,7 +234,10 @@ export class ClaudeCommandBuilder {
    * A process that stays open for several messages (`--input-format stream-json`): each message is written to its
    * stdin later, one user line per turn, so no prompt is sent at start (spike, P4d).
    */
-  buildInteractive(claudeBin: string, baseEnv: Readonly<Record<string, string | undefined>>): InteractiveProcessSpec {
+  buildInteractive(
+    claudeBin: string,
+    baseEnv: Readonly<Record<string, string | undefined>>,
+  ): InteractiveProcessSpec {
     this.validate(false);
     const command = this.command(claudeBin, baseEnv);
     return { ...command, args: [...command.args, "--input-format", "stream-json"] };
@@ -250,7 +272,7 @@ export class ClaudeCommandBuilder {
     push(
       "--settings",
       JSON.stringify({
-        sandbox: { enabled: spec.sandbox },
+        sandbox: spec.sandbox ? SANDBOX_ON : { enabled: false },
         // Runs are independent of your own Claude Code: never your auto-memory (read or write), nor its background
         // consolidation. Your user settings, CLAUDE.md, skills, plugins, MCP servers and hooks are already kept out
         // by --setting-sources project and --strict-mcp-config.
@@ -301,6 +323,12 @@ export class ClaudeCommandBuilder {
     return subscriptionEnv({
       ...baseEnv,
       ...(this.spec.loadAddDirClaudeMd ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } : {}),
+      ...(this.spec.bashTimeoutCapMs === null
+        ? {}
+        : {
+            BASH_MAX_TIMEOUT_MS: String(this.spec.bashTimeoutCapMs),
+            CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+          }),
       ...this.spec.extraEnv,
     });
   }

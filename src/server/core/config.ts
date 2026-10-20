@@ -47,6 +47,12 @@ const appConfigSchema = z.strictObject({
     rcaSynthesis: sessionLimitsSchema,
     fix: sessionLimitsSchema,
   }),
+  /**
+   * Fix-phase time discipline: one Bash command may run at most `bashTimeoutMs` (Claude Code caps the timeout the
+   * agent asks for), and after `softBudgetMs` per repo the session is asked to wrap up and report what's left.
+   * `sessionLimits.fix.timeoutMs` stays the hard stop.
+   */
+  fixTime: z.strictObject({ bashTimeoutMs: positiveInt, softBudgetMs: positiveInt }),
 });
 
 export type SessionLimits = z.infer<typeof sessionLimitsSchema>;
@@ -114,6 +120,10 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
       rcaSynthesis: { maxToolCalls: 15, timeoutMs: 20 * MINUTE },
       // Edits plus the repo's own tests, lint and build.
       fix: { maxToolCalls: 120, timeoutMs: 60 * MINUTE },
+    },
+    fixTime: {
+      bashTimeoutMs: env["DEBUG_AGENT_FIX_BASH_TIMEOUT_MS"] ?? 3 * MINUTE,
+      softBudgetMs: env["DEBUG_AGENT_FIX_SOFT_BUDGET_MS"] ?? 15 * MINUTE,
     },
   });
   if (!parsed.success) throw new ValidationError(`Invalid configuration: ${z.prettifyError(parsed.error)}`);

@@ -27,6 +27,6 @@ Personal, project-scoped debugging app that drives the headless Claude Code CLI 
 ## Commands
 
 - `npm run check` — typecheck + lint + tests on two workers (must be green before done). Run it once at the end; while working, run only the affected test files (`npx vitest run <files>`).
-- `npm run check:full` — adds the real-database containers (Postgres, Mongo, Redis, OpenSSH, k3s) and the bundle budget: only when a data connector or the build changes. Heavy on the Mac.
+- The database-container suite (`npm run check:full`, Docker) is **not run**: you don't run Docker, so `npm run check` is the bar even when a connector changes.
 - Check the UI with Claude in Chrome on the running app, not Playwright (your call, 2026-10-18). `npm run e2e` stays for when you ask for it.
 - `npm run cli -- --project <file> --env <kind> "<problem>"` — smoke RCA run

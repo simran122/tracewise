@@ -4,7 +4,6 @@ import type { RunDetail } from "../../../shared/schemas/api.js";
 import { errorText } from "../../shared/api/http.js";
 import {
   useChangeMode,
-  useFixRun,
   useChooseSandbox,
   useDecideApproval,
   useSendMessage,
@@ -25,6 +24,7 @@ import { ChatRow } from "./ChatRow.js";
 import type { CommandActions } from "./commands.js";
 import { ChatWidthHandle, useChatWidth } from "./ChatWidth.js";
 import { Composer } from "./Composer.js";
+import { FixConfirm, fixAvailability } from "./FixConfirm.js";
 import {
   type ChatItem,
   EVERY_LANE,
@@ -69,7 +69,7 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
   const decide = useDecideApproval();
   const chooseSandbox = useChooseSandbox(run.id);
   const changeMode = useChangeMode(run.id);
-  const fixRun = useFixRun(run.id);
+  const [fixOpen, setFixOpen] = useState(false);
   const navigate = useNavigate();
   const [lane, setLane] = useState(ALL_LANES);
   const chatArea = useRef<HTMLDivElement>(null);
@@ -176,8 +176,11 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
       });
     },
     fix: () => {
-      // The chat shows the hand-off to each repo's specialist when the fix starts.
-      fixRun.mutate(undefined, { onError: fail });
+      // The same confirmation as the RCA tab's Fix it; the chat shows the hand-off when the fix starts.
+      const fix = fixAvailability(run);
+      if (!fix) say("There's no fix to apply in this run.", "err");
+      else if (fix.blocked) say(fix.blocked, "err");
+      else setFixOpen(true);
     },
     status: () => {
       const count = run.investigations.length;
@@ -245,6 +248,13 @@ export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElem
         }}
         onUnknownCommand={(name) => {
           say(`Unknown command /${name}. Type / to see the commands.`, "err");
+        }}
+      />
+      <FixConfirm
+        run={run}
+        open={fixOpen}
+        onClose={() => {
+          setFixOpen(false);
         }}
       />
     </div>

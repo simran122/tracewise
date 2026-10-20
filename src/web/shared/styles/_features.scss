@@ -1845,6 +1845,13 @@ kbd {
   margin-left: auto;
 }
 
+// Why Fix it is off: one muted line under the actions, never text beside the button (CLAUDE.md).
+.fix-blocked-note {
+  margin: -4px 0 0;
+  font-size: 12.5px;
+  text-align: right;
+}
+
 // ---------- skills ----------
 .skills-table {
   display: flex;

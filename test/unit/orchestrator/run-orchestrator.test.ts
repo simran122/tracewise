@@ -164,6 +164,8 @@ describe("RunOrchestrator", () => {
     expect(synthesis).toMatchObject({ agent: TRIAGE_AGENT_NAME, resumeSessionId: "triage-session" });
     expect(runner.calls.every((call) => call.spec.jsonSchema !== null)).toBe(true);
     expect(runner.calls.every((call) => call.spec.permissionPrompts === "none")).toBe(true);
+    // The Bash timeout cap is the fix phase's alone: investigations may run long checks.
+    expect(runner.calls.every((call) => call.spec.bashTimeoutCapMs === null)).toBe(true);
   });
 
   it("asks the same session to correct invalid structured output", async () => {

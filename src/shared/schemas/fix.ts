@@ -38,6 +38,19 @@ export const fixReportSchema = z.strictObject({
   machineActions: z.array(text).max(10).describe("Fix actions you ran (server_fix, k8s_fix), if any"),
   rollback: z.array(text).min(1).max(10).describe("How to undo this fix"),
   risks: z.array(text).max(10),
+  // Defaults keep fixes stored before these fields readable.
+  preExistingFailures: z
+    .array(text)
+    .max(10)
+    .default([])
+    .describe(
+      "Checks that already failed at HEAD before your change (from your baseline), with why, e.g. 'npm test: needs Redis on localhost:6379 (environment)'",
+    ),
+  remaining: z
+    .array(text)
+    .max(10)
+    .default([])
+    .describe("What is still left to do when you stopped before finishing; empty when done"),
 });
 
 export const MAX_FIX_DIFF_CHARS = 40_000;

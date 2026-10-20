@@ -7,10 +7,24 @@ import { type RcaReport, type RepoFindings, type TriagePlan, codeChanges } from 
 import type { RepoInvestigation } from "../domain/run/repo-investigation.js";
 import type { RunBrief } from "../domain/run/run-brief.js";
 import type { RunRequest } from "../domain/run/run-request.js";
-import type { SessionLimits } from "../core/config.js";
+import type { AppConfig, SessionLimits } from "../core/config.js";
 import type { SessionLimitExceededError } from "../core/errors.js";
 
+export type FixTime = AppConfig["fixTime"];
+
 const fence = (label: string, body: string): string => `<${label}>\n${body}\n</${label}>`;
+
+const minutes = (ms: number): string => String(Math.round(ms / 60_000));
+
+/** The fix phase's time discipline, as the agent hears it (values from config `fixTime`). */
+const FIX_TIME_RULES = (time: FixTime): string =>
+  `each Bash command is stopped after ${minutes(time.bashTimeoutMs)} minutes (Tracewise caps it in a fix so a hanging
+command can't stall the run; a longer timeout is cut to that), and after about ${minutes(time.softBudgetMs)} minutes
+the app asks you to wrap up and report what's left. Spend the time on the change, not on waiting.`;
+
+/** Said in every fix: a sandboxed command may not reach local services, which is the environment, not the change. */
+const SANDBOX_LOCALHOST_RULE = `Inside the sandbox a service on localhost may be unreachable (connection refused or
+   not permitted): that is an environment failure too.`;
 
 /** Every report that writes evidence: tie data-source evidence to its source, so the app can show which one. */
 const EVIDENCE_SOURCE_RULE = `
@@ -373,6 +387,7 @@ rules: at most 8 evidence items, questions for the user in "openQuestions", for 
     request: RunRequest,
     investigation: RepoInvestigation,
     rca: RcaReport,
+    time: FixTime,
     browser: BrowserAccess | null = null,
   ): string {
     const repo = request.project.repo(investigation.repoId);
@@ -392,19 +407,38 @@ ${fence("proposed_change", proposed)}
 Verification the RCA asks for:
 ${rca.fix.verification.map((v) => `- ${v}`).join("\n") || "- (none listed)"}
 
+Time: ${FIX_TIME_RULES(time)}
+
 Do this:
-1. Make the change. Keep it minimal and follow this repository's CLAUDE.md and conventions. If the code moved since the
+1. **Baseline first, before you edit anything.** Find this repository's checks (package.json scripts, Makefile, CI
+   config, …) and its test runner, then run the relevant ones **once** at HEAD. Bound each command: pass the
+   runner's own timeout flag where it has one (e.g. \`--testTimeout\` for Vitest and Jest, \`-timeout\` for go test)
+   and prefer a single run over watch mode. Write down what already fails.
+2. A check that fails at HEAD because of the environment (it needs a local service such as a database or cache,
+   network access, credentials, or it hangs) is a **pre-existing environment failure**: list it in
+   "preExistingFailures" with why, and don't chase, bisect or wait on it. ${SANDBOX_LOCALHOST_RULE}
+3. Make the change. Keep it minimal and follow this repository's CLAUDE.md and conventions. If the code moved since the
    investigation, apply the same intent; if the change turns out to be wrong, don't force it: say so.
-2. Run this repository's own checks — tests, lint, typecheck, build — with the scripts it defines (package.json,
-   Makefile, …). Fix what your change broke. Report failures that existed before your change instead of fixing them.
-3. Don't commit, push, stash or switch branches: the user reviews the diff.
-${browser ? "4. Re-check the page in the browser: count console errors before and after, and fill in uiVerification.\n" : ""}
+4. Run the same checks again and compare with the baseline: nothing that passed at HEAD may fail now, and any tests you
+   added must pass. Fix what your change broke; don't fix failures that existed before.
+5. Don't commit, push, stash or switch branches: the user reviews the diff.
+${browser ? "6. Re-check the page in the browser: count console errors before and after, and fill in uiVerification.\n" : ""}
 ${renderBrowser(browser, request, "note it in risks so the user can log in and check the page")}
 
-Return your FixReport with "repoId" set to "${repo.id}". "outcome" is "applied" only if the change is in and every
-check you ran passes; "partial" if the change is in but something still fails; "failed" if you couldn't make it;
-"notNeeded" if the code already does the right thing. The app reads the diff from git, so don't include one.
+Return your FixReport with "repoId" set to "${repo.id}". "outcome" is "applied" only if the change is in and nothing
+fails that passed at HEAD; "partial" if the change is in but something new still fails, or work is left (list it in
+"remaining"); "failed" if you couldn't make it; "notNeeded" if the code already does the right thing. The app reads
+the diff from git, so don't include one.
 `.trim();
+  }
+
+  /** After the fix's soft budget: the app stopped the session, which reports what's done and what's left. */
+  fixWrapUp(time: FixTime): string {
+    return `# The app stopped your last step
+This fix reached its time budget (${minutes(time.softBudgetMs)} minutes), so the app stopped it: not the user. Don't
+call any more tools and don't start new checks. Return your FixReport now from what you have: the change as it stands,
+the checks you ran (with "preExistingFailures" from your baseline), and every step you didn't finish in "remaining".
+"outcome" is "partial" when the change is in but work is left, "failed" if it isn't in.`;
   }
 
   leadQuestion(

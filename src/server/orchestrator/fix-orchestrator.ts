@@ -7,8 +7,8 @@ import type { PhasePromptFactory } from "../agents/phase-prompts.js";
 import type { BrowserPolicy } from "../browser/browser-policy.js";
 import { ClaudeCommandBuilder } from "../claude/session-spec.js";
 import { mapWithConcurrency } from "../core/concurrency.js";
-import type { AppConfig } from "../core/config.js";
-import { RunStoppedError, ValidationError, errorMessage } from "../core/errors.js";
+import type { AppConfig, SessionLimits } from "../core/config.js";
+import { RunStoppedError, SessionLimitExceededError, ValidationError, errorMessage } from "../core/errors.js";
 import type { EventPublisher } from "../core/event-bus.js";
 import type { Logger } from "../core/logger.js";
 import type { Clock } from "../core/system.js";
@@ -38,10 +38,13 @@ export interface FixOrchestratorDeps {
   readonly events: EventPublisher<RunEvent>;
   readonly clock: Clock;
   readonly logger: Logger;
-  readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency">;
+  readonly config: Pick<AppConfig, "sessionLimits" | "investigationConcurrency" | "fixTime">;
 }
 
 const RUN_SOURCE: EventSource = { phase: "run" };
+
+/** The wrap-up after the soft budget: only the FixReport (its StructuredOutput call), within 3 minutes. */
+const FIX_WRAP_UP_LIMITS: SessionLimits = { maxToolCalls: 1, timeoutMs: 3 * 60_000 };
 
 /**
  * The repos a "Fix it" works on: each one the RCA proposes a **code** change for (never operational or "no change"
@@ -65,7 +68,8 @@ export const fixTargets = (run: Run): RepoInvestigation[] => {
 const outcomeLine = (fix: RepoFix): string => {
   const checks = fix.checks.map((c) => `${c.command} ${c.passed ? "✓" : "✗"}`).join(", ");
   const files = fix.filesChanged.length === 1 ? "1 file" : `${String(fix.filesChanged.length)} files`;
-  return `- ${fix.repoId}: ${fix.outcome} (${files}${checks ? `; ${checks}` : ""})`;
+  const left = fix.remaining.length > 0 ? `; ${String(fix.remaining.length)} left to do` : "";
+  return `- ${fix.repoId}: ${fix.outcome} (${files}${checks ? `; ${checks}` : ""}${left})`;
 };
 
 /**
@@ -141,33 +145,53 @@ export class FixOrchestrator {
     this.publish(new FixStarted(run.id, this.deps.clock.now(), source, repoId, specialist));
     const baseline = await this.deps.changes.snapshot(investigation.cwd);
     const browser = this.deps.browser.access(request, source);
+    const { fixTime } = this.deps.config;
     const builder = new ClaudeCommandBuilder(
       investigation.cwd,
-      this.deps.prompts.fix(request, investigation, rca, browser),
+      this.deps.prompts.fix(request, investigation, rca, fixTime, browser),
       request.model,
     )
       .asAgent(specialist, this.deps.catalog.definitions(request.model))
       .additionalDirectories(request.project.siblingRepoPaths(repoId), false)
       .useBrowser(browser?.tools ?? null)
+      .capBashTimeout(fixTime.bashTimeoutMs)
       .resume(sessionId);
+    const spec = this.deps.policy.apply(builder, { run, source }).value;
+    const session = (prompt: string, limits: SessionLimits, sessionSignal: AbortSignal): Promise<FixReport> =>
+      this.deps.structured
+        .execute(
+          ClaudeCommandBuilder.from(spec).withPrompt(prompt).value,
+          fixReportSchema,
+          this.validator(repoId),
+          {
+            runId: run.id,
+            source,
+            limits,
+            signal: sessionSignal,
+            onEvent: (event) => {
+              this.publish(event);
+            },
+          },
+        )
+        .then((result) => result.value);
 
+    // The soft budget: when it's reached, the session is stopped and resumed once to report what's done and left.
+    const budget = new AbortController();
+    const timer = setTimeout(() => {
+      budget.abort(new SessionLimitExceededError("timeout"));
+    }, fixTime.softBudgetMs);
     let report: FixReport;
     try {
-      const result = await this.deps.structured.execute(
-        this.deps.policy.apply(builder, { run, source }).value,
-        fixReportSchema,
-        this.validator(repoId),
-        {
-          runId: run.id,
-          source,
-          limits: this.deps.config.sessionLimits.fix,
-          signal,
-          onEvent: (event) => {
-            this.publish(event);
-          },
-        },
-      );
-      report = result.value;
+      report = await session(
+        spec.prompt,
+        this.deps.config.sessionLimits.fix,
+        AbortSignal.any([signal, budget.signal]),
+      ).catch((error: unknown) => {
+        if (!budget.signal.aborted || signal.aborted) throw error;
+        this.deps.logger.info("Fix reached its soft budget; asking it to wrap up", { runId: run.id, repoId });
+        // A resume of the same session id (Claude Code keeps it on --resume): it keeps everything it did.
+        return session(this.deps.prompts.fixWrapUp(fixTime), FIX_WRAP_UP_LIMITS, signal);
+      });
     } catch (error: unknown) {
       if (signal.aborted) throw error instanceof Error ? error : new RunStoppedError("Run was stopped");
       this.deps.logger.warn("Fix session failed", { runId: run.id, repoId, error: errorMessage(error) });
@@ -181,7 +205,11 @@ export class FixOrchestrator {
         machineActions: [],
         rollback: ["Review the diff and revert any change you don't want (git checkout -- <file>)."],
         risks: [],
+        preExistingFailures: [],
+        remaining: [],
       };
+    } finally {
+      clearTimeout(timer);
     }
     const changed = await this.deps.changes.since(baseline);
     const fix: RepoFix = {

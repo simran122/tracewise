@@ -65,10 +65,23 @@ describe("ClaudeCommandBuilder", () => {
     expect(JSON.parse(valueAfter(spec.args, "--agents") ?? "{}")).toHaveProperty("dbg-triage");
     expect(valueAfter(spec.args, "--agent")).toBe("dbg-triage");
     expect(valueAfter(spec.args, "--json-schema")).toBe('{"type":"object"}');
-    expect(valueAfter(spec.args, "--settings")).toBe('{"sandbox":{"enabled":true},"autoMemoryEnabled":false,"autoDreamEnabled":false}');
+    // Sandbox on: services on localhost (a dev database) stay reachable (macOS, `network.allowLocalBinding`).
+    expect(valueAfter(spec.args, "--settings")).toBe(
+      '{"sandbox":{"enabled":true,"network":{"allowLocalBinding":true}},"autoMemoryEnabled":false,"autoDreamEnabled":false}',
+    );
     expect(valueAfter(spec.args, "--resume")).toBe("session-1");
     expect(valueAfter(spec.args, "--add-dir")).toBe("/other");
     expect(spec.env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"]).toBe("1");
+  });
+
+  it("caps Bash timeouts and turns background tasks off only when asked (fix sessions)", () => {
+    const capped = new ClaudeCommandBuilder("/repo", "p", "opus").capBashTimeout(180_000).build("claude", {});
+    expect(capped.env["BASH_MAX_TIMEOUT_MS"]).toBe("180000");
+    expect(capped.env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]).toBe("1");
+    const plain = new ClaudeCommandBuilder("/repo", "p", "opus").sandbox(false).build("claude", {});
+    expect(plain.env["BASH_MAX_TIMEOUT_MS"]).toBeUndefined();
+    expect(plain.env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]).toBeUndefined();
+    expect(valueAfter(plain.args, "--settings")).toContain('"sandbox":{"enabled":false}');
   });
 
   it("gives agents with explicit tools the StructuredOutput tool when a schema is required", () => {

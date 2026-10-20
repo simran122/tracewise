@@ -152,6 +152,8 @@ export const sampleRepoFix = (overrides: Partial<RepoFix> = {}): RepoFix => ({
   machineActions: [],
   rollback: ["git checkout -- src/api/quote.js"],
   risks: [],
+  preExistingFailures: [],
+  remaining: [],
   diff: "-      quantity: line.count,\n+      qty: line.count,\n",
   filesChanged: ["src/api/quote.js"],
   finishedAt: "2026-10-17T10:00:00.000Z",

@@ -16,8 +16,8 @@
 Read this block first in a new session; the detailed history follows under "Progress".
 
 **State:** everything is committed and pushed — run `git log -1` for the latest commit; the working tree should be clean. Green at that commit:
-`npm run check` (typecheck, lint, **552** unit/integration tests, database tests on real Postgres / Mongo / Redis /
-OpenSSH / k3s containers, bundle budget) and `npm run e2e` (Playwright tests, fake Claude CLI). The app runs as a
+`npm run check` (typecheck, lint, unit/integration tests) and `npm run e2e` (Playwright tests, fake Claude CLI). The
+database-container suite (`check:full`, Docker) is not run: no Docker here, `npm run check` is the bar. The app runs as a
 launchd service at http://localhost:4317: `npm run service:install` once builds it and starts it at every login (it
 restarts if it crashes); `npm run service:restart` after every change; logs in `~/.debug-agent/logs/server.log`.
 Database at migration **26**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
@@ -26,7 +26,8 @@ Database at migration **26**. Your only real project is **Parallel** (plus the b
 - **Source reachability is a precondition** (§8a): a pre-flight tests every data source of the run's environment in parallel before triage (`ConnectionTester.health`, 8 s each); an unreachable one pauses the run at **"Can't reach: X (server)" → Retry / Continue without** (`SourceCheckBroker`, status `awaitingSourceCheck`); it asks in Auto too and continues without after 2 min. Connect failures (`ECONNREFUSED`, `ETIMEDOUT`, `EHOSTUNREACH`, `ENETUNREACH`, `ENOTFOUND`, `EAI_AGAIN`, SSH handshake timeout, Tracewise's 15 s connect deadline) are classified by a lookup map (`source-health.ts`) into `SOURCE_UNREACHABLE (<code>)` with a fixed "probably your VPN; record it as a gap, tell the user" hint; a failure mid-run never pauses. The per-run source-health map becomes brief facts. Optional per-source **Network note** (e.g. "Needs WireGuard"; migration 26 `data_sources.network_hint`). Protocol, triage and synthesis prompts: an unreachable source is never a symptom or a root cause.
 - **Inconclusive RCAs, gated Fix:** `rootCause.kind: found | inconclusive` (required from agents, defaults to `found` on stored RCAs); the RCA tab shows an **Inconclusive** pill and what blocked it. Fix changes carry `kind: code | operational | none`; `fixTargets` takes only `code`. Fix it is off (with the reason) for inconclusive or low-confidence RCAs (`fixBlockReason`, shared server/web) and asks first in a small confirmation listing the repos with uncommitted / unpushed work (`GET /api/runs/:id/fix`, read-only git).
 - **Safety:** with the run's sandbox on, a Bash call with `dangerouslyDisableSandbox` asks in every mode (`UnsandboxedCommandHandler`, `askAlways`, §9.2).
-- Next from the findings: top fixes 3–6 (fix-phase time discipline, evidence ledger, cross-check delta, Lead digest/control, RCA revision from chat, SSE multiplexing).
+- **Fix-phase time discipline (top fix 3, 2026-10-20):** the fix prompt runs the repo's checks **once at HEAD first**, bounded (runner timeout flags), and reports checks that fail there for environmental reasons (local service, network, credentials, hangs) as `FixReport.preExistingFailures` instead of chasing them; after the change, no new failures. Fix sessions cap every Bash command at **3 min** (`fixTime.bashTimeoutMs` → `BASH_MAX_TIMEOUT_MS`, plus `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` so a command that hits it stops instead of going to the background). A **soft budget of 15 min** per repo (`fixTime.softBudgetMs`) stops the session and resumes it once with a wrap-up prompt: it returns its FixReport with `remaining`; the 60 min hard limit stays. Sandbox on: `network.allowLocalBinding: true`, so a local Redis/DB is reachable (macOS; Linux can't). Every session runs in its own process group, killed as a whole when it ends. `/fix` opens the same confirmation as Fix it. The disabled Fix it's reason sits under the actions (and describes the button).
+- Next from the findings: top fixes 4–6 (evidence ledger, cross-check delta, Lead digest/control, RCA revision from chat, SSE multiplexing).
 
 **Shipped 2026-10-19 (not folded into the phases below):**
 - **KMS credential access** for agents: a per-environment master key in the Keychain; `kms_verify` (checks a ciphertext decrypts, returns length/shape only), `kms_allow_host` (you approve a host once, per project), and `kms_fetch` (decrypts and GETs a DSP API server-side — the agent never sees the token, hosts must be approved). Generic to any project/DSP.
@@ -1034,6 +1035,7 @@ Code is always fixed **inside the project's repo on your Mac** (`cwd` = repo pat
    - machine actions taken
    - rollback steps and remaining risks
 5. The Lead merges the reports, updates the RCA (`fix.status: applied`, verification evidence), and tells you in chat what changed and how it was verified.
+6. **Time discipline (2026-10-20):** baseline at HEAD first (bounded; environment failures go to `preExistingFailures`, not chased), every Bash command capped at `fixTime.bashTimeoutMs` (3 min), and after `fixTime.softBudgetMs` (15 min) the session is stopped and resumed once to wrap up (`remaining` lists what's left). The hard `sessionLimits.fix` (60 min) stays.
 
 ### Redaction specific to machines
 - Process arguments, container env values, k8s env/ConfigMap values, and command lines are scrubbed for secrets (`KEY=…`, `password`, tokens, connection strings) before agents see them.

@@ -5,11 +5,9 @@ import { copyFetchedText } from "../../shared/lib/clipboard.js";
 import { Button } from "../../shared/ui/Button.js";
 import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import type { RunDetail } from "../../../shared/schemas/api.js";
-import { type RcaReport, codeChanges, fixBlockReason } from "../../../shared/schemas/rca.js";
+import type { RcaReport } from "../../../shared/schemas/rca.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
-import { useFixPreview, useFixRun, useTimeZone } from "../../shared/api/queries.js";
-import type { FixPreviewRepo } from "../../../shared/schemas/api.js";
-import { Dialog } from "../../shared/ui/Dialog.js";
+import { useTimeZone } from "../../shared/api/queries.js";
 import type { Tone } from "../../shared/lib/status.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
@@ -30,6 +28,7 @@ import { EmptyState, Panel } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
 import { InlineMarkdown } from "../../shared/ui/Markdown.js";
 import { DraftToJira } from "./DraftToJira.js";
+import { FixConfirm, fixAvailability } from "./FixConfirm.js";
 import { collectEvidence } from "./evidence.js";
 import { EvidenceCard, type EvidenceOrigins, useEvidenceOrigins } from "./EvidenceCard.js";
 import { KEY_EVIDENCE, rcaRepoIds, timelineRows, verdictState } from "./rca-view.js";
@@ -212,116 +211,26 @@ const CopyMarkdown = ({ runId }: { readonly runId: string }): ReactElement => {
   );
 };
 
-const FIXABLE: ReadonlySet<RcaReport["fix"]["status"]> = new Set(["proposed", "partial"]);
-
-/**
- * "Fix it" shows on a finished run whose RCA still has a code change to apply in a repo that was investigated. It is
- * off, with the reason, when the RCA is inconclusive or low-confidence (`fixBlockReason`, shared with the server).
- */
-export const fixAvailability = (run: RunDetail): { readonly blocked: string | null } | null => {
-  const rca = run.rca;
-  if (run.status !== "succeeded" || !rca || !FIXABLE.has(rca.fix.status)) return null;
-  const proposed = new Set(codeChanges(rca).map((change) => change.repoId));
-  const fixable = run.investigations.some(
-    (inv) => proposed.has(inv.repoId) && inv.status === "completed" && inv.sessionId,
-  );
-  return fixable ? { blocked: fixBlockReason(rca) } : null;
-};
-
-/** One repo Fix it will edit: its branch, and a warning for work of yours that isn't committed or pushed. */
-const FixRepoRow = ({ repo }: { readonly repo: FixPreviewRepo }): ReactElement => {
-  const warnings = repo.git
-    ? [
-        ...(repo.uncommitted > 0
-          ? [`${String(repo.uncommitted)} uncommitted file${repo.uncommitted === 1 ? "" : "s"}`]
-          : []),
-        ...(repo.unpushed
-          ? [`${String(repo.unpushed)} unpushed commit${repo.unpushed === 1 ? "" : "s"}`]
-          : []),
-      ]
-    : ["Not a git repository: no diff afterwards"];
-  return (
-    <li className="fix-confirm-repo">
-      <Icon name="git-branch" size={14} />
-      <b className="mono">{repo.repoId}</b>
-      {repo.branch ? <span className="muted mono">{repo.branch}</span> : null}
-      {warnings.map((warning) => (
-        <Pill key={warning} tone="warn">
-          {warning}
-        </Pill>
-      ))}
-    </li>
-  );
-};
-
-/** Fix it's confirmation: which repos it edits, and what of yours is already in them. */
-const FixConfirm = ({
-  run,
-  open,
-  onClose,
-}: {
-  readonly run: RunDetail;
-  readonly open: boolean;
-  readonly onClose: () => void;
-}): ReactElement => {
-  const preview = useFixPreview(run.id, open);
-  const fix = useFixRun(run.id);
-  const repos = preview.data?.repos ?? [];
-  const failure = preview.error ?? fix.error;
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Fix it?"
-      description="Agents edit these repos; nothing is committed or pushed."
-      width="sm"
-      fitContent
-      footer={
-        <>
-          <Button variant="quiet" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            icon="wrench"
-            busy={fix.isPending}
-            disabled={!preview.data}
-            onClick={() => {
-              fix.mutate(undefined, { onSuccess: onClose });
-            }}
-          >
-            Fix it
-          </Button>
-        </>
-      }
-    >
-      {preview.isPending ? <p className="muted">Reading the repos…</p> : null}
-      <ul className="fix-confirm">
-        {repos.map((repo) => (
-          <FixRepoRow key={repo.repoId} repo={repo} />
-        ))}
-      </ul>
-      {failure ? <p className="field-error">{errorText(failure)}</p> : null}
-    </Dialog>
-  );
-};
-
+/** Fix it, or "Fix again" after a partial fix. Off with a reason: described on the button, shown below the actions. */
 const FixIt = ({
   run,
   blocked,
+  reasonId,
 }: {
   readonly run: RunDetail;
   readonly blocked: string | null;
+  readonly reasonId: string;
 }): ReactElement => {
   const [open, setOpen] = useState(false);
   return (
-    <span className="row">
-      {blocked ? <span className="muted">{blocked}</span> : null}
+    <>
       <Button
         size="sm"
         variant="primary"
         icon="wrench"
         disabled={blocked !== null}
+        title={blocked ?? undefined}
+        aria-describedby={blocked ? reasonId : undefined}
         onClick={() => {
           setOpen(true);
         }}
@@ -335,7 +244,7 @@ const FixIt = ({
           setOpen(false);
         }}
       />
-    </span>
+    </>
   );
 };
 
@@ -366,6 +275,8 @@ const FixReports = ({ run }: { readonly run: RunDetail }): ReactElement | null =
           </p>
           <Bullets items={fix.rollback.map((step) => `Undo: ${step}`)} />
           <Bullets items={fix.risks.map((risk) => `Risk: ${risk}`)} />
+          <Bullets items={fix.preExistingFailures.map((failure) => `Failing before the fix: ${failure}`)} />
+          <Bullets items={fix.remaining.map((step) => `Left to do: ${step}`)} />
         </li>
       ))}
     </ul>
@@ -387,6 +298,7 @@ const SummaryCard = ({
   const verdict = RCA_VERDICT[verdictState(rca)];
   const inconclusive = rca.rootCause.kind === "inconclusive";
   const fix = fixAvailability(run);
+  const fixReasonId = useId();
   const since = rca.impact.since && !Number.isNaN(Date.parse(rca.impact.since)) ? rca.impact.since : null;
   const repoIds = rcaRepoIds(run);
   return (
@@ -410,9 +322,14 @@ const SummaryCard = ({
         <span className="doc-actions">
           <CopyMarkdown runId={run.id} />
           <DraftToJira run={run} />
-          {fix ? <FixIt run={run} blocked={fix.blocked} /> : null}
+          {fix ? <FixIt run={run} blocked={fix.blocked} reasonId={fixReasonId} /> : null}
         </span>
       </div>
+      {fix?.blocked ? (
+        <p id={fixReasonId} className="muted fix-blocked-note">
+          {fix.blocked}
+        </p>
+      ) : null}
       <h2 className="doc-title">{rca.title}</h2>
       {inconclusive ? (
         // No root cause to point at: what blocked the conclusion instead.

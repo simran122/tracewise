@@ -686,7 +686,7 @@ describe("sandbox question", () => {
     const detail = await runDetail(server, run.id);
     expect(detail).toMatchObject({ status: "succeeded", sandbox: true });
     const triageArgs = launcher.launched.at(-1)?.args.join(" ") ?? "";
-    expect(triageArgs).toContain('"sandbox":{"enabled":true}');
+    expect(triageArgs).toContain('"sandbox":{"enabled":true,"network":{"allowLocalBinding":true}}');
     const types = server.facade.eventsSince(run.id, 0).map((stored) => stored.event.type);
     expect(types.indexOf("sandboxChosen")).toBeLessThan(types.indexOf("investigationStarted"));
   });

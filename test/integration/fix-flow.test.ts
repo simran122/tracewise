@@ -7,7 +7,16 @@ import type { ApprovalDto, RunDetail, RunSummary } from "../../src/shared/schema
 import type { ProjectDto } from "../../src/shared/schemas/project.js";
 import { MemorySecretStore } from "../../src/server/core/keychain.js";
 import { type ServerContainer, createServerContainer } from "../../src/server/container.js";
-import { FakeClaudeLauncher, type PromptDecision } from "../support/fake-claude.js";
+import {
+  type FakeBehaviour,
+  FakeClaudeLauncher,
+  type FakeSession,
+  type PromptDecision,
+  init,
+  result,
+  toolResult,
+  toolUse,
+} from "../support/fake-claude.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 
@@ -34,14 +43,19 @@ const gitProject = (): ProjectDto => {
   return { ...sampleShopProject, repos };
 };
 
-const start = async (project: ProjectDto): Promise<ServerContainer> => {
-  const launcher = new FakeClaudeLauncher(sampleShopBehaviour);
+const start = async (
+  project: ProjectDto,
+  behaviour: FakeBehaviour = sampleShopBehaviour,
+  env: Record<string, string> = {},
+): Promise<ServerContainer> => {
+  const launcher = new FakeClaudeLauncher(behaviour);
   const server = createServerContainer({
     env: {
       DEBUG_AGENT_HOME: mkdtempSync(join(tmpdir(), "dbg-home-")),
       DEBUG_AGENT_LOG_LEVEL: "error",
       DEBUG_AGENT_APPROVAL_TIMEOUT_MS: "5000",
       PATH: process.env["PATH"],
+      ...env,
     },
     logSink: { write: () => undefined },
     launcher,
@@ -119,6 +133,65 @@ const detail = async (server: ServerContainer, id: string): Promise<RunDetail> =
 const fix = (server: ServerContainer, id: string) =>
   server.http.inject({ method: "POST", url: `/api/runs/${id}/fix`, headers: AUTH });
 
+const FIX_PROMPT = "# Fix — apply the RCA's change";
+
+const fixReport = (session: FakeSession, overrides: Record<string, unknown>): Record<string, unknown> =>
+  result(session, {
+    repoId: "shop-web",
+    outcome: "applied",
+    summary: "Send qty instead of quantity.",
+    checks: [],
+    uiVerification: null,
+    machineActions: [],
+    rollback: ["git checkout -- src/api/quote.js"],
+    risks: [],
+    preExistingFailures: [],
+    remaining: [],
+    ...overrides,
+  });
+
+/**
+ * A repo whose tests hang at HEAD (they wait for a local Redis that isn't there). Like Claude Code, the fake stops a
+ * command at its cap only when the session has one (`BASH_MAX_TIMEOUT_MS`, background tasks off); without a cap the
+ * command never returns and the fix would wait until it's stopped.
+ */
+async function* hangingTestsBehaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
+  if (!session.prompt.includes(FIX_PROMPT)) {
+    yield* sampleShopBehaviour(session);
+    return;
+  }
+  yield init(session);
+  yield toolUse("toolu_baseline", "Bash", { command: "npm test -- --testTimeout=10000", timeout: 600_000 });
+  const { env } = session.spec;
+  if (env["BASH_MAX_TIMEOUT_MS"] === undefined || env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] !== "1") {
+    await session.untilKilled();
+    return;
+  }
+  yield toolResult(
+    "toolu_baseline",
+    `Command timed out after ${String(Number(env["BASH_MAX_TIMEOUT_MS"]) / 60_000)}m (connect ECONNREFUSED 127.0.0.1:6379)`,
+    true,
+  );
+  yield fixReport(session, {
+    preExistingFailures: ["npm test: hangs at HEAD waiting for Redis on localhost:6379 (environment)"],
+  });
+}
+
+/** A fix that keeps working until it's stopped; asked to wrap up, it reports what's done and what's left. */
+async function* slowFixBehaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
+  if (!session.prompt.includes(FIX_PROMPT) && !session.prompt.includes("reached its time budget")) {
+    yield* sampleShopBehaviour(session);
+    return;
+  }
+  yield init(session);
+  if (session.prompt.includes(FIX_PROMPT)) {
+    yield toolUse("toolu_build", "Bash", { command: "npm run build" });
+    await session.untilKilled();
+    return;
+  }
+  yield fixReport(session, { outcome: "partial", remaining: ["Add a test for the qty rename"] });
+}
+
 afterEach(async () => {
   await container?.runs.stopAll();
   await container?.http.close();
@@ -184,5 +257,34 @@ describe("Fix it (code fixes)", () => {
     });
     await server.runs.settled(run.id);
     expect((await fix(server, "nope")).statusCode).toBe(404);
+  });
+
+  it("caps a fix's Bash commands: tests that hang at HEAD are reported as an environment failure, not waited on", async () => {
+    const server = await start(gitProject(), hangingTestsBehaviour);
+    const run = await finishedRun(server, "auto");
+    expect((await fix(server, run.id)).statusCode).toBe(202);
+    await server.runs.settled(run.id);
+
+    const after = await detail(server, run.id);
+    expect(after.investigations.find((inv) => inv.repoId === "shop-web")?.fix).toMatchObject({
+      outcome: "applied",
+      preExistingFailures: ["npm test: hangs at HEAD waiting for Redis on localhost:6379 (environment)"],
+    });
+  });
+
+  it("asks a fix that reaches its soft budget to wrap up, and keeps its report of what's left", async () => {
+    const server = await start(gitProject(), slowFixBehaviour, { DEBUG_AGENT_FIX_SOFT_BUDGET_MS: "200" });
+    const run = await finishedRun(server, "auto");
+    expect((await fix(server, run.id)).statusCode).toBe(202);
+    await server.runs.settled(run.id);
+
+    const after = await detail(server, run.id);
+    expect(after.investigations.find((inv) => inv.repoId === "shop-web")?.fix).toMatchObject({
+      outcome: "partial",
+      remaining: ["Add a test for the qty rename"],
+    });
+    const events = server.facade.eventsSince(run.id, 0).map((stored) => stored.event);
+    const lead = events.flatMap((e) => (e.type === "agentMessage" ? [e.text] : []));
+    expect(lead.at(-1)).toMatch(/shop-web: partial \(0 files; 1 left to do\)/);
   });
 });

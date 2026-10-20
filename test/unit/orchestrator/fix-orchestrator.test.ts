@@ -69,7 +69,7 @@ describe("fixTargets", () => {
   });
 });
 
-const setup = (script: () => ScriptedTurn | Error) => {
+const setup = (script: () => ScriptedTurn | Error, softBudgetMs = 60_000) => {
   const runner = new ScriptedSessionRunner(script);
   const events: RunEvent[] = [];
   const bus = new EventBus<RunEvent>(silentLogger());
@@ -93,6 +93,7 @@ const setup = (script: () => ScriptedTurn | Error) => {
         rcaSynthesis: { maxToolCalls: 1, timeoutMs: 1000 },
         fix: { maxToolCalls: 120, timeoutMs: 1000 },
       },
+      fixTime: { bashTimeoutMs: 180_000, softBudgetMs },
     },
   });
   return { runner, events, fixer };
@@ -110,6 +111,8 @@ describe("FixOrchestrator", () => {
         machineActions: [],
         rollback: ["git checkout -- src/api/quote.js"],
         risks: [],
+        preExistingFailures: [],
+        remaining: [],
       },
     }));
     const run = await fixer.execute(finishedRun(), new AbortController().signal);
@@ -120,6 +123,14 @@ describe("FixOrchestrator", () => {
       resumeSessionId: "web-session",
     });
     expect(spec?.prompt).toContain("You may now edit files");
+    // Baseline at HEAD first, bounded; failures from the environment are reported, not chased or waited on.
+    expect(spec?.prompt).toContain("Baseline first, before you edit anything.");
+    expect(spec?.prompt).toContain("pre-existing environment failure");
+    expect(spec?.prompt).toContain("don't chase, bisect or wait on it");
+    expect(spec?.prompt).toContain("a service on localhost may be unreachable");
+    expect(spec?.prompt).toContain("each Bash command is stopped after 3 minutes");
+    // The cap itself: Claude Code clamps any longer timeout the agent asks for.
+    expect(spec?.bashTimeoutCapMs).toBe(180_000);
     expect(context?.source).toEqual({ phase: "fix", repoId: "shop-web" });
     expect(context?.limits.maxToolCalls).toBe(120);
     expect(run.rca?.fix.status).toBe("applied");

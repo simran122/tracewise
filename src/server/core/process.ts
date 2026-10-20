@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export interface ProcessSpec {
@@ -46,13 +46,37 @@ export interface InteractiveProcessLauncher {
 
 const STDERR_TAIL_BYTES = 8192;
 
+/**
+ * Each process starts its own process group (`detached`), and stopping it signals the whole group: anything its
+ * commands left running in the background (`cmd &`, a test runner's workers) stops with it instead of being orphaned.
+ * A group already gone is fine.
+ */
+const killGroup = (child: ChildProcess): void => {
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    // ESRCH: nothing left in the group.
+  }
+};
+
+const spawnInGroup = (spec: InteractiveProcessSpec): ChildProcessWithoutNullStreams => {
+  const child = spawn(spec.command, [...spec.args], {
+    cwd: spec.cwd,
+    env: spec.env,
+    stdio: ["pipe", "pipe", "pipe"],
+    detached: true,
+  });
+  // When the process exits on its own, whatever it left behind in its group goes too.
+  child.once("exit", () => {
+    killGroup(child);
+  });
+  return child;
+};
+
 export class NodeProcessLauncher implements ProcessLauncher, InteractiveProcessLauncher {
   launchInteractive(spec: InteractiveProcessSpec): InteractiveProcess {
-    const child = spawn(spec.command, [...spec.args], {
-      cwd: spec.cwd,
-      env: spec.env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawnInGroup(spec);
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
@@ -76,18 +100,14 @@ export class NodeProcessLauncher implements ProcessLauncher, InteractiveProcessL
         child.stdin.end();
       },
       kill: () => {
-        if (child.exitCode === null) child.kill("SIGTERM");
+        if (child.exitCode === null) killGroup(child);
       },
       stderrTail: () => stderr,
     };
   }
 
   launch(spec: ProcessSpec): RunningProcess {
-    const child = spawn(spec.command, [...spec.args], {
-      cwd: spec.cwd,
-      env: spec.env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawnInGroup(spec);
     child.stdin.end(spec.stdin);
     let stderr = "";
     child.stderr.setEncoding("utf8");
@@ -105,7 +125,7 @@ export class NodeProcessLauncher implements ProcessLauncher, InteractiveProcessL
       exited,
       stderrTail: () => stderr,
       kill: () => {
-        if (child.exitCode === null) child.kill("SIGTERM");
+        if (child.exitCode === null) killGroup(child);
       },
     };
   }

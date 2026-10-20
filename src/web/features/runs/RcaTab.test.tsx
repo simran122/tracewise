@@ -130,8 +130,12 @@ describe("RcaTab: inconclusive RCAs and Fix it", () => {
 
   it("keeps Fix it off for a low-confidence RCA", async () => {
     renderTab(run({ ...RCA, confidence: "low" }));
-    expect(await screen.findByRole("button", { name: "Fix it" })).toBeDisabled();
-    expect(screen.getByText("Low-confidence RCA: confirm the root cause first.")).toBeInTheDocument();
+    const button = await screen.findByRole("button", { name: "Fix it" });
+    expect(button).toBeDisabled();
+    // The reason describes the button and sits on its own line below the actions, never beside them.
+    expect(button).toHaveAccessibleDescription("Low-confidence RCA: confirm the root cause first.");
+    const note = screen.getByText("Low-confidence RCA: confirm the root cause first.");
+    expect(note.closest(".doc-actions")).toBeNull();
   });
 
   it("confirms first: lists the repos it edits and warns about uncommitted and unpushed work", async () => {
