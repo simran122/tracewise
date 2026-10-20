@@ -754,6 +754,57 @@ a.list-item:hover {
   }
 }
 
+// A code block with a copy button in its top-right corner.
+.code-wrap {
+  position: relative;
+  min-width: 0;
+
+  > .code {
+    padding-right: 42px;
+  }
+}
+
+.code-copy {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+// A file:line, reference or repo id that copies on click: plain muted mono text and a copy icon, no box (your rule:
+// no fills on inline references; like .ssh-key-fingerprint).
+.copy-chip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: left;
+
+  &:hover {
+    color: var(--fg);
+  }
+
+  .save-note {
+    font-family: var(--font-ui);
+  }
+}
+
+.copy-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .code-line {
   display: inline;
 }

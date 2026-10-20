@@ -97,6 +97,8 @@ export interface RcaSection {
 
 export interface RcaDocument {
   readonly title: string;
+  /** The root cause in one sentence, read before anything else; absent on RCAs from before it existed. */
+  readonly headline: string | null;
   readonly sections: readonly RcaSection[];
 }
 
@@ -106,6 +108,7 @@ const listOrNone = (items: readonly string[], ordered = false): RcaBlock =>
 /** Section order and content mirror PLAN §8b. */
 export const buildRcaDocument = (report: RcaReport): RcaDocument => ({
   title: report.title,
+  headline: report.rootCause.summary ?? null,
   sections: [
     { id: "summary", title: "Summary", blocks: [new ParagraphBlock(report.summary)] },
     {

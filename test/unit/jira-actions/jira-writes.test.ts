@@ -391,7 +391,9 @@ describe("JiraCommentRenderer", () => {
 
   it("renders the RCA as a Markdown comment without evidence excerpts or diffs", () => {
     const body = renderer.render(sampleRca());
-    expect(body.startsWith(`**Tracewise RCA: ${sampleRca().title}**`)).toBe(true);
+    expect(
+      body.startsWith(`**Tracewise RCA: ${sampleRca().title}**\n\n**Root cause:** The web client sends`),
+    ).toBe(true);
     expect(body).toContain("## Root cause");
     expect(body).toContain("**Location:** shop-web:src/api/quote.js:6");
     expect(body).toContain("Rename to qty");

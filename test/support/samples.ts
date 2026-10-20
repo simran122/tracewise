@@ -85,7 +85,11 @@ export const sampleRca = (overrides: Partial<RcaReport> = {}): RcaReport => ({
       excerpt: "quantity: line.count,",
     },
   ],
-  rootCause: { location: "shop-web:src/api/quote.js:6", mechanism: "Violates the documented `qty` contract" },
+  rootCause: {
+    location: "shop-web:src/api/quote.js:6",
+    mechanism: "Violates the documented `qty` contract",
+    summary: "The web client sends `quantity` where the API reads `qty`, so cart totals come back null.",
+  },
   contributingFactors: ["API does not validate qty"],
   fix: {
     status: "proposed",
@@ -116,7 +120,10 @@ export const sampleRcaNarrative = (overrides: Partial<RcaNarrative> = {}): RcaNa
     impact: rca.impact,
     timeline: rca.timeline,
     reproduction: rca.reproduction,
-    rootCause: rca.rootCause,
+    rootCause: {
+      ...rca.rootCause,
+      summary: rca.rootCause.summary ?? "The client and API disagree on `qty`.",
+    },
     contributingFactors: rca.contributingFactors,
     fix: {
       status: "proposed",

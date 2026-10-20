@@ -41,3 +41,21 @@ export const duration = (ms: number): string => {
 
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count} ${count === 1 ? one : many}`;
+
+/** The zone's long name, for a one-time label such as a timeline heading ("India Standard Time"). */
+export const zoneName = (timeZone: string, at: Date = new Date()): string =>
+  new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "long" })
+    .formatToParts(at)
+    .find((part) => part.type === "timeZoneName")?.value ?? timeZone;
+
+/** "Sun 18 Oct" in the user's zone. */
+export const dayLabel = (iso: string, timeZone: string): string =>
+  new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone });
+
+/** The time between two events, coarse: "10s", "25m", "2h 5m". */
+export const gap = (ms: number): string => {
+  const seconds = Math.round(Math.abs(ms) / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+};

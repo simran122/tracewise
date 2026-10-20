@@ -27,7 +27,7 @@ const TRUNCATED = "\n\n_(Shortened to fit Jira; the full RCA is in Tracewise.)_"
 export class JiraCommentRenderer extends MarkdownRcaRenderer {
   override render(report: RcaReport): string {
     const document = buildRcaDocument(report);
-    const header = `**Tracewise RCA: ${document.title}**`;
+    const header = [`**Tracewise RCA: ${document.title}**`, ...this.renderHeadline(document)].join("\n\n");
     const sections = JIRA_SECTIONS.flatMap((id) =>
       document.sections.filter((section) => section.id === id),
     ).map((section) => this.renderSection(section));

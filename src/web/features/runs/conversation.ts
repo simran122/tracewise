@@ -1,4 +1,7 @@
 import { type ConfidenceLevel, TRIAGE_AGENT_NAME } from "../../../shared/constants.js";
+import type { RcaReport } from "../../../shared/schemas/rca.js";
+import type { RcaVerdictState } from "../../shared/lib/status.js";
+import { verdictState } from "./rca-view.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
 import type {
   APPROVAL_KINDS,
@@ -62,7 +65,14 @@ export type ChatItemBody =
       readonly reason: string;
       readonly chosen: boolean | null;
     }
-  | { readonly kind: "rca"; readonly id: string; readonly title: string }
+  | {
+      readonly kind: "rca";
+      readonly id: string;
+      readonly title: string;
+      readonly severity: RcaReport["impact"]["severity"];
+      readonly confidence: RcaReport["confidence"];
+      readonly verdict: RcaVerdictState;
+    }
   | {
       readonly kind: "finding";
       readonly id: string;
@@ -418,6 +428,9 @@ const HANDLERS: Handlers = {
       kind: "rca",
       id: `r${seq}`,
       title: event.report.title,
+      severity: event.report.impact.severity,
+      confidence: event.report.confidence,
+      verdict: verdictState(event.report),
     });
   },
   runFailed: (b, event, seq) => {

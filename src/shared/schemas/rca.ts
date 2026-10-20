@@ -44,6 +44,14 @@ export const evidenceItemSchema = z.strictObject({
   reference: text.describe("Precise pointer: repo:path:line, log timestamp, query, request id"),
   excerpt: z.string().max(TEXT_LIMITS.evidenceExcerpt).describe("Verbatim excerpt (redacted)"),
   observedAt: z.string().optional().describe("ISO-8601 instant with offset, when known"),
+  dataSourceId: z
+    .string()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe(
+      "When it came from a data source: that source's name as data_sources_list gives it; omit otherwise",
+    ),
 });
 
 /** The same item as written by an agent: only the lines that matter. */
@@ -58,6 +66,21 @@ export const codeLocationSchema = z.strictObject({
   location: text.describe("repoId:path:line"),
   mechanism: text.describe("How this defect produces the symptom"),
 });
+
+/** The RCA's root cause: the location and mechanism, plus the one sentence a reader scans first. */
+const rootCauseSummarySchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .describe(
+    "The root cause in one plain sentence (at most 200 characters): what broke and why, no file paths",
+  );
+
+/** Stored: `summary` is missing on RCAs from before it existed. */
+export const rcaRootCauseSchema = codeLocationSchema.extend({ summary: rootCauseSummarySchema.optional() });
+
+/** What the Lead or solo agent writes: the one-sentence summary is required. */
+export const rcaRootCauseOutputSchema = codeLocationSchema.extend({ summary: rootCauseSummarySchema });
 
 export const ruledOutSchema = z.strictObject({
   hypothesis: text,
@@ -194,7 +217,7 @@ export const rcaReportSchema = z.strictObject({
   timeline: z.array(z.strictObject({ at: z.string().optional(), event: text })).min(1),
   reproduction: z.strictObject({ steps: z.array(text).min(1), notes: z.string().optional() }),
   evidence: z.array(evidenceItemSchema).min(1).max(40),
-  rootCause: codeLocationSchema,
+  rootCause: rcaRootCauseSchema,
   contributingFactors: z.array(text),
   fix: z.strictObject({
     // partial: a fix was applied but something still fails (set by the fix phase, never by the RCA itself).
@@ -228,7 +251,7 @@ export const rcaNarrativeSchema = z.strictObject({
     .min(1)
     .max(8),
   reproduction: z.strictObject({ steps: z.array(text).min(1).max(8), notes: z.string().optional() }),
-  rootCause: codeLocationSchema,
+  rootCause: rcaRootCauseOutputSchema,
   contributingFactors: z.array(text).max(REPORT_LIMITS.shortList),
   fix: z.strictObject({
     status: z.enum(["proposed", "none"]),
@@ -260,6 +283,7 @@ export type SoloRcaOutput = z.infer<typeof soloRcaOutputSchema>;
 export type EvidenceKind = z.infer<typeof evidenceKindSchema>;
 export type EvidenceItem = z.infer<typeof evidenceItemSchema>;
 export type CodeLocation = z.infer<typeof codeLocationSchema>;
+export type RcaRootCause = z.infer<typeof rcaRootCauseSchema>;
 export type RuledOut = z.infer<typeof ruledOutSchema>;
 export type TriagePlan = z.infer<typeof triagePlanSchema>;
 export type RepoFindings = z.infer<typeof repoFindingsSchema>;

@@ -6,6 +6,7 @@ import {
   type ListBlock,
   type ParagraphBlock,
   type RcaBlockVisitor,
+  type RcaDocument,
   type RcaSection,
   buildRcaDocument,
 } from "./rca-document.js";
@@ -25,9 +26,18 @@ const escapeCell = (value: string): string => value.replaceAll("|", "\\|").repla
 export class MarkdownRcaRenderer implements RcaBlockVisitor<string> {
   render(report: RcaReport): string {
     const document = buildRcaDocument(report);
-    return [`# ${document.title}`, ...document.sections.map((section) => this.renderSection(section))]
+    return [
+      `# ${document.title}`,
+      ...this.renderHeadline(document),
+      ...document.sections.map((section) => this.renderSection(section)),
+    ]
       .join("\n\n")
       .concat("\n");
+  }
+
+  /** The one-sentence root cause, right under the title (nothing on older RCAs without one). */
+  protected renderHeadline(document: RcaDocument): string[] {
+    return document.headline ? [`**Root cause:** ${document.headline}`] : [];
   }
 
   protected renderSection(section: RcaSection): string {

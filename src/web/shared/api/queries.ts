@@ -95,6 +95,10 @@ export const useSettings = (): UseQueryResult<AppSettings> =>
     staleTime: Infinity,
   });
 
+/** The zone times are shown in: yours from Settings, else the browser's. */
+export const useTimeZone = (): string =>
+  useSettings().data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 /** Claude Code's sign-in; kept fresh by the app stream, so it never polls. */
 export const useClaudeStatus = (): UseQueryResult<ClaudeStatus> =>
   useQuery({

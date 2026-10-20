@@ -10,6 +10,15 @@ import type { SessionLimitExceededError } from "../core/errors.js";
 
 const fence = (label: string, body: string): string => `<${label}>\n${body}\n</${label}>`;
 
+/** Every report that writes evidence: tie data-source evidence to its source, so the app can show which one. */
+const EVIDENCE_SOURCE_RULE = `
+   Evidence that came from a data source (database, Coroot, server, HTTP API): set its "dataSourceId" to that
+   source's name as data_sources_list gives it. Leave it out for code, git, browser and anything else.`;
+
+/** The RCA's headline, which the user reads before anything else. */
+const ROOT_CAUSE_SUMMARY_RULE = `Also write "rootCause.summary": the root cause in one plain sentence (at most 200
+   characters) that a reader understands without the mechanism, with no file paths.`;
+
 /** How the chat wants numbers: it aligns number columns and keeps short ones on one line, if each cell is one value. */
 const REPORT_TABLES = `Tables for numbers:
 - One value per cell: a column per metric ("Impressions", "Clicks"), never "48719 / 341 / 1009.10" in one cell.
@@ -129,7 +138,7 @@ Your job in this phase (read-only, keep it short: roughly 15 tool calls or fewer
 2. Do a quick reconnaissance across the repositories (READMEs, contracts, entry points, the code paths the symptom implies) to decide which repositories are involved.
 3. Assign one specialist per involved repository with a concrete focus. Assign only repositories that are plausibly involved; for contract-crossing symptoms assign both sides.
 4. List your initial hypotheses and the time window when it occurred if known. Add at most 5 pieces of evidence you
-   already observed, each with a short verbatim excerpt (just the lines that matter).
+   already observed, each with a short verbatim excerpt (just the lines that matter).${EVIDENCE_SOURCE_RULE}
 5. If what you saw already points at a likely root cause, state it in "likelyCause": one sentence, repoId:path:line if
    you know it, and an honest confidence. The user sees it at once while the specialists verify it; use null if you
    have no candidate yet.${pinned}
@@ -174,9 +183,9 @@ Investigate to the root cause (read-only: do not edit files), then write the com
 2. Trace the bad value or behaviour back to where it originates. For a regression, use git archaeology early
    (\`git log -p\`, \`git blame\`) — the commit that changed the line is often the whole answer.
 3. Confirm the mechanism end to end with evidence you actually observed (code at repoId:path:line, with short verbatim
-   excerpts). Every claim in the RCA must be backed by evidence in the "evidence" array.
-4. Root cause: the **origin** of the defect as repoId:path:line with the mechanism. Calibrate "confidence": "high"
-   only when you demonstrated the mechanism end to end.
+   excerpts). Every claim in the RCA must be backed by evidence in the "evidence" array.${EVIDENCE_SOURCE_RULE}
+4. Root cause: the **origin** of the defect as repoId:path:line with the mechanism. ${ROOT_CAUSE_SUMMARY_RULE}
+   Calibrate "confidence": "high" only when you demonstrated the mechanism end to end.
 5. "fix.status" is "proposed" (you made no edits); describe the change in words with how to verify it (no diffs).
 6. Put rejected hypotheses in "ruledOut", what you couldn't check in "evidenceGaps", decisions for the user in
    "openQuestions". "title" is a short, specific headline.
@@ -226,7 +235,7 @@ what changes) and how to verify it. No diff: if the user asks for the fix, you'l
 from git.
 
 Keep the report lean; it is read by the Lead, not archived:
-- at most 8 evidence items: only the observations that establish or rule out the root cause, with short verbatim excerpts;
+- at most 8 evidence items: only the observations that establish or rule out the root cause, with short verbatim excerpts;${EVIDENCE_SOURCE_RULE}
 - "openQuestions": only questions the user must decide (product or environment);
 - "askOtherRepos": questions another repository's specialist could settle from its code (they trigger a cross-check round, so only ask what changes the answer).
 Set "repoId" to "${repo.id}" and "specialist" to "${investigation.specialist}" in your structured output.
@@ -259,6 +268,7 @@ investigations, are added to the RCA for you from the findings above: don't repe
 
 Rules:
 - The root cause must be the **origin** of the defect, stated as repoId:path:line with the mechanism, and supported by the specialists' evidence. Do not introduce evidence nobody observed.
+- ${ROOT_CAUSE_SUMMARY_RULE}
 - If specialists disagree, resolve it with the evidence: put the hypothesis you rejected and why in "ruledOut".
 - If the evidence does not establish a root cause, say so: choose the best-supported candidate, set confidence to "low", and list what is missing in "evidenceGaps".
 - "fix.status" is "proposed" (no edits were made in this run); describe each repository's change in words with the verification steps (no diffs: a fix reads them from git).

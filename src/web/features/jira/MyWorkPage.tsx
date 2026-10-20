@@ -2,7 +2,7 @@ import { type ReactElement, useState } from "react";
 import type { JiraTicketSummary } from "../../../shared/schemas/jira.js";
 import { ALL_PROJECTS, openRunFromTicket, projectFilter } from "../../app/ui-state.js";
 import { errorText } from "../../shared/api/http.js";
-import { useJiraMyWork, usePrepareJiraRun, useProjects, useSettings } from "../../shared/api/queries.js";
+import { useJiraMyWork, usePrepareJiraRun, useProjects, useTimeZone } from "../../shared/api/queries.js";
 import { dateTime, timeAgo } from "../../shared/lib/format.js";
 import { useStore } from "../../shared/lib/store.js";
 import { type Column, DataTable, Pagination, TableSkeleton } from "../../shared/ui/DataTable.js";
@@ -84,7 +84,7 @@ const columns = (
 export const MyWorkPage = (): ReactElement => {
   const filter = useStore(projectFilter);
   const projects = useProjects().data ?? [];
-  const timeZone = useSettings().data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = useTimeZone();
   const projectKey =
     filter === ALL_PROJECTS ? undefined : projects.find((p) => p.id === filter)?.jiraProjectKey;
   const { data, isPending, error } = useJiraMyWork(projectKey);

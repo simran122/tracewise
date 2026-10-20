@@ -8,9 +8,9 @@ import {
   useChooseSandbox,
   useDecideApproval,
   useSendMessage,
-  useSettings,
   useStopMessage,
   useStopRun,
+  useTimeZone,
 } from "../../shared/api/queries.js";
 import { useRunDrafts, useRunEvents } from "../../shared/api/run-stream.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
@@ -62,7 +62,7 @@ const LaneLabel = ({
 export const ConversationTab = ({ run }: { readonly run: RunDetail }): ReactElement => {
   const events = useRunEvents(run.id);
   const drafts = useRunDrafts(run.id);
-  const timeZone = useSettings().data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = useTimeZone();
   const send = useSendMessage(run.id);
   const stop = useStopRun();
   const stopAnswer = useStopMessage(run.id);

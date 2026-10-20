@@ -42,6 +42,15 @@ describe("MarkdownRcaRenderer (Visitor over RCA blocks)", () => {
     expect(tricky).toContain("````\nhas ``` inside\n````");
   });
 
+  it("leads with the one-sentence root cause, and leaves it out on older RCAs without one", () => {
+    expect(markdown).toMatch(/^# .+\n\n\*\*Root cause:\*\* The web client sends `quantity`/);
+    const old = sampleRca();
+    const rootCause = { location: old.rootCause.location, mechanism: old.rootCause.mechanism };
+    const legacy = new MarkdownRcaRenderer().render({ ...old, rootCause });
+    expect(legacy).not.toContain("**Root cause:**");
+    expect(legacy).toMatch(/^# .+\n\n## Summary/);
+  });
+
   it("says None for empty lists", () => {
     expect(markdown).toMatch(/## Evidence gaps\n\nNone\./);
   });

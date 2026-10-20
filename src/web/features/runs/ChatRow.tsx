@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { CONFIDENCE_TONE, RCA_VERDICT, SEVERITY_TONE } from "../../shared/lib/status.js";
+import { Pill } from "../../shared/ui/Pill.js";
 import { type ReactElement, useEffect, useState } from "react";
 import { agentMeta, userAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
@@ -218,6 +220,14 @@ const RcaRow = ({ item, ctx }: { readonly item: Item<"rca">; readonly ctx: RowCo
         <span className="grow">
           <span className="label">RCA ready</span>
           <b className="rca-card-title">{item.title}</b>
+          <span className="rca-card-pills">
+            <Pill tone={SEVERITY_TONE[item.severity]}>{item.severity.toUpperCase()}</Pill>
+            <Pill tone={CONFIDENCE_TONE[item.confidence]}>{item.confidence} confidence</Pill>
+            <Pill tone={RCA_VERDICT[item.verdict].tone}>
+              <Icon name={RCA_VERDICT[item.verdict].icon} size={13} />
+              {RCA_VERDICT[item.verdict].label}
+            </Pill>
+          </span>
         </span>
         <Link
           to="/runs/$runId"

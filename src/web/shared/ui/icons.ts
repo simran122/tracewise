@@ -64,6 +64,16 @@ import logOut from "lucide-static/icons/log-out.svg?url";
 import gitCommitHorizontal from "lucide-static/icons/git-commit-horizontal.svg?url";
 import keyboard from "lucide-static/icons/keyboard.svg?url";
 import smilePlus from "lucide-static/icons/smile-plus.svg?url";
+import crosshair from "lucide-static/icons/crosshair.svg?url";
+import scrollText from "lucide-static/icons/scroll-text.svg?url";
+import fileCode from "lucide-static/icons/file-code.svg?url";
+import globe from "lucide-static/icons/globe.svg?url";
+import ticket from "lucide-static/icons/ticket.svg?url";
+import circleDashed from "lucide-static/icons/circle-dashed.svg?url";
+import circleHelp from "lucide-static/icons/circle-help.svg?url";
+import shieldQuestion from "lucide-static/icons/shield-question.svg?url";
+import arrowRight from "lucide-static/icons/arrow-right.svg?url";
+import link from "lucide-static/icons/link.svg?url";
 
 export const ICONS = {
   compass: compass,
@@ -131,6 +141,16 @@ export const ICONS = {
   "git-commit-horizontal": gitCommitHorizontal,
   keyboard: keyboard,
   "smile-plus": smilePlus,
+  crosshair: crosshair,
+  "scroll-text": scrollText,
+  "file-code": fileCode,
+  globe: globe,
+  ticket: ticket,
+  "circle-dashed": circleDashed,
+  "circle-help": circleHelp,
+  "shield-question": shieldQuestion,
+  "arrow-right": arrowRight,
+  link: link,
 } as const satisfies Readonly<Record<string, string>>;
 
 export type IconName = keyof typeof ICONS;

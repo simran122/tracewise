@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CONFIDENCE_LEVELS, ENVIRONMENT_KINDS } from "../constants.js";
-import { codeLocationSchema } from "./rca.js";
+import { rcaRootCauseSchema } from "./rca.js";
 
 export const SEVERITIES = ["sev1", "sev2", "sev3", "sev4"] as const;
 export const FIX_STATUSES = ["proposed", "applied", "partial", "none"] as const;
@@ -15,7 +15,7 @@ export const pastFixSchema = z.strictObject({
   summary: z.string(),
   severity: z.enum(SEVERITIES),
   confidence: z.enum(CONFIDENCE_LEVELS),
-  rootCause: codeLocationSchema,
+  rootCause: rcaRootCauseSchema,
   fixStatus: z.enum(FIX_STATUSES),
   fixes: z.array(z.string()),
 });

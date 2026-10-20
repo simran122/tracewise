@@ -186,7 +186,7 @@ export class RunOrchestrator {
       evidenceWindow: {},
       initialEvidence: [],
       likelyCause: {
-        statement: solo.rootCause.mechanism.slice(0, 400),
+        statement: solo.rootCause.summary,
         location: solo.rootCause.location,
         confidence: solo.confidence,
       },

@@ -1,3 +1,4 @@
+import type { IconName } from "../ui/icons.js";
 import type { RunStatusDto } from "../../../shared/schemas/events.js";
 
 export type Tone = "neutral" | "run" | "warn" | "ok" | "err";
@@ -60,4 +61,22 @@ export const SEVERITY_TONE: Readonly<Record<"sev1" | "sev2" | "sev3" | "sev4", T
   sev2: "err",
   sev3: "warn",
   sev4: "neutral",
+};
+
+export const FIX_STATUS_TONE: Readonly<Record<"proposed" | "applied" | "partial" | "none", Tone>> = {
+  proposed: "neutral",
+  applied: "ok",
+  partial: "warn",
+  none: "neutral",
+};
+
+/** The independent check of an RCA's root cause; "unchecked" for RCAs it never ran on. */
+export type RcaVerdictState = "verified" | "refuted" | "unchecked";
+
+export const RCA_VERDICT: Readonly<
+  Record<RcaVerdictState, { readonly label: string; readonly tone: Tone; readonly icon: IconName }>
+> = {
+  verified: { label: "Verified", tone: "ok", icon: "shield-check" },
+  refuted: { label: "Unconfirmed", tone: "warn", icon: "shield-alert" },
+  unchecked: { label: "Not checked", tone: "neutral", icon: "shield-question" },
 };

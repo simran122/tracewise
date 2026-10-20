@@ -531,6 +531,13 @@
   }
 }
 
+.rca-card-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 .rca-card-title {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -647,73 +654,372 @@
 }
 
 // ---------- RCA document ----------
+// One column: the summary card first, then the sections in a fixed scan order.
 .rca-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
-  align-items: start;
-  gap: 24px;
+  display: flex;
+  flex-direction: column;
   min-height: 100%;
   padding: 22px var(--gutter) 36px;
 
-  // Its column's full height, beside "Who looked where" or not.
   > .empty {
-    grid-column: 1;
-    align-self: stretch;
+    flex: 1;
   }
-
-  @media (width <= 1100px) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.rca-side {
-  position: sticky;
-  top: 0;
 }
 
 .doc {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  max-width: 78ch;
+  max-width: 860px;
+}
 
-  p,
-  li {
-    color: var(--fg-soft);
+// Zero-specificity defaults (`:where`), so any class (.muted, .timeline, .root colours) overrides them.
+:where(.doc) p,
+:where(.doc) li {
+  max-width: 68ch;
+  color: var(--fg-soft);
+  overflow-wrap: anywhere;
+}
+
+// Inline code in RCA prose and evidence: monospace, muted, no tinted box (your rule).
+:where(.doc, .evidence-card) :not(pre) > code {
+  padding: 0;
+  background: none;
+  color: var(--muted);
+}
+
+:where(.doc) ol,
+:where(.doc) ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.doc {
+  .list {
+    gap: 0;
+    padding: 0;
   }
 
-  ol,
-  ul {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    margin: 0;
-    padding-left: 20px;
+  .list-item {
+    align-items: flex-start;
+    max-width: none;
+
+    p {
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+    }
   }
 }
 
 .doc-title {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.rca-summary {
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.doc .clamp-2,
+.doc .clamp-4 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+}
+
+.doc .clamp-2 {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.doc .clamp-4 {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+// Text-aligned: the label lines up with the paragraph above it, the hover tint still shows.
+.show-more {
+  align-self: flex-start;
+  margin: -4px 0 0 -10px;
+}
+
+// Sentence-case meta label inside a section (Contributing, Verify by) and the strip.
+.doc-label {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+// The one-line answer, built like the chat's finding card: icon, label, statement, then where it is.
+// The answer, marked by an accent rule in the err colour rather than a fill (your rule: fills only for cards).
+.rca-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--err);
+
+  > .icon {
+    margin-top: 2px;
+    color: var(--err);
+  }
+}
+
+.rca-verdict-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+// The first read of the page: one step above body text.
+.doc .rca-verdict-statement {
+  color: var(--fg);
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.rca-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  color: var(--muted);
+  font-size: 13px;
+
+  > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  b {
+    color: var(--fg-soft);
+    font-weight: 500;
+  }
+}
+
+.rca-repos {
+  flex-wrap: wrap;
 }
 
 .doc-section {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding-top: 28px;
+}
+
+.doc-section-head {
+  display: flex;
+  align-items: center;
   gap: 8px;
+
+  > .icon {
+    color: var(--muted);
+  }
+
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+  }
 }
 
-.root-cause {
-  align-self: flex-start;
-  padding: 4px 8px;
+.section-note {
+  font-size: 13px;
+}
+
+.section-link {
+  margin-left: auto;
+}
+
+.doc-section .doc-label {
+  margin-top: 4px;
+}
+
+// Timeline on one clock: time column, a neutral rail with hollow dots, the event.
+.doc .timeline {
+  display: grid;
+  grid-template-columns: auto 14px minmax(0, 1fr);
+  column-gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doc .timeline-day {
+  grid-column: 1 / -1;
+  margin: 2px 0 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.doc .timeline-row {
+  display: contents;
+}
+
+.timeline-time {
+  padding: 6px 0;
+  color: var(--fg-soft);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.timeline-gap {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.timeline-rail {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 6px;
+    width: 2px;
+    background: var(--hairline);
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: 12px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--muted);
+    border-radius: 50%;
+    background: var(--window);
+  }
+}
+
+.timeline-event {
+  max-width: 68ch;
+  padding: 6px 0 10px;
+  color: var(--fg-soft);
+}
+
+.fix-change {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+
+  &:first-of-type {
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+
+.doc .check-list {
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .icon {
+    margin-top: 3px;
+    color: var(--muted);
+  }
+}
+
+.verdict-note {
+  font-size: 13.5px;
+}
+
+.ruled-out b {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+// Ruled out, evidence gaps, related: section headings that collapse. The row is the button; its padding is pulled
+// back with a negative margin so the icon and title line up with every other section heading.
+.folded-group {
+  gap: 0;
+}
+
+.folded + .folded {
+  border-top: 1px solid var(--hairline);
+}
+
+.folded-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--err) 10%, transparent);
-  color: var(--err);
+  background: none;
+  color: var(--fg);
+  text-align: left;
+
+  > .icon {
+    color: var(--muted);
+  }
+
+  &:hover {
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+  }
+
+  // The app's focus ring, drawn inside the row so it matches the row's box and corners.
+  &:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
-.timeline {
-  border-left: 2px solid var(--hairline);
+.folded-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.folded-chevron {
+  margin-left: auto;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+
+  [aria-expanded="true"] > & {
+    transform: rotate(180deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+// Text starts at the title's left edge (icon 16px + gap 8px); list markers sit in the gutter before it.
+.folded-body {
+  padding: 4px 0 14px 6px;
+
+  > ul {
+    padding-left: 18px;
+  }
 }
 
 // ---------- evidence & changes ----------
@@ -741,8 +1047,48 @@
   padding: 16px var(--gutter);
 }
 
+// Same frame as a Panel (radius, padding), so the RCA's cards line up with its summary card.
 .evidence-card {
+  gap: 8px;
   width: 100%;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+
+  // Excerpts wrap (log lines are long) so nothing scrolls under the copy button; tall ones scroll inside.
+  .code {
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+.evidence-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  .evidence-kind {
+    color: var(--muted);
+  }
+}
+
+.evidence-kind-label {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.evidence-time {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.evidence-source {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .changes {
@@ -880,18 +1226,6 @@
 
   @media (width <= 720px) {
     justify-content: flex-start;
-  }
-}
-
-.rca-side .list-item {
-  align-items: flex-start;
-
-  p {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
   }
 }
 
@@ -1474,6 +1808,8 @@ kbd {
 .doc-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   margin-left: auto;
 }

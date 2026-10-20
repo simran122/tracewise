@@ -12,7 +12,7 @@ import {
 import type { MemorySearch } from "../../app/routes.js";
 import { ALL_PROJECTS, projectFilter } from "../../app/ui-state.js";
 import { useMemory } from "../../shared/api/memory.js";
-import { useProjects, useSettings } from "../../shared/api/queries.js";
+import { useProjects, useTimeZone } from "../../shared/api/queries.js";
 import { dateTime, timeAgo } from "../../shared/lib/format.js";
 import { SEVERITY_TONE, type Tone } from "../../shared/lib/status.js";
 import { useStore } from "../../shared/lib/store.js";
@@ -130,7 +130,7 @@ export const MemoryPage = (): ReactElement => {
   const filter = useStore(projectFilter);
   const projectId = filter === ALL_PROJECTS ? null : filter;
   const projects = new Map((useProjects().data ?? []).map((p) => [p.id, p.name]));
-  const timeZone = useSettings().data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = useTimeZone();
   const q = useDeferredValue(search.q.trim());
   const { data, isPending, isPlaceholderData } = useMemory({
     ...(projectId ? { projectId } : {}),

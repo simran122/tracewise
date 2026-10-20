@@ -1,35 +1,20 @@
 import { type ReactElement, useState } from "react";
 import type { RunDetail } from "../../../shared/schemas/api.js";
 import { type EvidenceKind, evidenceKindSchema } from "../../../shared/schemas/rca.js";
-import { agentMeta } from "../../shared/lib/agents.js";
-import { AgentIcon } from "../../shared/ui/AgentIcon.js";
-import { CodeBlock } from "../../shared/ui/CodeBlock.js";
+import { useTimeZone } from "../../shared/api/queries.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { EmptyState } from "../../shared/ui/Panel.js";
-import { Pill } from "../../shared/ui/Pill.js";
 import { Select, type SelectOption } from "../../shared/ui/Select.js";
 import { VirtualList } from "../../shared/ui/VirtualList.js";
-import { type EvidenceRow, collectEvidence } from "./evidence.js";
+import { collectEvidence } from "./evidence.js";
+import { EvidenceCard, useEvidenceOrigins } from "./EvidenceCard.js";
 
 type KindFilter = EvidenceKind | "all";
 
-const EvidenceCard = ({ row }: { readonly row: EvidenceRow }): ReactElement => (
-  <article className="card evidence-card">
-    <header className="row">
-      <Pill>{row.item.kind}</Pill>
-      <span className="mono ellipsis grow">{row.item.reference}</span>
-      <AgentIcon agent={agentMeta(row.agent)} size={16} labelled />
-      <span className="muted">{row.origin}</span>
-    </header>
-    <p className="muted">{row.item.source}</p>
-    {row.item.excerpt ? (
-      <CodeBlock code={row.item.excerpt} label={`Excerpt from ${row.item.reference}`} />
-    ) : null}
-  </article>
-);
-
 export const EvidenceTab = ({ run }: { readonly run: RunDetail }): ReactElement => {
   const [kind, setKind] = useState<KindFilter>("all");
+  const timeZone = useTimeZone();
+  const origins = useEvidenceOrigins(run.projectId);
   const rows = collectEvidence(run);
   const counts = new Map<EvidenceKind, number>();
   for (const row of rows) counts.set(row.item.kind, (counts.get(row.item.kind) ?? 0) + 1);
@@ -65,7 +50,7 @@ export const EvidenceTab = ({ run }: { readonly run: RunDetail }): ReactElement 
         estimateSize={160}
         gap={12}
         className="evidence-list"
-        renderItem={(row) => <EvidenceCard row={row} />}
+        renderItem={(row) => <EvidenceCard row={row} origins={origins} timeZone={timeZone} />}
       />
     </div>
   );
