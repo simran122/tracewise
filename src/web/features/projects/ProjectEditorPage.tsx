@@ -708,6 +708,7 @@ export const ProjectEditorPage = (): ReactElement => {
         title="Discard unsaved changes?"
         description="Your edits to this project aren't saved."
         width="sm"
+        fitContent
         footer={
           <>
             <Button variant="quiet" onClick={() => leaving.reset?.()}>
@@ -718,9 +719,7 @@ export const ProjectEditorPage = (): ReactElement => {
             </Button>
           </>
         }
-      >
-        <p className="muted">Save first to keep them.</p>
-      </Dialog>
+      />
     </>
   );
 };

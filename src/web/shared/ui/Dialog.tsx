@@ -8,11 +8,12 @@ export interface DialogProps {
   readonly onClose: () => void;
   readonly title: string;
   readonly description?: ReactNode;
-  readonly children: ReactNode;
+  /** Omit for a confirmation whose title and description say it all: no empty body above the footer. */
+  readonly children?: ReactNode;
   readonly footer?: ReactNode;
   /** sm: one or two fields · md: a form · lg: long content (each a fixed height). */
   readonly width?: "sm" | "md" | "lg";
-  /** Height follows the content (capped to the viewport) instead of the size's fixed height: for a short form. */
+  /** Height follows the content (capped to the viewport) instead of the size's fixed height: for a short form or a confirmation. */
   readonly fitContent?: boolean;
 }
 
@@ -73,7 +74,7 @@ export const Dialog = ({
             </div>
             <Button variant="ghost" icon="x" aria-label="Close" onClick={onClose} />
           </header>
-          <div className="dialog-content">{children}</div>
+          {children ? <div className="dialog-content">{children}</div> : null}
           {footer ? <footer className="dialog-foot">{footer}</footer> : null}
         </div>
       ) : null}

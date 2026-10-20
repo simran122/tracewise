@@ -657,7 +657,7 @@ a.list-item:hover {
   height: min(600px, calc(100dvh - 48px));
 }
 
-// Height follows the content (a short form), capped to the viewport — no empty space below.
+// Height follows the content (a short form or a confirmation), capped to the viewport — no empty space below.
 .dialog-fit {
   height: fit-content;
   max-height: calc(100dvh - 48px);
@@ -693,6 +693,11 @@ a.list-item:hover {
   p {
     margin-top: 3px;
     font-size: 13px;
+  }
+
+  // A confirmation without a body: the header ends with the body's bottom padding before the footer.
+  &:has(+ .dialog-foot) {
+    padding-bottom: 18px;
   }
 }
 

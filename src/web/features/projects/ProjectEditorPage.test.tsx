@@ -113,6 +113,10 @@ describe("ProjectEditorPage", () => {
 
     void leave();
     const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    // A short confirmation: its height follows the title and line, with no empty body above the buttons.
+    expect(dialog).toHaveClass("dialog-fit");
+    expect(dialog).toHaveAccessibleDescription("Your edits to this project aren't saved.");
+    expect(dialog.querySelector(".dialog-content")).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
     expect(screen.getByLabelText("URL")).toHaveValue("http://localhost:5173");
 
