@@ -8,8 +8,6 @@ export type BrowserInteraction = "allow" | "approve" | "deny";
 export interface EnvironmentProfile {
   readonly kind: EnvironmentKind;
   readonly access: EnvironmentAccess;
-  /** Machine remediation (restart, free disk, …) — never in production (PLAN §10d). */
-  readonly allowsMachineFixes: boolean;
   /** Clicking, typing, form filling, and running JS in the browser. */
   readonly browserInteraction: BrowserInteraction;
   /** Origins the browser may navigate to: the project's app URLs for this environment. */
@@ -40,7 +38,6 @@ class LocalEnvironmentFactory implements EnvironmentFactory {
     return {
       kind: "local",
       access: project.environment("local").access,
-      allowsMachineFixes: true,
       browserInteraction: "allow",
       allowedOrigins: appOrigins(project, "local"),
       internalHosts: appHosts(project),
@@ -48,7 +45,7 @@ class LocalEnvironmentFactory implements EnvironmentFactory {
   }
 }
 
-/** Dev and staging: shared servers, not your Mac. Browser interaction and machine fixes need your approval. */
+/** Dev and staging: shared servers, not your Mac. Browser interaction needs your approval. */
 class SharedServerEnvironmentFactory implements EnvironmentFactory {
   constructor(private readonly kind: "dev" | "staging") {}
 
@@ -56,7 +53,6 @@ class SharedServerEnvironmentFactory implements EnvironmentFactory {
     return {
       kind: this.kind,
       access: project.environment(this.kind).access,
-      allowsMachineFixes: true,
       browserInteraction: "approve",
       allowedOrigins: appOrigins(project, this.kind),
       internalHosts: appHosts(project),
@@ -70,7 +66,6 @@ class ProductionEnvironmentFactory implements EnvironmentFactory {
     return {
       kind: "production",
       access: "readOnly",
-      allowsMachineFixes: false,
       browserInteraction: "deny",
       allowedOrigins: appOrigins(project, "production"),
       internalHosts: appHosts(project),

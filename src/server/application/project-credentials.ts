@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ENVIRONMENT_KINDS } from "../../shared/constants.js";
+import { ENVIRONMENT_KINDS, type EnvironmentKind } from "../../shared/constants.js";
 import {
   type AddCredential,
   type ProjectCredentialDto,
@@ -53,6 +53,11 @@ export class ProjectCredentialService {
       .map(toDto);
   }
 
+  /** One environment's credentials (what a run in it may use). */
+  forEnvironment(projectId: string, environment: EnvironmentKind): ProjectCredentialDto[] {
+    return this.list(projectId).filter((credential) => credential.environment === environment);
+  }
+
   async add(projectId: string, request: AddCredential): Promise<ProjectCredentialDto> {
     const taken = new Set(this.list(projectId).map((credential) => credential.id));
     const id = uniqueSlug(`${request.environment}-${request.label}`, taken);
@@ -89,9 +94,16 @@ export class ProjectCredentialService {
     this.db.run("DELETE FROM project_credentials WHERE project_id = :projectId", { projectId });
   }
 
-  /** Server-side only, for the tool that uses a credential. Null when it or its secret is gone. */
-  async secretFor(id: string): Promise<CredentialSecret | null> {
-    const row = this.db.get("SELECT * FROM project_credentials WHERE id = :id", credentialRow, { id });
+  /**
+   * Server-side only, for the tool that uses a credential: only this project's and environment's. Null when it or its
+   * secret is gone.
+   */
+  async secretFor(projectId: string, environment: EnvironmentKind, id: string): Promise<CredentialSecret | null> {
+    const row = this.db.get(
+      "SELECT * FROM project_credentials WHERE id = :id AND project_id = :projectId AND environment = :environment",
+      credentialRow,
+      { id, projectId, environment },
+    );
     if (!row) return null;
     const secret = await this.secrets.get(account(id));
     if (secret === null) return null;

@@ -166,8 +166,8 @@ export class ConfirmationHandler extends PermissionHandler {
 }
 
 /**
- * 4. Fix actions change a machine: never in production. Everywhere else each one asks, showing the exact command
- * and how to undo it (Auto mode approves it without asking).
+ * 4. Approved actions (fix actions, app calls with a credential): refused where their policy says (production).
+ * Everywhere else each one asks, showing the exact command or request (Auto mode approves it without asking).
  */
 export class FixActionHandler extends PermissionHandler {
   constructor(private readonly fixes: FixActionCatalog) {
@@ -176,11 +176,8 @@ export class FixActionHandler extends PermissionHandler {
 
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (!this.fixes.isFixAction(request.toolName)) return null;
-    if (!request.environment.allowsMachineFixes) {
-      return deny(
-        `Blocked: ${request.environment.kind} is read-only. Put this fix in the RCA for the user to apply.`,
-      );
-    }
+    const refusal = this.fixes.refusal(request.toolName, request.environment.kind);
+    if (refusal) return deny(`Blocked: ${refusal}`);
     try {
       return ask(previewText(this.fixes.preview(request.toolName, request.input)));
     } catch (error: unknown) {

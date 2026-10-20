@@ -1,3 +1,4 @@
+import type { EnvironmentKind } from "../../shared/constants.js";
 import type { Clock } from "../core/system.js";
 
 /**
@@ -20,9 +21,48 @@ export interface FixPreview {
 export const previewText = (preview: FixPreview): string =>
   `${preview.action}: ${preview.command}. Undo: ${preview.undo}`;
 
+/**
+ * Approved actions: data tools that run only against the user's yes to the exact call (Manual asks, Auto approves on
+ * the record). A fix action changes a machine; an app call uses one of the project's app credentials.
+ */
+export type ApprovedActionKind = "machineFix" | "appCredential";
+
+interface ApprovedActionPolicy {
+  /** Environments where this kind never runs, and what the agent is told there. */
+  readonly refusedIn: Partial<Readonly<Record<EnvironmentKind, string>>>;
+  /** The audit log command prefix (`fix:server_fix`). */
+  readonly audit: string;
+  /** A fix's short output is kept in the audit log; an app's response body (its data) is not. */
+  readonly auditsResult: boolean;
+}
+
+/** The one policy point for approved actions: the permission chain and the data tool service both read it. */
+const APPROVED_ACTION_POLICIES: Readonly<Record<ApprovedActionKind, ApprovedActionPolicy>> = {
+  machineFix: {
+    refusedIn: { production: "Production is read-only: put this fix in the RCA for the user to apply." },
+    audit: "fix",
+    auditsResult: true,
+  },
+  appCredential: {
+    refusedIn: { production: "App credentials aren't used in production." },
+    audit: "credential",
+    auditsResult: false,
+  },
+};
+
+export const approvedActionPolicy = (kind: ApprovedActionKind): ApprovedActionPolicy =>
+  APPROVED_ACTION_POLICIES[kind];
+
+/** Why this kind of action never runs in this environment, or null when it may (after approval). */
+export const actionRefusal = (kind: ApprovedActionKind, environment: EnvironmentKind): string | null =>
+  APPROVED_ACTION_POLICIES[kind].refusedIn[environment] ?? null;
+
 /** The permission chain's view of the fix tools and confirmations (implemented by the data tool service). */
 export interface FixActionCatalog {
+  /** Any approved action: a fix action or an app call with a credential. */
   isFixAction(toolName: string): boolean;
+  /** Why this approved action never runs in this environment, or null (see {@link actionRefusal}). */
+  refusal(toolName: string, environment: EnvironmentKind): string | null;
   /** Throws when the arguments don't make a valid action. */
   preview(toolName: string, input: Readonly<Record<string, unknown>>): FixPreview;
   /** Changes to Tracewise's own settings that you confirm every time, in every environment and mode. */

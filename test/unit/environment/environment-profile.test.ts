@@ -17,14 +17,14 @@ describe("environment profiles", () => {
   it("gives each environment its own consistent safety family, dev like staging", () => {
     const summary = (kind: (typeof ENVIRONMENT_KINDS)[number]) => {
       const p = environmentProfile(everywhere, kind);
-      return [p.kind, p.access, p.browserInteraction, p.allowsMachineFixes, p.allowedOrigins];
+      return [p.kind, p.access, p.browserInteraction, p.allowedOrigins];
     };
     expect(ENVIRONMENT_KINDS.map(summary)).toEqual([
-      ["local", "readWrite", "allow", true, ["https://local.shop.example.com"]],
-      ["dev", "readWrite", "approve", true, ["https://dev.shop.example.com"]],
-      ["staging", "readWrite", "approve", true, ["https://staging.shop.example.com"]],
+      ["local", "readWrite", "allow", ["https://local.shop.example.com"]],
+      ["dev", "readWrite", "approve", ["https://dev.shop.example.com"]],
+      ["staging", "readWrite", "approve", ["https://staging.shop.example.com"]],
       // Production is read-only whatever the project says.
-      ["production", "readOnly", "deny", false, ["https://production.shop.example.com"]],
+      ["production", "readOnly", "deny", ["https://production.shop.example.com"]],
     ]);
   });
 });

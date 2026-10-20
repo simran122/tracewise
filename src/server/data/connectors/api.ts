@@ -24,6 +24,9 @@ type QueryValue = string | number | boolean;
 export interface ApiRequest {
   readonly url: URL;
   readonly headers: Readonly<Record<string, string>>;
+  /** GET when absent. */
+  readonly method?: string;
+  readonly body?: string;
 }
 
 /**
@@ -89,14 +92,16 @@ interface ApiSession {
 
 const send = (request: ApiRequest): Promise<Response> =>
   fetch(request.url, {
-    method: "GET",
+    method: request.method ?? "GET",
     headers: request.headers,
+    ...(request.body === undefined ? {} : { body: request.body }),
     // A redirect could carry a query key to another host.
     redirect: "manual",
     signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
   });
 
-export const getOnce = async (request: ApiRequest): Promise<ApiAnswer> => {
+/** One request, read whole: redirects and answers that announce more than 5 MB are refused, with nothing read. */
+const receive = async (request: ApiRequest): Promise<{ readonly response: Response; readonly text: string }> => {
   const response = await send(request);
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
@@ -106,7 +111,18 @@ export const getOnce = async (request: ApiRequest): Promise<ApiAnswer> => {
     await response.body?.cancel();
     throw new Error("The answer is over 5 MB: ask for fewer fields or a smaller page.");
   }
-  const text = await response.text();
+  return { response, text: await response.text() };
+};
+
+/** Any status is an answer (a 4xx or 5xx is evidence when debugging an app). */
+export const sendOnce = async (request: ApiRequest): Promise<ApiAnswer> => {
+  const { response, text } = await receive(request);
+  return { status: response.status, body: parseBody(text) };
+};
+
+/** A failed status throws, with the start of the API's answer. */
+export const getOnce = async (request: ApiRequest): Promise<ApiAnswer> => {
+  const { response, text } = await receive(request);
   if (!response.ok)
     throw new Error(`The API answered HTTP ${response.status}: ${text.slice(0, ERROR_CHARS)}`);
   return { status: response.status, body: parseBody(text) };

@@ -38,3 +38,11 @@ export class Redactor {
     return out;
   }
 }
+
+const REDACTED = "[REDACTED]";
+
+/** Scrubs one token wherever it comes back: raw, URL-encoded or form-encoded (an API echoing a request). */
+export const tokenScrubber = (token: string): ((text: string) => string) => {
+  const forms = [...new Set([token, encodeURIComponent(token), new URLSearchParams({ t: token }).toString().slice(2)])];
+  return (text) => forms.reduce((out, form) => out.replaceAll(form, REDACTED), text);
+};

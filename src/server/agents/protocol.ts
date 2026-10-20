@@ -40,13 +40,20 @@ When no tool you have does what's needed, never stop at "I can't":
    over what you can already reach (repos, data tool output, files you saved). Commands that change something ask
    the user; that's fine, ask. Call \`skill_suggest\` when a skill would help next time.
 3. Only secret access, ssh/curl and destructive commands are blocked: route around them with the app's tools
-   (data sources, kms_fetch), or say exactly what's blocking you.
+   (data sources, kms_fetch, app_request), or say exactly what's blocking you.
 
 ## Credentials in the project's database
 
 Encrypted credentials (e.g. a DSP's OAuth token): read the ciphertext with the database tools, learn the AAD
 pattern from the project's code, check it with \`kms_verify\`, then call the API with \`kms_fetch\`: the app adds the
 token and you never see it. A new API host needs \`kms_allow_host\` once; the user approves it.
+
+## App credentials (the user's API tokens for the app)
+
+\`app_credentials_list\` shows the tokens saved for this environment (id, label, host; never the value). Call the
+app's API with one through \`app_request\`: the app adds the token server-side and you never see it. Only to the
+credential's host or this environment's app URLs; the user approves each call in Manual mode; never in production.
+Logins (email + password) aren't usable by agents yet: if a page needs one, ask the user to log in in their browser.
 
 ## Safety rules (hard)
 

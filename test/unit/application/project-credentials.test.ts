@@ -25,7 +25,7 @@ describe("ProjectCredentialService", () => {
     expect(listed[0]).toMatchObject({ environment: "staging", label: "Payments API", kind: "apiToken" });
     expect(JSON.stringify(listed)).not.toContain("sk-secret");
 
-    expect(await service.secretFor(added.id)).toEqual({ kind: "apiToken", secret: "sk-secret" });
+    expect(await service.secretFor("shop", "staging", added.id)).toEqual({ kind: "apiToken", secret: "sk-secret" });
   });
 
   it("stores a login with its username, keeping the password only in the secret store", async () => {
@@ -40,7 +40,7 @@ describe("ProjectCredentialService", () => {
 
     expect(service.list("shop")[0]).toMatchObject({ kind: "login", username: "admin@shop.test" });
     expect(JSON.stringify(service.list("shop"))).not.toContain("hunter2");
-    expect(await service.secretFor(added.id)).toEqual({
+    expect(await service.secretFor("shop", "staging", added.id)).toEqual({
       kind: "login",
       username: "admin@shop.test",
       secret: "hunter2",
@@ -56,10 +56,16 @@ describe("ProjectCredentialService", () => {
       token: "tok",
     });
     expect(service.list("other")).toHaveLength(0);
+    expect(service.forEnvironment("shop", "local").map((c) => c.id)).toEqual([added.id]);
+    expect(service.forEnvironment("shop", "staging")).toEqual([]);
+    // Another project or environment never gets its secret.
+    expect(await service.secretFor("other", "local", added.id)).toBeNull();
+    expect(await service.secretFor("shop", "staging", added.id)).toBeNull();
+    expect(await service.secretFor("shop", "local", added.id)).toMatchObject({ secret: "tok" });
 
     await service.remove("shop", added.id);
     expect(service.list("shop")).toHaveLength(0);
-    expect(await service.secretFor(added.id)).toBeNull();
+    expect(await service.secretFor("shop", "local", added.id)).toBeNull();
     expect(await secrets.get(`project-credentials/${added.id}/secret`)).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import type { DataSourceStore } from "../persistence/data-source-store.js";
 import type { Database } from "../persistence/database.js";
 import { apiRequest, getOnce } from "./connectors/api.js";
 import type { DataTool } from "./data-tools.js";
+import { tokenScrubber } from "./redactor.js";
 
 const GCM_IV_LENGTH = 12;
 const GCM_TAG_LENGTH = 16;
@@ -180,14 +181,6 @@ export const kmsAllowHostTool = (kms: KmsService): DataTool => ({
   },
 });
 
-const REDACTED = "[REDACTED]";
-
-/** The token as it may come back: raw, URL-encoded, form-encoded. */
-const scrubber = (token: string): ((text: string) => string) => {
-  const forms = [...new Set([token, encodeURIComponent(token), new URLSearchParams({ t: token }).toString().slice(2)])];
-  return (text) => forms.reduce((out, form) => out.replaceAll(form, REDACTED), text);
-};
-
 export const kmsFetchTool = (kms: KmsService): DataTool => ({
   name: "kms_fetch",
   description:
@@ -224,7 +217,7 @@ export const kmsFetchTool = (kms: KmsService): DataTool => ({
       );
     }
     const token = await kms.decrypt(context.projectId, context.environment, args);
-    const scrub = scrubber(token);
+    const scrub = tokenScrubber(token);
     const endpoint: ApiEndpoint = {
       label: target.host,
       baseUrl: target.origin,

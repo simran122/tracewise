@@ -12,7 +12,15 @@ import type { DataSourceService } from "./data-source-service.js";
 import { Redactor } from "./redactor.js";
 import type { StoredDataSource } from "../persistence/data-source-store.js";
 import type { AuditEntry } from "../persistence/stores.js";
-import { type FixActionCatalog, type FixApprovals, type FixPreview, previewText } from "./fix-actions.js";
+import {
+  type ApprovedActionKind,
+  type FixActionCatalog,
+  type FixApprovals,
+  type FixPreview,
+  actionRefusal,
+  approvedActionPolicy,
+  previewText,
+} from "./fix-actions.js";
 
 /** The run a data tool call belongs to (from the session token). */
 export interface DataToolScope {
@@ -36,8 +44,13 @@ export interface DataTool {
   readonly name: string;
   readonly description: string;
   readonly input: z.ZodType;
-  /** Only fix actions have one: what the user approves (gets parsed arguments; throws when they make no action). */
+  /**
+   * Only approved actions (fix actions, app calls) have one: what the user approves (gets parsed arguments; throws
+   * when they make no action).
+   */
   readonly preview?: (args: unknown) => FixPreview;
+  /** Approved actions only: which policy applies (where it's refused, what's audited). A fix action when absent. */
+  readonly action?: ApprovedActionKind;
   /**
    * Only confirmations have one: they change Tracewise's own settings (e.g. where an API key may be sent), so they
    * ask you every time, in every environment and mode. The question you answer (gets parsed arguments).
@@ -121,8 +134,9 @@ const MAX_AUDIT_CHARS = 4000;
 
 /**
  * Registry + executor for data tools. Every call is scoped to the session's run, validated with the tool's zod
- * schema, size-capped, and scrubbed by the Redactor before it leaves the server. Fix actions additionally need
- * the user's approval of exactly that call, never run in production, and are written to the audit log.
+ * schema, size-capped, and scrubbed by the Redactor before it leaves the server. Approved actions (fix actions, app
+ * calls) additionally need the user's approval of exactly that call, never run where their policy refuses them
+ * (production), and are written to the audit log.
  */
 export class DataToolService implements FixActionCatalog {
   private readonly tools: ReadonlyMap<string, DataTool>;
@@ -178,6 +192,11 @@ export class DataToolService implements FixActionCatalog {
     return tool.preview(parsed.data);
   }
 
+  refusal(toolName: string, environment: EnvironmentKind): string | null {
+    const tool = this.fixTool(toolName);
+    return tool ? actionRefusal(tool.action ?? "machineFix", environment) : null;
+  }
+
   private fixTool(toolName: string): DataTool | null {
     const tool = this.byQualifiedName(toolName);
     return tool?.preview ? tool : null;
@@ -204,28 +223,26 @@ export class DataToolService implements FixActionCatalog {
     }
     if (!tool.preview) return this.run(tool, parsed.data, scope);
 
-    if (scope.environment === "production") {
-      return {
-        text: "Production is read-only: put this fix in the RCA for the user to apply.",
-        isError: true,
-      };
-    }
+    const kind = tool.action ?? "machineFix";
+    const policy = approvedActionPolicy(kind);
+    const refusal = actionRefusal(kind, scope.environment);
+    if (refusal) return { text: refusal, isError: true };
     const approval = this.fixes.take(scope.runId, dataToolName(name), args ?? {});
     if (!approval) {
       return {
-        text: "This fix action wasn't approved. Each one runs only after the user approves it.",
+        text: "This action wasn't approved. Each one runs only after the user approves it.",
         isError: true,
       };
     }
     const result = await this.run(tool, parsed.data, scope);
     this.audit.record({
       actor: approval.via,
-      command: `fix:${name}`,
+      command: `${policy.audit}:${name}`,
       payload: {
         runId: scope.runId,
         approvalId: approval.approvalId,
         approved: previewText(tool.preview(parsed.data)),
-        result: result.text.slice(0, MAX_AUDIT_CHARS),
+        ...(policy.auditsResult ? { result: result.text.slice(0, MAX_AUDIT_CHARS) } : {}),
       },
       outcome: result.isError ? "error" : "ok",
     });

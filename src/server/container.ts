@@ -11,6 +11,7 @@ import { MacUrlOpener, type UrlOpener } from "./core/url-opener.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { KmsService, kmsAllowHostTool, kmsFetchTool, kmsVerifyTool } from "./data/kms.js";
+import { appCredentialsListTool, appRequestTool } from "./data/app-credentials.js";
 import {
   DataToolService,
   dataSourcesListTool,
@@ -537,6 +538,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       kmsVerifyTool(kms),
       kmsAllowHostTool(kms),
       kmsFetchTool(kms),
+      appCredentialsListTool(projectCredentials),
+      appRequestTool(projectCredentials, projects),
       memorySearchTool(memory),
       skillSuggestTool(skills),
       ...connectorTools(postgresConnector, connections),

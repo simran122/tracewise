@@ -206,19 +206,19 @@ describe("fix actions: approval walls", () => {
       permissionRequest(
         RESTART,
         { target: "shop-api" },
-        { environment: { kind: "production", allowsMachineFixes: false } },
+        { environment: { kind: "production" } },
       ),
     );
     expect(production).toEqual({
       kind: "deny",
-      message: "Blocked: production is read-only. Put this fix in the RCA for the user to apply.",
+      message: "Blocked: Production is read-only: put this fix in the RCA for the user to apply.",
     });
     // Auto mode doesn't unlock production either: the chain denies before any question is asked.
     const auto = await gate.verdict(
       permissionRequest(
         RESTART,
         { target: "shop-api" },
-        { mode: "auto", environment: { kind: "production", allowsMachineFixes: false } },
+        { mode: "auto", environment: { kind: "production" } },
       ),
     );
     expect(auto.kind).toBe("deny");

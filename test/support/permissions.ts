@@ -9,7 +9,6 @@ export const HOME = homedir();
 export const profile = (overrides: Partial<EnvironmentProfile> = {}): EnvironmentProfile => ({
   kind: "local",
   access: "readWrite",
-  allowsMachineFixes: true,
   browserInteraction: "allow",
   allowedOrigins: ["http://localhost:5173"],
   internalHosts: ["api.shop.example", "staging.shop.example"],

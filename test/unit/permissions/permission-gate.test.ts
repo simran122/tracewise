@@ -13,6 +13,7 @@ import { MemoryApprovalStore } from "../../support/memory-approval-store.js";
 const NO_FIXES = {
   catalog: {
     isFixAction: () => false,
+    refusal: () => null,
     preview: () => {
       throw new Error("not a fix action");
     },

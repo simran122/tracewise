@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -45,6 +46,8 @@ const CANARY = {
   // Tracewise's own Atlassian login: OAuth tokens from the (fake) token endpoint, stored only in the Keychain.
   atlassianAccess: "CANARY-atlassian-access-c4d1",
   atlassianRefresh: "CANARY-atlassian-refresh-88b0",
+  // A per-environment app API token, used by app_request against a local app that echoes it back.
+  appToken: "CANARY-app-token-3d7e",
 } as const;
 
 /** A real key saved once in Settings → SSH keys, protected by a canary passphrase, used by a server source. */
@@ -108,18 +111,29 @@ const CALLS: readonly { readonly name: string; readonly args: Record<string, unk
 
 let server: ServerContainer | null = null;
 
+/** The user's app (local stand-in): answers every request with the Authorization header it got. */
+const echoApp = createServer((request, response) => {
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify({ authorization: request.headers.authorization ?? null }));
+});
+
 afterEach(async () => {
   await server?.runs.stopAll();
   await server?.http.close();
   server = null;
+  echoApp.close();
 });
 
 describe("secret leak test (G5b)", () => {
   it("finds none of the planted secrets in anything the run produced", async () => {
     const logs: string[] = [];
     const dataResults: string[] = [];
+    const appResults: string[] = [];
     const mcpConfigs: string[] = [];
     const home = mkdtempSync(join(tmpdir(), "dbg-leak-"));
+    await new Promise<void>((resolve) => echoApp.listen(0, "127.0.0.1", resolve));
+    const appHost = `127.0.0.1:${String((echoApp.address() as AddressInfo).port)}`;
+    const appCall = { credential: "local-shop-api", url: `http://${appHost}/api/me` };
 
     // Triage also calls the data tools and repeats their answers in its own words, like a model quoting a tool.
     async function* leakyBehaviour(session: FakeSession): AsyncGenerator<Record<string, unknown>> {
@@ -141,6 +155,18 @@ describe("secret leak test (G5b)", () => {
             message: { content: [{ type: "text", text: `The ${call.name} tool said: ${answer.text}` }] },
           };
         }
+        // The app token: asked for (approved below), injected server-side, echoed by the app, repeated by the agent.
+        yield toolUse("toolu_app", "mcp__dbg-data__app_request", appCall);
+        const decision = await session.ask("mcp__dbg-data__app_request", appCall);
+        expect(decision.behavior).toBe("allow");
+        const answer = await session.callData("app_request", appCall);
+        appResults.push(answer.text);
+        yield toolResult("toolu_app", answer.text, answer.isError);
+        yield {
+          type: "assistant",
+          session_id: session.sessionId,
+          message: { content: [{ type: "text", text: `The app said: ${answer.text}` }] },
+        };
       }
       yield* inner;
     }
@@ -223,6 +249,19 @@ describe("secret leak test (G5b)", () => {
       },
     });
     expect(keyBox.json<{ ready: boolean }>().ready).toBe(true);
+    const appToken = await s.http.inject({
+      method: "POST",
+      url: "/api/projects/sample-shop/credentials",
+      headers,
+      payload: {
+        environment: "local",
+        label: "Shop API",
+        kind: "apiToken",
+        token: CANARY.appToken,
+        host: appHost,
+      },
+    });
+    expect(appToken.json<{ id: string }>().id).toBe(appCall.credential);
     for (const source of SOURCES) {
       const created = await s.http.inject({ method: "POST", url: base, headers, payload: source.body });
       const { id } = created.json<{ id: string }>();
@@ -258,7 +297,8 @@ describe("secret leak test (G5b)", () => {
         },
       })
     ).json<RunSummary>();
-    for (let attempt = 0; attempt < 400; attempt++) {
+    // Two tool approvals: the app_request call, then triage's reproduction.
+    for (let attempt = 0, approved = 0; attempt < 400 && approved < 2; attempt++) {
       const [pending] = (
         await s.http.inject({ method: "GET", url: "/api/approvals?status=pending&kinds=tool", headers })
       ).json<ApprovalDto[]>();
@@ -269,7 +309,8 @@ describe("secret leak test (G5b)", () => {
           headers,
           payload: { approve: true },
         });
-        break;
+        approved++;
+        continue;
       }
       await new Promise((r) => setTimeout(r, 10));
     }
@@ -305,6 +346,10 @@ describe("secret leak test (G5b)", () => {
     ]);
     // The kubeconfig parsed and the call went out (refused as a "bad port"); the token never comes back.
     expect(dataResults.at(-1)).toBe("fetch failed: bad port");
+    // The token reached the app (it echoed it) and came back scrubbed.
+    expect(appResults).toEqual([
+      JSON.stringify({ status: 200, body: { authorization: "Bearer [REDACTED]" } }),
+    ]);
 
     // The live streams, read over a real connection like the dashboard does.
     await s.http.listen({ port: 0, host: "127.0.0.1" });
@@ -339,6 +384,7 @@ describe("secret leak test (G5b)", () => {
         "/api/approvals",
         "/api/projects",
         "/api/projects/sample-shop/data-sources",
+        "/api/projects/sample-shop/credentials",
         "/api/memory",
         "/api/settings",
         "/api/ssh-keys",
@@ -360,7 +406,7 @@ describe("secret leak test (G5b)", () => {
       "process env": launcher.launched.map((spec) => JSON.stringify(spec.env)),
       "process stdin (prompts)": launcher.launched.map((spec) => spec.stdin),
       "MCP config files": mcpConfigs,
-      "data tool results": dataResults,
+      "data tool results": [...dataResults, ...appResults],
       "Test connection results": tested,
       "SQLite (every table)": sqlite,
       "server logs": logs,
@@ -379,6 +425,8 @@ describe("secret leak test (G5b)", () => {
     // The scan really saw the run: its prompts, events and stored rows are there.
     expect(launcher.launched.length).toBeGreaterThan(3);
     expect(places["SQLite (every table)"]?.join("").includes("data_sources_list")).toBe(true);
+    // The app token's use was audited (without its value, per the scan above).
+    expect(places["SQLite (every table)"]?.join("")).toContain("credential:app_request");
     expect(places["run event stream (SSE)"]?.join("")).toContain("rcaReady");
     // …and the Atlassian login was live while it ran.
     expect(api.join("")).toContain('"connected":true');
