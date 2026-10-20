@@ -669,13 +669,11 @@
 .doc {
   display: flex;
   flex-direction: column;
-  max-width: 860px;
 }
 
 // Zero-specificity defaults (`:where`), so any class (.muted, .timeline, .root colours) overrides them.
 :where(.doc) p,
 :where(.doc) li {
-  max-width: 68ch;
   color: var(--fg-soft);
   overflow-wrap: anywhere;
 }
@@ -704,7 +702,6 @@
 
   .list-item {
     align-items: flex-start;
-    max-width: none;
 
     p {
       display: -webkit-box;
@@ -913,8 +910,9 @@
 }
 
 .timeline-event {
-  max-width: 68ch;
+  min-width: 0;
   padding: 6px 0 10px;
+  overflow-wrap: anywhere;
   color: var(--fg-soft);
 }
 
