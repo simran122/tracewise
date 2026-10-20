@@ -27,7 +27,13 @@ import { permissionRequest } from "../../support/permissions.js";
 const TOKEN = "app-token-5f1c9e";
 const APP_REQUEST = dataToolName("app_request");
 
-/** A local stand-in for the user's app: records each request and echoes its Authorization header back. */
+/** Personal data the stand-in app returns on `/people`. */
+const PEOPLE = { name: "Jane", email: "jane.doe@shop.test", phone: "+91 98765 43210" };
+
+/**
+ * A local stand-in for the user's app: records each request and echoes its Authorization header back (or returns
+ * personal data on `/people`).
+ */
 const received: { method: string; url: string; authorization: string | null; body: string }[] = [];
 let app: Server;
 let origin = "";
@@ -44,7 +50,13 @@ beforeAll(async () => {
       const authorization = request.headers.authorization ?? null;
       received.push({ method: request.method ?? "", url: request.url ?? "", authorization, body });
       response.writeHead(request.url === "/missing" ? 404 : 200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ youSent: authorization, path: request.url }));
+      response.end(
+        JSON.stringify(
+          request.url === "/people"
+            ? { ...PEOPLE, youSent: authorization }
+            : { youSent: authorization, path: request.url },
+        ),
+      );
     });
   });
   await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
@@ -107,17 +119,18 @@ const setup = async (host?: string, appUrl = "https://staging.shop.example") => 
   );
   const gate = new PermissionGate(broker, { catalog: tools, approvals });
   /** Asks the gate, then decides the approval it opened (if any) like the user would. */
-  const decide = async (request: ReturnType<typeof permissionRequest>) => {
+  const decide = async (request: ReturnType<typeof permissionRequest>, approve = true) => {
     const decision = gate.decide(request);
     await new Promise((resolve) => setTimeout(resolve, 0));
     const pending = store.list({ status: "pending" })[0];
-    if (pending) broker.decide(pending.id, true, "dashboard", null);
+    if (pending) broker.decide(pending.id, approve, "dashboard", null);
     return { decision: await decision, asked: pending ?? null };
   };
   return { tools, gate, decide, audit, id: token.id };
 };
 
 const scope = { runId: "run-1", projectId: "shop", environment: "staging" } as const;
+const production = { ...scope, environment: "production" } as const;
 
 describe("app_credentials_list", () => {
   it("lists this environment's credentials without any secret or username", async () => {
@@ -132,10 +145,15 @@ describe("app_credentials_list", () => {
       expect(listed.text).not.toContain(secret);
   });
 
-  it("isn't used in production", async () => {
+  it("lists production's credentials in production, without any secret", async () => {
     const { tools } = await setup();
-    const listed = await tools.call("app_credentials_list", {}, { ...scope, environment: "production" });
-    expect(listed.text).toBe("App credentials aren't used in production.");
+    const listed = await tools.call("app_credentials_list", {}, production);
+    expect(listed.isError).toBe(false);
+    expect(JSON.parse(listed.text)).toEqual([
+      { id: "production-prod", label: "Prod", kind: "apiToken", use: "app_request" },
+    ]);
+    for (const secret of [TOKEN, "hunter2-secret", "admin@shop.test", "prod-tok-91"])
+      expect(listed.text).not.toContain(secret);
   });
 });
 
@@ -172,6 +190,7 @@ describe("app_request", () => {
         payload: {
           runId: "run-1",
           approvalId: asked?.id,
+          environment: "staging",
           approved: expect.stringContaining(`"${id}": GET ${origin}`) as unknown,
         },
       },
@@ -209,19 +228,82 @@ describe("app_request", () => {
     expect(asked?.reason).toMatch(/DELETE .*Tracewise can't undo it\.$/);
   });
 
-  it("refuses production in the chain (any mode) and again on the server", async () => {
-    const { gate, tools, id } = await setup(origin);
-    const input = { credential: id, url: `${origin}/api/orders` };
-    for (const mode of ["manual", "auto"] as const) {
-      expect(
-        await gate.verdict(
-          permissionRequest(APP_REQUEST, input, { mode, environment: { kind: "production" } }),
-        ),
-      ).toEqual({ kind: "deny", message: "Blocked: App credentials aren't used in production." });
-    }
-    expect(await tools.call("app_request", input, { ...scope, environment: "production" })).toEqual({
-      text: "App credentials aren't used in production.",
-      isError: true,
+  describe("in production", () => {
+    const PROD_ID = "production-prod";
+    const prodRequest = (input: Record<string, unknown>, mode: "manual" | "auto") =>
+      permissionRequest(APP_REQUEST, input, { mode, environment: { kind: "production" } });
+
+    it("asks for every call in Manual and Auto, GET included, marked PRODUCTION", async () => {
+      // No host on the production token: the environment's app URL (the local stand-in) is where it may go.
+      const { decide } = await setup(undefined, origin);
+      const get = { credential: PROD_ID, url: `${origin}/api/orders` };
+      const post = { credential: PROD_ID, method: "POST", url: `${origin}/api/orders`, body: '{"a":1}' };
+      for (const [input, mode] of [
+        [get, "manual"],
+        [get, "auto"],
+        [post, "auto"],
+      ] as const) {
+        const { decision, asked } = await decide(prodRequest(input, mode));
+        expect(asked, `${input.url} ${mode}`).not.toBeNull();
+        expect(asked?.reason).toMatch(/^PRODUCTION · Call the app with the API token "production-prod": /);
+        expect(decision.behavior).toBe("allow");
+      }
+      const { asked } = await decide(prodRequest(post, "auto"));
+      expect(asked?.reason).toBe(
+        `PRODUCTION · Call the app with the API token "${PROD_ID}": POST ${origin}/api/orders with body {"a":1}. ` +
+          "Undo: A POST may change data in the app; Tracewise can't undo it.",
+      );
+    });
+
+    it("sends exactly one call per approval and nothing when denied, audited with the environment", async () => {
+      const { tools, decide, audit } = await setup(undefined, origin);
+      const input = { credential: PROD_ID, method: "DELETE", url: `${origin}/api/orders/1` };
+      received.length = 0;
+
+      const denied = await decide(prodRequest(input, "auto"), false);
+      expect(denied.decision.behavior).toBe("deny");
+      expect((await tools.call("app_request", input, production)).text).toMatch(/wasn't approved/);
+      expect(received).toEqual([]);
+
+      const approved = await decide(prodRequest(input, "auto"));
+      const answer = await tools.call("app_request", input, production);
+      expect(answer.isError).toBe(false);
+      expect((await tools.call("app_request", input, production)).text).toMatch(/wasn't approved/);
+      expect(received).toEqual([
+        { method: "DELETE", url: "/api/orders/1", authorization: "Bearer prod-tok-91", body: "" },
+      ]);
+      expect(answer.text).not.toContain("prod-tok-91");
+      expect(audit).toEqual([
+        {
+          actor: "dashboard",
+          command: "credential:app_request",
+          outcome: "ok",
+          payload: {
+            runId: "run-1",
+            approvalId: approved.asked?.id,
+            environment: "production",
+            approved: expect.stringMatching(/^PRODUCTION · .*DELETE /) as unknown,
+          },
+        },
+      ]);
+      expect(JSON.stringify(audit)).not.toContain("prod-tok-91");
+    });
+
+    it("masks personal data in the answer and scrubs the token (staging isn't masked)", async () => {
+      const { tools, decide, id } = await setup(origin, origin);
+      const prodInput = { credential: PROD_ID, url: `${origin}/people` };
+      await decide(prodRequest(prodInput, "manual"));
+      const answer = await tools.call("app_request", prodInput, production);
+      expect(JSON.parse(answer.text)).toEqual({
+        status: 200,
+        body: { name: "Jane", email: "[pii]", phone: "[pii]", youSent: "Bearer [REDACTED]" },
+      });
+
+      const stagingInput = { credential: id, url: `${origin}/people` };
+      await decide(permissionRequest(APP_REQUEST, stagingInput, { environment: { kind: "staging" } }));
+      expect(JSON.parse((await tools.call("app_request", stagingInput, scope)).text)).toMatchObject({
+        body: PEOPLE,
+      });
     });
   });
 

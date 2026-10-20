@@ -24,7 +24,7 @@ export class RunBrief {
   static fromTriage(plan: TriagePlan, environment: EnvironmentProfile): RunBrief {
     const constraints = [
       environment.kind === "production"
-        ? "Production is read-only: diagnose only, no changes to machines or data."
+        ? "Production is read-only: diagnose only, no changes to machines or data (app_request asks the user each time)."
         : `Environment ${environment.kind}: fixes need the user's approval.`,
       "Never read or print secrets, credentials, or .env files.",
     ];

@@ -23,11 +23,14 @@ export interface PermissionRequest {
 export type Verdict =
   | { readonly kind: "allow" }
   | { readonly kind: "deny"; readonly message: string }
-  | { readonly kind: "ask"; readonly reason: string };
+  /** `always`: the user is asked even in Auto mode (confirmations, production app calls). */
+  | { readonly kind: "ask"; readonly reason: string; readonly always?: true };
 
 export const allow = (): Verdict => ({ kind: "allow" });
 export const deny = (message: string): Verdict => ({ kind: "deny", message });
 export const ask = (reason: string): Verdict => ({ kind: "ask", reason });
+/** A question Auto mode never answers itself. */
+export const askAlways = (reason: string): Verdict => ({ kind: "ask", reason, always: true });
 
 /**
  * Chain of Responsibility. Each handler returns a verdict or `null` to pass the request on.

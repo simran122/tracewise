@@ -83,15 +83,15 @@ export class PermissionGate {
       reason: verdict.reason,
       toolUseId: request.toolUseId,
     } as const;
-    // Auto mode answers every question itself, on the record; Manual waits for you. Confirmations always wait.
-    const confirmation = this.fixes.catalog.isConfirmation(request.toolName);
+    // Auto mode answers a question itself, on the record; Manual waits for you. Questions marked `always`
+    // (confirmations, production app calls) always wait.
     const resolution =
-      request.mode === "auto" && !confirmation
+      request.mode === "auto" && !verdict.always
         ? this.approvals.approveAutomatically(approval)
         : await this.approvals.request(approval);
     if (
       resolution.outcome === "approved" &&
-      (confirmation || this.fixes.catalog.isFixAction(request.toolName))
+      (this.fixes.catalog.isConfirmation(request.toolName) || this.fixes.catalog.isFixAction(request.toolName))
     ) {
       this.fixes.approvals.grant(request.runId, request.toolName, request.input, {
         approvalId: resolution.approvalId,

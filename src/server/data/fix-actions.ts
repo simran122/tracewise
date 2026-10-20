@@ -22,29 +22,49 @@ export const previewText = (preview: FixPreview): string =>
   `${preview.action}: ${preview.command}. Undo: ${preview.undo}`;
 
 /**
- * Approved actions: data tools that run only against the user's yes to the exact call (Manual asks, Auto approves on
- * the record). A fix action changes a machine; an app call uses one of the project's app credentials.
+ * Approved actions: data tools that run only against the user's yes to the exact call. A fix action changes a
+ * machine; an app call uses one of the project's app credentials.
  */
 export type ApprovedActionKind = "machineFix" | "appCredential";
 
+/**
+ * How an approved action is decided in one environment: refused outright; asked every time, in Manual and Auto alike
+ * (the approval text starts with `marker`); or asked in Manual and approved on the record in Auto.
+ */
+export type ActionVerdict =
+  | { readonly kind: "refuse"; readonly reason: string }
+  | { readonly kind: "askAlways"; readonly marker: string }
+  | { readonly kind: "askInManualAutoApprove" };
+
+const ASK_IN_MANUAL: ActionVerdict = { kind: "askInManualAutoApprove" };
+
 interface ApprovedActionPolicy {
-  /** Environments where this kind never runs, and what the agent is told there. */
-  readonly refusedIn: Partial<Readonly<Record<EnvironmentKind, string>>>;
+  /** The verdict per environment; one not listed asks in Manual and is approved on the record in Auto. */
+  readonly environments: Partial<Readonly<Record<EnvironmentKind, ActionVerdict>>>;
   /** The audit log command prefix (`fix:server_fix`). */
   readonly audit: string;
   /** A fix's short output is kept in the audit log; an app's response body (its data) is not. */
   readonly auditsResult: boolean;
 }
 
-/** The one policy point for approved actions: the permission chain and the data tool service both read it. */
+/**
+ * The one policy point for approved actions: the permission chain and the data tool service both read it.
+ * Production is read-only, with one deliberate exception (the user's decision, 2026-10-20): an app call there asks
+ * the user every time, even in Auto.
+ */
 const APPROVED_ACTION_POLICIES: Readonly<Record<ApprovedActionKind, ApprovedActionPolicy>> = {
   machineFix: {
-    refusedIn: { production: "Production is read-only: put this fix in the RCA for the user to apply." },
+    environments: {
+      production: {
+        kind: "refuse",
+        reason: "Production is read-only: put this fix in the RCA for the user to apply.",
+      },
+    },
     audit: "fix",
     auditsResult: true,
   },
   appCredential: {
-    refusedIn: { production: "App credentials aren't used in production." },
+    environments: { production: { kind: "askAlways", marker: "PRODUCTION" } },
     audit: "credential",
     auditsResult: false,
   },
@@ -53,16 +73,20 @@ const APPROVED_ACTION_POLICIES: Readonly<Record<ApprovedActionKind, ApprovedActi
 export const approvedActionPolicy = (kind: ApprovedActionKind): ApprovedActionPolicy =>
   APPROVED_ACTION_POLICIES[kind];
 
-/** Why this kind of action never runs in this environment, or null when it may (after approval). */
-export const actionRefusal = (kind: ApprovedActionKind, environment: EnvironmentKind): string | null =>
-  APPROVED_ACTION_POLICIES[kind].refusedIn[environment] ?? null;
+/** How this kind of action is decided in this environment. */
+export const actionVerdict = (kind: ApprovedActionKind, environment: EnvironmentKind): ActionVerdict =>
+  APPROVED_ACTION_POLICIES[kind].environments[environment] ?? ASK_IN_MANUAL;
+
+/** What the user approves: the preview, behind the verdict's marker when it has one ("PRODUCTION · …"). */
+export const approvalText = (verdict: ActionVerdict, preview: FixPreview): string =>
+  verdict.kind === "askAlways" ? `${verdict.marker} · ${previewText(preview)}` : previewText(preview);
 
 /** The permission chain's view of the fix tools and confirmations (implemented by the data tool service). */
 export interface FixActionCatalog {
   /** Any approved action: a fix action or an app call with a credential. */
   isFixAction(toolName: string): boolean;
-  /** Why this approved action never runs in this environment, or null (see {@link actionRefusal}). */
-  refusal(toolName: string, environment: EnvironmentKind): string | null;
+  /** How this approved action is decided in this environment (see {@link actionVerdict}). */
+  verdict(toolName: string, environment: EnvironmentKind): ActionVerdict;
   /** Throws when the arguments don't make a valid action. */
   preview(toolName: string, input: Readonly<Record<string, unknown>>): FixPreview;
   /** Changes to Tracewise's own settings that you confirm every time, in every environment and mode. */

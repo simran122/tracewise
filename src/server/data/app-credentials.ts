@@ -6,7 +6,7 @@ import type { CredentialSecret } from "../application/project-credentials.js";
 import { errorWithCause } from "../core/errors.js";
 import { apiRequest, sendOnce } from "./connectors/api.js";
 import type { DataTool } from "./data-tools.js";
-import { actionRefusal } from "./fix-actions.js";
+import { PiiMasker } from "./pii-masker.js";
 import { tokenScrubber } from "./redactor.js";
 
 /** The project's app credentials as the data tools see them (implemented by `ProjectCredentialService`). */
@@ -80,8 +80,6 @@ export const appCredentialsListTool = (credentials: AppCredentialLookup): DataTo
     "host, never the secret. Call the app with an API token through app_request.",
   input: z.strictObject({}),
   run: (_args, context) => {
-    const refusal = actionRefusal("appCredential", context.environment);
-    if (refusal) return Promise.resolve(refusal);
     const saved = credentials.forEnvironment(context.projectId, context.environment);
     return Promise.resolve(
       saved.length === 0
@@ -107,8 +105,8 @@ export const appCredentialsListTool = (credentials: AppCredentialLookup): DataTo
 /**
  * An HTTP request to the project's app with one of its API tokens, made by the server: the token is added there and
  * scrubbed from the answer, so the agent never sees it. Only to the credential's host or the environment's app URLs,
- * never redirected. An approved action: the permission chain asks (Manual) or approves on the record (Auto), and the
- * policy refuses production.
+ * never redirected. An approved action: the permission chain asks (Manual) or approves on the record (Auto); in
+ * production it asks every time, in both modes, and the answer's personal data is masked.
  */
 export const appRequestTool = (
   credentials: AppCredentialLookup,
@@ -118,7 +116,7 @@ export const appRequestTool = (
   description:
     "Calls the project's app (its API) with an API token from app_credentials_list: the app adds the token " +
     "server-side and you never see it. Only to the credential's host or this environment's app URLs. Returns the " +
-    "status and body, errors included. The user approves each call in Manual mode; never in production.",
+    "status and body, errors included. The user approves each call in Manual mode, and every call in production.",
   input: appRequestInput,
   action: "appCredential",
   preview: (raw) => {
@@ -179,7 +177,8 @@ export const appRequestTool = (
           ? {}
           : { body: args.body, headers: { ...request.headers, "content-type": args.content_type } }),
       });
-      return scrub(JSON.stringify(answer));
+      const visible = context.environment === "production" ? new PiiMasker([]).mask(answer) : answer;
+      return scrub(JSON.stringify(visible));
     } catch (error: unknown) {
       throw new Error(scrub(errorWithCause(error)));
     }

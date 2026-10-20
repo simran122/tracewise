@@ -13,13 +13,14 @@ import { Redactor } from "./redactor.js";
 import type { StoredDataSource } from "../persistence/data-source-store.js";
 import type { AuditEntry } from "../persistence/stores.js";
 import {
+  type ActionVerdict,
   type ApprovedActionKind,
   type FixActionCatalog,
   type FixApprovals,
   type FixPreview,
-  actionRefusal,
+  actionVerdict,
   approvedActionPolicy,
-  previewText,
+  approvalText,
 } from "./fix-actions.js";
 
 /** The run a data tool call belongs to (from the session token). */
@@ -136,7 +137,7 @@ const MAX_AUDIT_CHARS = 4000;
  * Registry + executor for data tools. Every call is scoped to the session's run, validated with the tool's zod
  * schema, size-capped, and scrubbed by the Redactor before it leaves the server. Approved actions (fix actions, app
  * calls) additionally need the user's approval of exactly that call, never run where their policy refuses them
- * (production), and are written to the audit log.
+ * (a fix in production), and are written to the audit log.
  */
 export class DataToolService implements FixActionCatalog {
   private readonly tools: ReadonlyMap<string, DataTool>;
@@ -192,9 +193,10 @@ export class DataToolService implements FixActionCatalog {
     return tool.preview(parsed.data);
   }
 
-  refusal(toolName: string, environment: EnvironmentKind): string | null {
+  verdict(toolName: string, environment: EnvironmentKind): ActionVerdict {
     const tool = this.fixTool(toolName);
-    return tool ? actionRefusal(tool.action ?? "machineFix", environment) : null;
+    if (!tool) throw new Error(`${toolName} isn't an approved action.`);
+    return actionVerdict(tool.action ?? "machineFix", environment);
   }
 
   private fixTool(toolName: string): DataTool | null {
@@ -225,8 +227,8 @@ export class DataToolService implements FixActionCatalog {
 
     const kind = tool.action ?? "machineFix";
     const policy = approvedActionPolicy(kind);
-    const refusal = actionRefusal(kind, scope.environment);
-    if (refusal) return { text: refusal, isError: true };
+    const verdict = actionVerdict(kind, scope.environment);
+    if (verdict.kind === "refuse") return { text: verdict.reason, isError: true };
     const approval = this.fixes.take(scope.runId, dataToolName(name), args ?? {});
     if (!approval) {
       return {
@@ -241,7 +243,8 @@ export class DataToolService implements FixActionCatalog {
       payload: {
         runId: scope.runId,
         approvalId: approval.approvalId,
-        approved: previewText(tool.preview(parsed.data)),
+        environment: scope.environment,
+        approved: approvalText(verdict, tool.preview(parsed.data)),
         ...(policy.auditsResult ? { result: result.text.slice(0, MAX_AUDIT_CHARS) } : {}),
       },
       outcome: result.isError ? "error" : "ok",

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { errorMessage } from "../core/errors.js";
-import { type FixActionCatalog, previewText } from "../data/fix-actions.js";
+import { type FixActionCatalog, approvalText } from "../data/fix-actions.js";
 import { CommandAnalyzer, namedPaths } from "./command-analyzer.js";
 import {
   type PermissionRequest,
@@ -10,6 +10,7 @@ import {
   type Verdict,
   allow,
   ask,
+  askAlways,
   deny,
   isBash,
   stringInput,
@@ -158,7 +159,7 @@ export class ConfirmationHandler extends PermissionHandler {
       // Already in place for this project (e.g. the host is already approved): allow it without asking again, so a
       // second agent doesn't re-prompt for the same thing.
       if (this.catalog.confirmationSettled(request.toolName, request.input, request.projectId)) return allow();
-      return ask(this.catalog.confirmation(request.toolName, request.input));
+      return askAlways(this.catalog.confirmation(request.toolName, request.input));
     } catch (error: unknown) {
       return deny(errorMessage(error));
     }
@@ -166,8 +167,9 @@ export class ConfirmationHandler extends PermissionHandler {
 }
 
 /**
- * 4. Approved actions (fix actions, app calls with a credential): refused where their policy says (production).
- * Everywhere else each one asks, showing the exact command or request (Auto mode approves it without asking).
+ * 4. Approved actions (fix actions, app calls with a credential), decided by their policy per environment: refused
+ * (a fix in production), asked every time even in Auto (an app call in production), or asked in Manual and approved
+ * on the record in Auto. Each question shows the exact command or request.
  */
 export class FixActionHandler extends PermissionHandler {
   constructor(private readonly fixes: FixActionCatalog) {
@@ -176,10 +178,11 @@ export class FixActionHandler extends PermissionHandler {
 
   protected evaluate(request: PermissionRequest): Verdict | null {
     if (!this.fixes.isFixAction(request.toolName)) return null;
-    const refusal = this.fixes.refusal(request.toolName, request.environment.kind);
-    if (refusal) return deny(`Blocked: ${refusal}`);
+    const verdict = this.fixes.verdict(request.toolName, request.environment.kind);
+    if (verdict.kind === "refuse") return deny(`Blocked: ${verdict.reason}`);
     try {
-      return ask(previewText(this.fixes.preview(request.toolName, request.input)));
+      const question = approvalText(verdict, this.fixes.preview(request.toolName, request.input));
+      return verdict.kind === "askAlways" ? askAlways(question) : ask(question);
     } catch (error: unknown) {
       return deny(errorMessage(error));
     }
