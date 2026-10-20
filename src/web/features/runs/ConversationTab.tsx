@@ -12,7 +12,7 @@ import {
   useStopRun,
   useTimeZone,
 } from "../../shared/api/queries.js";
-import { useRunDrafts, useRunEvents } from "../../shared/api/run-stream.js";
+import { useRunDrafts, useRunEvents } from "../../shared/api/live-stream.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
 import { RUN_MODES } from "../../../shared/constants.js";
 import type { StopHow } from "../../../shared/schemas/lead.js";

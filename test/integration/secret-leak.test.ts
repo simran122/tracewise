@@ -412,11 +412,13 @@ describe("secret leak test (G5b)", () => {
     // The live streams, read over a real connection like the dashboard does.
     await s.http.listen({ port: 0, host: "127.0.0.1" });
     const origin = `http://127.0.0.1:${(s.http.server.address() as AddressInfo).port}`;
-    const readStream = async (path: string): Promise<string> => {
+    /** The dashboard's one live stream, carrying this run (its events are replayed from the start). */
+    const readLiveStream = async (runId: string): Promise<string> => {
       const controller = new AbortController();
-      const response = await fetch(`${origin}${path}`, { headers, signal: controller.signal });
+      const response = await fetch(`${origin}/api/stream`, { headers, signal: controller.signal });
       const reader = response.body?.getReader();
       let text = "";
+      let watching = false;
       const stop = setTimeout(() => {
         controller.abort();
       }, 400);
@@ -425,6 +427,18 @@ describe("secret leak test (G5b)", () => {
           const chunk = await reader?.read();
           if (!chunk || chunk.done) break;
           text += new TextDecoder().decode(z.instanceof(Uint8Array).parse(chunk.value));
+          const ready = /event: ready\ndata: (.+)\n/.exec(text)?.[1];
+          if (ready && !watching) {
+            watching = true;
+            const { streamId } = z.object({ streamId: z.string() }).parse(JSON.parse(ready));
+            const watched = await s.http.inject({
+              method: "PUT",
+              url: `/api/stream/${streamId}/runs/${runId}`,
+              headers,
+              payload: { after: 0 },
+            });
+            expect(watched.statusCode).toBe(204);
+          }
         }
       } catch {
         // Aborted after the replay: everything stored has been sent.
@@ -468,8 +482,7 @@ describe("secret leak test (G5b)", () => {
       "Test connection results": tested,
       "SQLite (every table)": sqlite,
       "server logs": logs,
-      "run event stream (SSE)": [await readStream(`/api/runs/${run.id}/events`)],
-      "app event stream (SSE)": [await readStream("/api/events")],
+      "live event stream (SSE)": [await readLiveStream(run.id)],
       "API responses": api,
       "OAuth callback page": [callbackPage],
       "Jira writes (Atlassian MCP)": jiraWriter.writes.map((write) => JSON.stringify(write)),
@@ -488,7 +501,7 @@ describe("secret leak test (G5b)", () => {
     // The login recipe was saved and audited; the login really ran (the API lists the recipe, not the token).
     expect(places["SQLite (every table)"]?.join("")).toContain("confirm:app_login_recipe_propose");
     expect(api.join("")).toContain('"tokenPath":"data.accessToken"');
-    expect(places["run event stream (SSE)"]?.join("")).toContain("rcaReady");
+    expect(places["live event stream (SSE)"]?.join("")).toContain("rcaReady");
     // …and the Atlassian login was live while it ran.
     expect(api.join("")).toContain('"connected":true');
   }, 60_000);

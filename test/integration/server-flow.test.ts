@@ -334,40 +334,6 @@ describe("server security", () => {
   });
 });
 
-describe("live events over SSE", () => {
-  it("replays stored events and streams them with sequence ids", async () => {
-    const { server } = await start();
-    const run = await startRun(server);
-    const approval = await waitForPendingApproval(server);
-    await server.http.inject({
-      method: "POST",
-      url: `/api/approvals/${approval.id}/decision`,
-      headers: AUTH,
-      payload: { approve: true },
-    });
-    await server.runs.settled(run.id);
-
-    const address = await server.http.listen({ host: "127.0.0.1", port: 0 });
-    const controller = new AbortController();
-    const response = await fetch(`${address}/api/runs/${run.id}/events?after=0`, {
-      headers: AUTH,
-      signal: controller.signal,
-    });
-    expect(response.headers.get("content-type")).toContain("text/event-stream");
-    const reader = response.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let text = "";
-    while (reader && !text.includes('"type":"rcaReady"')) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      text += new TextDecoder().decode(chunk.value);
-    }
-    controller.abort();
-    expect(text).toMatch(/^id: 1\nevent: run-event\ndata: /m);
-    expect(text).toContain('"type":"approvalRequested"');
-    expect(text).toContain('"type":"rcaReady"');
-  });
-});
-
 const finishRun = async (server: ServerContainer): Promise<RunSummary> => {
   const run = await startRun(server);
   const approval = await waitForPendingApproval(server);
@@ -594,30 +560,6 @@ describe("settings", () => {
   });
 });
 
-describe("SSE reconnect", () => {
-  it("resumes after the Last-Event-ID the browser sends", async () => {
-    const { server } = await start();
-    const run = await finishRun(server);
-    const total = server.facade.eventsSince(run.id, 0).length;
-    const address = await server.http.listen({ host: "127.0.0.1", port: 0 });
-    const controller = new AbortController();
-    const response = await fetch(`${address}/api/runs/${run.id}/events?after=0`, {
-      headers: { ...AUTH, "last-event-id": String(total - 1) },
-      signal: controller.signal,
-    });
-    const reader = response.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let text = "";
-    while (reader && !text.includes(`id: ${total}\n`)) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      text += new TextDecoder().decode(chunk.value);
-    }
-    controller.abort();
-    expect(text).not.toMatch(/^id: 1\n/m);
-    expect(text).toContain(`id: ${total}\n`);
-  });
-});
-
 describe("dashboard hosting", () => {
   it("serves the built app, falls back to index.html for app routes, and keeps API 404s as JSON", async () => {
     const webRoot = mkdtempSync(join(tmpdir(), "dbg-web-"));
@@ -715,28 +657,134 @@ describe("sandbox question", () => {
   });
 });
 
-describe("app-wide change stream", () => {
-  it("pushes approval and status changes, so the dashboard needs no polling", async () => {
-    const { server } = await start();
-    const address = await server.http.listen({ host: "127.0.0.1", port: 0 });
+/** One live stream read like the dashboard does: frames arrive as they're written. */
+class LiveStreamReader {
+  private text = "";
+  private constructor(
+    private readonly reader: ReadableStreamDefaultReader<Uint8Array>,
+    private readonly controller: AbortController,
+    readonly streamId: string,
+  ) {}
+
+  static async open(address: string): Promise<LiveStreamReader> {
     const controller = new AbortController();
-    const response = await fetch(`${address}/api/events`, { headers: AUTH, signal: controller.signal });
+    const response = await fetch(`${address}/api/stream`, { headers: AUTH, signal: controller.signal });
     expect(response.headers.get("content-type")).toContain("text/event-stream");
-    const reader = response.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let text = "";
-    const run = await startRun(server);
-    while (reader && !text.includes('"type":"approvalRequested"')) {
-      const chunk = await reader.read();
+    const body = response.body;
+    if (!body) throw new Error("No stream body");
+    const live = new LiveStreamReader(body.getReader(), controller, "");
+    await live.until((text) => text.includes("event: ready"));
+    const ready = /^event: ready\ndata: (.+)$/m.exec(live.text)?.[1] ?? "{}";
+    return new LiveStreamReader(
+      live.reader,
+      controller,
+      z.object({ streamId: z.string() }).parse(JSON.parse(ready)).streamId,
+    );
+  }
+
+  async until(done: (text: string) => boolean): Promise<string> {
+    while (!done(this.text)) {
+      const chunk = await this.reader.read();
       if (chunk.done) break;
-      text += new TextDecoder().decode(chunk.value);
+      this.text += new TextDecoder().decode(chunk.value);
     }
-    controller.abort();
-    expect(text).toMatch(/^event: ready\ndata: \{\}/m);
-    expect(text).toContain(`"runId":"${run.id}","type":"status"`);
-    expect(text).toContain('"type":"approvalRequested"');
-    // Only "what changed" goes over this stream, never event contents (inputs, text, results).
-    expect(text).not.toContain("node repro.js");
-    expect((await server.http.inject({ method: "GET", url: "/api/events" })).statusCode).toBe(401);
+    return this.text;
+  }
+
+  /** The run events received so far, in order. */
+  runEvents(): { readonly runId: string; readonly seq: number; readonly type: string }[] {
+    return [...this.text.matchAll(/^event: run-event\ndata: (.+)$/gm)].map((match) => {
+      const frame = z
+        .object({ seq: z.number(), event: z.object({ runId: z.string(), type: z.string() }) })
+        .parse(JSON.parse(match[1] ?? "{}"));
+      return { runId: frame.event.runId, seq: frame.seq, type: frame.event.type };
+    });
+  }
+
+  close(): void {
+    this.controller.abort();
+  }
+}
+
+describe("live stream (one per browser)", () => {
+  const watch = async (
+    server: ServerContainer,
+    streamId: string,
+    runId: string,
+    after: number,
+  ): Promise<number> =>
+    (
+      await server.http.inject({
+        method: "PUT",
+        url: `/api/stream/${streamId}/runs/${runId}`,
+        headers: AUTH,
+        payload: { after },
+      })
+    ).statusCode;
+
+  it("carries app changes and several runs on one connection; runs are added, resumed and removed live", async () => {
+    const { server } = await start();
+    const first = await finishRun(server);
+    const total = server.facade.eventsSince(first.id, 0).length;
+    const address = await server.http.listen({ host: "127.0.0.1", port: 0 });
+    const live = await LiveStreamReader.open(address);
+
+    // App-wide changes come without adding anything: "what changed", never event contents.
+    const second = await startRun(server);
+    await waitForPendingApproval(server);
+    await live.until((text) => text.includes(`"runId":"${second.id}","type":"approvalRequested"`));
+    expect(live.runEvents()).toEqual([]);
+    expect(await live.until(() => true)).not.toContain("node repro.js");
+
+    // A run added from the start is replayed whole, with its sequence numbers.
+    expect(await watch(server, live.streamId, second.id, 0)).toBe(204);
+    await live.until((text) => text.includes('"type":"approvalRequested","approvalId"'));
+    expect(live.runEvents()[0]).toMatchObject({ runId: second.id, seq: 1 });
+    // A run resumed after the last event a tab has: only what came after (Last-Event-ID, per run).
+    expect(await watch(server, live.streamId, first.id, total - 1)).toBe(204);
+    await live.until(() => live.runEvents().some((e) => e.runId === first.id));
+    expect(live.runEvents().filter((e) => e.runId === first.id)).toEqual([
+      expect.objectContaining({ seq: total }),
+    ]);
+
+    // Removed: its changes still refresh lists, but its events stop.
+    const before = live.runEvents().filter((e) => e.runId === second.id).length;
+    const removed = await server.http.inject({
+      method: "DELETE",
+      url: `/api/stream/${live.streamId}/runs/${second.id}`,
+      headers: AUTH,
+    });
+    expect(removed.statusCode).toBe(204);
+    const approval = await waitForPendingApproval(server);
+    await server.http.inject({
+      method: "POST",
+      url: `/api/approvals/${approval.id}/decision`,
+      headers: AUTH,
+      payload: { approve: true },
+    });
+    await server.runs.settled(second.id);
+    await live.until((text) => text.includes(`"runId":"${second.id}","type":"rcaReady"`));
+    expect(live.runEvents().filter((e) => e.runId === second.id)).toHaveLength(before);
+    live.close();
+  });
+
+  it("forgets a stream when its connection closes, and only signed-in sessions may open or change one", async () => {
+    const { server } = await start();
+    const run = await finishRun(server);
+    const address = await server.http.listen({ host: "127.0.0.1", port: 0 });
+    const live = await LiveStreamReader.open(address);
+    expect(await watch(server, live.streamId, run.id, 0)).toBe(204);
+    expect(await watch(server, live.streamId, "no-such-run", 0)).toBe(404);
+    const stranger = await server.http.inject({
+      method: "PUT",
+      url: `/api/stream/${live.streamId}/runs/${run.id}`,
+      payload: { after: 0 },
+    });
+    expect(stranger.statusCode).toBe(401);
+
+    live.close();
+    await expect.poll(() => watch(server, live.streamId, run.id, 0)).toBe(404);
+    expect((await server.http.inject({ method: "GET", url: "/api/stream" })).statusCode).toBe(401);
   });
 });
 

@@ -106,6 +106,7 @@ import { chatLease, LeadSessions } from "./application/lead-sessions.js";
 import { type Clock, type IdGenerator, SystemClock, UuidGenerator } from "./core/system.js";
 import { LeadTurnEnded, type RunEvent } from "./domain/run/run-events.js";
 import { buildHttpApp } from "./http/app.js";
+import { LiveStreams } from "./http/live-streams.js";
 import { ProjectFileLoader } from "./infrastructure/project-file-loader.js";
 import {
   type BridgeLaunch,
@@ -761,7 +762,13 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     sshKeys,
     skills,
     claude,
-    drafts,
+    live: new LiveStreams({
+      eventsSince: (runId, after) => facade.eventsSince(runId, after),
+      subscribeEvents: (listener) => facade.subscribeEvents(listener),
+      subscribeDrafts: (listener) => drafts.subscribe(listener),
+      subscribeClaude: (listener) => claude.subscribe(listener),
+      subscribeJiraConnection: (listener) => facade.subscribeJiraConnection(listener),
+    }),
     data: { sources: dataSources, tools: dataTools, tester, sessions: registry, commands, kms, apiDocs },
     auth,
     canonicalOrigin: dashboard,

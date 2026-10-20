@@ -2,7 +2,7 @@ import { APP_NAME } from "../../shared/constants.js";
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { type ReactElement, Suspense, lazy, useState } from "react";
 import { overlay } from "../features/palette/palette-state.js";
-import { useAppStream } from "../shared/api/app-stream.js";
+import { useLiveStream } from "../shared/api/live-stream.js";
 import { useSettings } from "../shared/api/queries.js";
 import { useStore } from "../shared/lib/store.js";
 import { newRunDialog, railCollapsed } from "./ui-state.js";
@@ -22,7 +22,7 @@ const KeyboardOverlays = lazy(() =>
 
 export const Shell = (): ReactElement => {
   useShortcuts();
-  useAppStream();
+  useLiveStream();
   // Settings are app-wide: loaded with the app, so New run (and the chat's times) never wait for them.
   useSettings();
   const newRunOpen = useStore(newRunDialog).open;

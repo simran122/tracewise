@@ -47,7 +47,6 @@ import { registerSshKeyRoutes } from "./ssh-key-routes.js";
 import { registerSkillRoutes } from "./skill-routes.js";
 import type { SkillCatalog } from "../skills/skill-catalog.js";
 import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
-import type { LiveDrafts } from "../application/live-drafts.js";
 import { claudeStatusSchema } from "../../shared/schemas/claude.js";
 import type { SshKeyService } from "../ssh/ssh-keys.js";
 import type { CommandBus } from "../application/command-bus.js";
@@ -57,12 +56,12 @@ import type { ConnectionTester } from "../data/connection-tester.js";
 import type { KmsService } from "../data/kms.js";
 import type { ApiDocs } from "../data/api-docs.js";
 import type { PermissionSessionRegistry } from "../permissions/permission-sessions.js";
-import { openEventStream } from "./sse.js";
+import type { LiveStreams } from "./live-streams.js";
 import type { MemoryCatalog } from "../memory/fix-memory.js";
 import { memoryPageSchema, memoryQuerySchema } from "../../shared/schemas/memory.js";
-import { APPROVAL_KINDS, type RunEventDto } from "../../shared/schemas/events.js";
+import { APPROVAL_KINDS, liveRunSubscriptionSchema } from "../../shared/schemas/events.js";
 import { stopAgentRequestSchema } from "../../shared/schemas/lead.js";
-import { LoopbackOnlyGuard, OriginGuard, SessionGuard, runGuards } from "./guards.js";
+import { LoopbackOnlyGuard, OriginGuard, SessionGuard, runGuards, sessionToken } from "./guards.js";
 
 export interface HttpOptions {
   readonly facade: DebugAgentFacade;
@@ -74,8 +73,8 @@ export interface HttpOptions {
   readonly skills: SkillCatalog;
   /** Claude Code's sign-in, shown in the dashboard (PLAN §10b). */
   readonly claude: ClaudeAuthMonitor;
-  /** Agent text still being written: sent on each run's stream as `draft`, never stored. */
-  readonly drafts: LiveDrafts;
+  /** The browsers' live streams (`/api/stream`). */
+  readonly live: LiveStreams;
   readonly data: {
     readonly sources: DataSourceService;
     readonly tools: DataToolService;
@@ -89,7 +88,6 @@ export interface HttpOptions {
   readonly canonicalOrigin?: string;
   readonly allowedOrigins: readonly string[];
   readonly logger: Logger;
-  readonly heartbeatMs?: number;
   /** Folder with the built dashboard. Served at "/" when present. */
   readonly webRoot?: string;
 }
@@ -152,24 +150,7 @@ const rejectionOf = (error: Error): Rejection | null => {
 
 const idParams = z.strictObject({ id: z.string().min(1) });
 
-/** Event types that change what the run lists, overview and approvals inbox show. */
-const LIST_CHANGES: ReadonlySet<RunEventDto["type"]> = new Set([
-  "status",
-  "rcaReady",
-  "runFailed",
-  "approvalRequested",
-  "approvalResolved",
-  "jiraActionFinished",
-  "investigationStarted",
-  "investigationCompleted",
-  "investigationFailed",
-  "fixStarted",
-  "fixFinished",
-  "titled",
-]);
-
 export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
-  const heartbeatMs = options.heartbeatMs ?? 15_000;
   const { facade } = options;
   const app = Fastify({ logger: false, bodyLimit: 1_048_576 }).withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
@@ -426,70 +407,30 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       return reply.code(204).send();
     });
 
-    api.get(
-      "/api/runs/:id/events",
-      {
-        schema: {
-          params: idParams,
-          querystring: z.strictObject({ after: z.coerce.number().int().min(0).default(0) }),
-        },
-      },
+    // One live stream per browser (its tabs share it): app-wide changes plus the runs its tabs show.
+    api.get("/api/stream", (request, reply) => {
+      options.live.open(request, reply, sessionToken(request));
+    });
+
+    const streamRunParams = z.strictObject({ streamId: z.string().min(1), runId: z.string().min(1) });
+    api.put(
+      "/api/stream/:streamId/runs/:runId",
+      { schema: { params: streamRunParams, body: liveRunSubscriptionSchema } },
       async (request, reply) => {
-        const runId = request.params.id;
-        const lastEventId = Number(request.headers["last-event-id"] ?? Number.NaN);
-        const after =
-          Number.isInteger(lastEventId) && lastEventId > request.query.after
-            ? lastEventId
-            : request.query.after;
-        const backlog = facade.eventsSince(runId, after);
-        let unsubscribe = (): void => undefined;
-        const stream = openEventStream(request, reply, heartbeatMs, () => {
-          unsubscribe();
-        });
-        let lastSeq = after;
-        const send = (seq: number, data: unknown): void => {
-          if (seq <= lastSeq) return;
-          lastSeq = seq;
-          stream.send("run-event", data, seq);
-        };
-        for (const stored of backlog) send(stored.seq, stored.event);
-        const stopEvents = facade.subscribeEvents((stored) => {
-          if (stored.event.runId === runId) send(stored.seq, stored.event);
-        });
-        // No id: a draft is never replayed, the finished message is.
-        const stopDrafts = options.drafts.subscribe((draft) => {
-          if (draft.runId === runId) stream.send("draft", draft);
-        });
-        unsubscribe = () => {
-          stopEvents();
-          stopDrafts();
-        };
+        const { streamId, runId } = request.params;
+        options.live.watch(streamId, sessionToken(request), runId, request.body.after);
+        await reply.code(204).send();
       },
     );
 
-    // One app-wide stream: "this run changed / an approval appeared", so lists refresh on push instead of polling.
-    api.get("/api/events", (request, reply) => {
-      let unsubscribe = (): void => undefined;
-      const stream = openEventStream(request, reply, heartbeatMs, () => {
-        unsubscribe();
-      });
-      stream.send("ready", {});
-      const stopEvents = facade.subscribeEvents((stored) => {
-        if (LIST_CHANGES.has(stored.event.type))
-          stream.send("change", { runId: stored.event.runId, type: stored.event.type });
-      });
-      const stopClaude = options.claude.subscribe((status) => {
-        stream.send("claude", status);
-      });
-      const stopJira = facade.subscribeJiraConnection((status) => {
-        stream.send("jira", status);
-      });
-      unsubscribe = () => {
-        stopEvents();
-        stopClaude();
-        stopJira();
-      };
-    });
+    api.delete(
+      "/api/stream/:streamId/runs/:runId",
+      { schema: { params: streamRunParams } },
+      async (request, reply) => {
+        options.live.unwatch(request.params.streamId, sessionToken(request), request.params.runId);
+        await reply.code(204).send();
+      },
+    );
 
     api.get("/api/claude", { schema: { response: { 200: claudeStatusSchema } } }, () =>
       options.claude.current(),

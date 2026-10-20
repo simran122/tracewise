@@ -219,4 +219,18 @@ export const textDraftSchema = z.strictObject({
 
 export type TextDraft = z.infer<typeof textDraftSchema>;
 
+/**
+ * The live stream (`GET /api/stream`): one per browser. `ready` names it, so runs can be added to it
+ * (`PUT /api/stream/:streamId/runs/:runId`) and removed (`DELETE …`) without reconnecting.
+ */
+export const liveStreamReadySchema = z.strictObject({ streamId: z.string().min(1) });
+
+/** Adds a run to a live stream: its stored events after `after` are replayed first (per-run resume). */
+export const liveRunSubscriptionSchema = z.strictObject({ after: z.number().int().min(0) });
+
+/** "This run changed": lists, the overview and the approvals inbox refresh. Never carries event contents. */
+export const listChangeSchema = z.strictObject({ runId: z.string(), type: z.string() });
+
+export type ListChange = z.infer<typeof listChangeSchema>;
+
 export type ApprovalDecisionDto = z.infer<typeof approvalDecisionSchema>;

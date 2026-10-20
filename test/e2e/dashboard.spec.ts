@@ -188,12 +188,16 @@ test("the chat never paints rows on top of each other while messages arrive", as
       note: null,
     });
   }
+  // Set once the run exists: the burst is that run's events, on the tab's one live stream.
+  let runId = "";
   const stream = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    response.write(`event: ready\ndata: ${JSON.stringify({ streamId: "burst" })}\n\n`);
     burst.forEach((event, index) => {
       setTimeout(
         () => {
-          response.write(`id: ${String(index + 1)}\nevent: run-event\ndata: ${JSON.stringify(event)}\n\n`);
+          const data = { seq: index + 1, event: { ...event, runId } };
+          response.write(`event: run-event\ndata: ${JSON.stringify(data)}\n\n`);
         },
         // The first two open the chat; the burst starts once the sampler is in.
         index < 2 ? 200 : 1500 + index * 40,
@@ -218,10 +222,10 @@ test("the chat never paints rows on top of each other while messages arrive", as
   await expect(conversation(page).getByRole("link", { name: "Open the RCA" })).toBeVisible();
   const runUrl = page.url();
 
-  // The same run page, shown as still running, with its event stream replaced by the burst.
-  await page.route(/\/api\/runs\/[^/]+\/events/, (route) =>
-    route.continue({ url: `http://127.0.0.1:${String(port)}/` }),
-  );
+  // The same run page, shown as still running, with its live stream replaced by the burst.
+  runId = new URL(runUrl).pathname.split("/")[2] ?? "";
+  await page.route(/\/api\/stream$/, (route) => route.continue({ url: `http://127.0.0.1:${String(port)}/` }));
+  await page.route(/\/api\/stream\/burst\/runs\//, (route) => route.fulfill({ status: 204 }));
   await page.route(/\/api\/runs\/[^/?]+(\?.*)?$/, async (route) => {
     const response = await route.fetch();
     const detail = z.looseObject({}).parse(await response.json());
