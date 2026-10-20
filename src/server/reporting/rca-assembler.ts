@@ -8,7 +8,7 @@ import {
   type TriagePlan,
   rcaReportSchema,
 } from "../../shared/schemas/rca.js";
-import { normaliseText } from "../../shared/text.js";
+import { normaliseText, uniqueQuestions } from "../../shared/text.js";
 
 /** The RCA's evidence limit (stored contract). */
 const MAX_EVIDENCE = 40;
@@ -51,10 +51,10 @@ export const assembleRca = (narrative: RcaNarrative, sources: RcaSources): RcaRe
     [...narrative.ruledOut, ...findings.flatMap((f) => f.ruledOut)],
     (item) => normaliseText(item.hypothesis),
   );
-  const openQuestions = uniqueBy(
-    [...narrative.openQuestions, ...findings.flatMap((f) => f.openQuestions)],
-    normaliseText,
-  );
+  const openQuestions = uniqueQuestions([
+    ...narrative.openQuestions,
+    ...findings.flatMap((f) => f.openQuestions),
+  ]);
   const evidenceGaps = [
     ...narrative.evidenceGaps,
     ...failed.map((inv) => `${inv.repoId} (${inv.specialist}) investigation failed: ${inv.failure}`),

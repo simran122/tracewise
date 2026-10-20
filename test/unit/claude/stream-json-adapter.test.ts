@@ -1,3 +1,4 @@
+import { NONE_REPORTED } from "../../../src/server/permissions/denial-reports.js";
 import { describe, expect, it } from "vitest";
 import { StreamJsonAdapter } from "../../../src/server/claude/stream-json-adapter.js";
 import {
@@ -13,7 +14,7 @@ import { FixedClock } from "../../support/fakes.js";
 import { RECORDED_SESSION } from "../../support/recorded-session.js";
 
 const adapter = (): StreamJsonAdapter =>
-  new StreamJsonAdapter({ runId: "run-1", source: { phase: "triage" } }, new FixedClock());
+  new StreamJsonAdapter({ runId: "run-1", source: { phase: "triage" } }, new FixedClock(), NONE_REPORTED);
 
 describe("StreamJsonAdapter", () => {
   it("adapts a recorded session into domain events, init and result", () => {
@@ -89,6 +90,28 @@ describe("StreamJsonAdapter", () => {
     }).events;
     expect(events[0]).toBeInstanceOf(PermissionDenied);
     expect(events[0]).toMatchObject({ toolName: "Bash", toolUseId: "t1" });
+  });
+
+  it("leaves out denials the permission gate already showed, and keeps the CLI's own", () => {
+    const reported = new Set(["t1"]);
+    const subject = new StreamJsonAdapter({ runId: "run-1", source: { phase: "triage" } }, new FixedClock(), {
+      take: (id) => reported.delete(id),
+    });
+    const events = subject.adapt({
+      type: "result",
+      subtype: "success",
+      session_id: "s",
+      is_error: false,
+      num_turns: 1,
+      duration_ms: 5,
+      permission_denials: [
+        { tool_name: "Bash", tool_use_id: "t1", tool_input: { command: "ssh host" } },
+        { tool_name: "Read", tool_use_id: "t2", tool_input: { file_path: "/x/.env" } },
+      ],
+    }).events;
+    expect(events.filter((e) => e instanceof PermissionDenied)).toEqual([
+      expect.objectContaining({ toolName: "Read", toolUseId: "t2" }),
+    ]);
   });
 
   it.each([

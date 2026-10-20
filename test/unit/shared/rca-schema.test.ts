@@ -4,10 +4,12 @@ import { toCliJsonSchema } from "../../../src/server/claude/json-schema.js";
 import {
   codeChanges,
   fixBlockReason,
+  parseCodeLocation,
   rcaNarrativeSchema,
   rcaReportSchema,
   repoFindingsOutputSchema,
   soloRcaOutputSchema,
+  withSourceKinds,
 } from "../../../src/shared/schemas/rca.js";
 import { sampleRca, sampleRcaNarrative } from "../../support/samples.js";
 
@@ -132,5 +134,71 @@ describe("RCA contracts: an inconclusive RCA, and fix change kinds", () => {
     });
     expect(fixBlockReason(operational)).toBe("This RCA proposes no code change to apply.");
     expect(codeChanges(operational)).toEqual([]);
+  });
+});
+
+describe("root-cause location: a code location or nothing", () => {
+  it.each([
+    ["shop-api:src/server.js:12", { repoId: "shop-api", path: "src/server.js", line: "12" }],
+    [
+      "parallels-b-v2-0:src/database/redis.ts",
+      { repoId: "parallels-b-v2-0", path: "src/database/redis.ts", line: null },
+    ],
+    ["shop-web:src/api/quote.js:6-9", { repoId: "shop-web", path: "src/api/quote.js", line: "6-9" }],
+  ])("parses %s", (location, parts) => {
+    expect(parseCodeLocation(location)).toEqual(parts);
+  });
+
+  it.each([
+    "parallels-b-v2-0:operational — prl-dev-1 (138.197.30.43) sshd/firewall on :22 (not in source code)",
+    "unknown",
+    "",
+    "src/server.js:12 in shop-api",
+  ])("doesn't take %j for a code location", (location) => {
+    expect(parseCodeLocation(location)).toBeNull();
+  });
+
+  it('accepts "" for a cause that isn\'t in code, stored and from agents', () => {
+    const rca = sampleRca();
+    expect(rcaReportSchema.safeParse({ ...rca, rootCause: { ...rca.rootCause, location: "" } }).success).toBe(
+      true,
+    );
+    const narrative = sampleRcaNarrative();
+    expect(
+      rcaNarrativeSchema.safeParse({ ...narrative, rootCause: { ...narrative.rootCause, location: "" } })
+        .success,
+    ).toBe(true);
+  });
+});
+
+describe("evidence kind from its data source", () => {
+  const item = (kind: "other" | "log", dataSourceId?: string) => ({
+    kind,
+    source: "x",
+    reference: "r",
+    excerpt: "e",
+    ...(dataSourceId ? { dataSourceId } : {}),
+  });
+  const kinds = new Map([
+    ["dev-redis", "redis"],
+    ["dev-host", "server"],
+    ["dev-db", "mongodb"],
+    ["dev-coroot", "coroot"],
+  ] as const);
+
+  it("replaces 'other' with the source's kind and leaves the rest alone", () => {
+    const out = withSourceKinds(
+      [
+        item("other", "dev-redis"),
+        item("other", "dev-host"),
+        item("other", "dev-db"),
+        item("other", "dev-coroot"),
+        item("other", "not-a-source"),
+        item("other"),
+        item("log", "dev-redis"),
+      ],
+      kinds,
+    );
+    expect(out.map((e) => e.kind)).toEqual(["cache", "log", "query", "metric", "other", "other", "log"]);
   });
 });

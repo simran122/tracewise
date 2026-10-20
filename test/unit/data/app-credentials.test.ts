@@ -1,3 +1,4 @@
+import { NO_DENIAL_REPORTS } from "../../support/fakes.js";
 import { type IncomingMessage, type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -162,7 +163,7 @@ const setup = async (host?: string, appUrl = "https://staging.shop.example") => 
     clock,
     60_000,
   );
-  const gate = new PermissionGate(broker, { catalog: tools, approvals });
+  const gate = new PermissionGate(broker, { catalog: tools, approvals }, NO_DENIAL_REPORTS);
   /** Asks the gate, then decides the approval it opened (if any) like the user would. */
   const decide = async (request: ReturnType<typeof permissionRequest>, approve = true) => {
     const decision = gate.decide(request);

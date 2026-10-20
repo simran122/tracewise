@@ -16,7 +16,7 @@ import {
   useSignOut,
 } from "../../shared/api/auth.js";
 import { errorText } from "../../shared/api/http.js";
-import { timeAgo } from "../../shared/lib/format.js";
+import { TimeAgo } from "../../shared/ui/TimeAgo.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Dialog } from "../../shared/ui/Dialog.js";
 import { TextField } from "../../shared/ui/Field.js";
@@ -169,8 +169,13 @@ export const AccountPanel = (): ReactElement | null => {
                 <span className="grow">
                   <b>{passkey.name}</b>
                   <span className="muted passkey-meta">
-                    added {timeAgo(passkey.createdAt)}
-                    {passkey.lastUsedAt ? ` · used ${timeAgo(passkey.lastUsedAt)}` : ""}
+                    added <TimeAgo iso={passkey.createdAt} />
+                    {passkey.lastUsedAt ? (
+                      <>
+                        {" · used "}
+                        <TimeAgo iso={passkey.lastUsedAt} />
+                      </>
+                    ) : null}
                   </span>
                 </span>
                 <Button

@@ -1,6 +1,12 @@
 import type { z } from "zod";
 import { TRIAGE_AGENT_NAME } from "../../shared/constants.js";
-import { type FixReport, type RepoFix, fixReportSchema } from "../../shared/schemas/fix.js";
+import {
+  FIX_OUTCOME_LABEL,
+  type FixReport,
+  type RepoFix,
+  fixOutcomeCounts,
+  fixReportSchema,
+} from "../../shared/schemas/fix.js";
 import { type RcaReport, codeChanges, fixBlockReason } from "../../shared/schemas/rca.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
@@ -81,7 +87,7 @@ const outcomeLine = (fix: RepoFix): string => {
   const checks = fix.checks.map((c) => `${c.command} ${c.passed ? "✓" : "✗"}`).join(", ");
   const files = fix.filesChanged.length === 1 ? "1 file" : `${String(fix.filesChanged.length)} files`;
   const left = fix.remaining.length > 0 ? `; ${String(fix.remaining.length)} left to do` : "";
-  return `- ${fix.repoId}: ${fix.outcome} (${files}${checks ? `; ${checks}` : ""}${left})`;
+  return `- ${fix.repoId}: ${FIX_OUTCOME_LABEL[fix.outcome]} (${files}${checks ? `; ${checks}` : ""}${left})`;
 };
 
 /**
@@ -125,7 +131,7 @@ export class FixOrchestrator {
     this.publish(new RcaReady(run.id, this.deps.clock.now(), RUN_SOURCE, merged));
     this.tell(
       run,
-      `Fix finished (${merged.fix.status}). The RCA now shows the real diffs and checks.\n${fixes.map(outcomeLine).join("\n")}`,
+      `Fix finished: ${fixOutcomeCounts(fixes.map((fix) => fix.outcome))}. The RCA now shows the real diffs and checks.\n${fixes.map(outcomeLine).join("\n")}`,
     );
     return run;
   }

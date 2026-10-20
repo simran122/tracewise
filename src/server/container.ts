@@ -131,6 +131,7 @@ import { ReadOnlyInvestigationPolicy, type SessionPolicy } from "./orchestrator/
 import { StructuredSessionExecutor } from "./orchestrator/structured-session.js";
 import { ApprovalBroker, ApprovalDecisions } from "./permissions/approval-broker.js";
 import { PermissionGate } from "./permissions/permission-gate.js";
+import { DenialReports } from "./permissions/denial-reports.js";
 import { PermissionSessionRegistry } from "./permissions/permission-sessions.js";
 import { Database } from "./persistence/database.js";
 import {
@@ -184,6 +185,8 @@ interface Core {
   readonly sessions: SessionRunner;
   readonly claude: ClaudeAuthMonitor;
   readonly drafts: LiveDrafts;
+  /** Denials the permission gate showed when it decided them: sessions leave them out at their end. */
+  readonly denials: DenialReports;
   /** For live sessions (the Lead kept open between your messages). */
   readonly launcher: InteractiveProcessLauncher;
 }
@@ -195,11 +198,13 @@ const buildCore = (options: ContainerOptions): Core => {
   const launcher = options.launcher ?? new NodeProcessLauncher();
   const claude = new ClaudeAuthMonitor(config, launcher, clock, logger, options.env);
   const drafts = new LiveDrafts();
+  const events = new EventBus<RunEvent>(logger);
+  const denials = new DenialReports(events, clock);
   const sessions: SessionRunner = new ClaudeAuthWatchSessionRunner(
     new LoggingSessionRunner(
       new TimeoutSessionRunner(
         new ToolCallLimitSessionRunner(
-          new ClaudeSessionRunner(config, launcher, clock, logger, options.env, drafts),
+          new ClaudeSessionRunner(config, launcher, clock, logger, options.env, drafts, denials),
         ),
       ),
       logger,
@@ -211,10 +216,11 @@ const buildCore = (options: ContainerOptions): Core => {
     logger,
     clock,
     ids: options.ids ?? new UuidGenerator(),
-    events: new EventBus<RunEvent>(logger),
+    events,
     sessions,
     claude,
     drafts,
+    denials,
     launcher,
   };
 };
@@ -425,6 +431,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
         clock,
         logger,
         drafts: core.drafts,
+        denials: core.denials,
       },
       context,
     );
@@ -683,7 +690,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     agents: agentControl,
     approvalStore,
     events: eventLog,
-    gate: new PermissionGate(approvals, { catalog: dataTools, approvals: fixApprovals }),
+    gate: new PermissionGate(approvals, { catalog: dataTools, approvals: fixApprovals }, core.denials),
     sessions: registry,
     lead,
     settings,

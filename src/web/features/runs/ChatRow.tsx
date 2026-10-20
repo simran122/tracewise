@@ -20,6 +20,7 @@ import type {
 } from "./conversation.js";
 import { LEAD_LANE, toolLabel, toolSummary } from "./conversation.js";
 import type { StopHow } from "../../../shared/schemas/lead.js";
+import { parseCodeLocation } from "../../../shared/schemas/rca.js";
 import { Menu, type MenuAction } from "../../shared/ui/Menu.js";
 import { SandboxCard } from "./SandboxCard.js";
 import { SourceCheckCard } from "./SourceCheckCard.js";
@@ -280,7 +281,12 @@ const FindingRow = ({ item }: { readonly item: Item<"finding"> }): ReactElement 
             {view.label(item.agent)} · {item.confidence} confidence
           </span>
           <span className="finding-statement">{item.statement}</span>
-          {item.location ? <code className="finding-location">{item.location}</code> : null}
+          {item.location && parseCodeLocation(item.location) ? (
+            <code className="finding-location">{item.location}</code>
+          ) : item.location ? (
+            // Not a code location (an operational cause): plain words, not a file pointer.
+            <span className="finding-location muted">{item.location}</span>
+          ) : null}
         </span>
       </article>
     </div>

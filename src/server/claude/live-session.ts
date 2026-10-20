@@ -9,6 +9,7 @@ import {
 import type { Logger } from "../core/logger.js";
 import type { InteractiveProcess, InteractiveProcessLauncher } from "../core/process.js";
 import type { Clock } from "../core/system.js";
+import type { ReportedDenials } from "../permissions/denial-reports.js";
 import { type EventSource, type RunEvent, ToolCallRequested } from "../domain/run/run-events.js";
 import { ClaudeCommandBuilder, type SessionSpec } from "./session-spec.js";
 import { type SessionResult, StreamJsonAdapter } from "./stream-json-adapter.js";
@@ -20,6 +21,8 @@ export interface LiveSessionDeps {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly drafts: Pick<LiveDrafts, "publish">;
+  /** Denials already shown by the permission gate, left out at the end of an answer. */
+  readonly denials: ReportedDenials;
 }
 
 export interface LiveSessionContext {
@@ -60,7 +63,11 @@ export class ClaudeLiveSession {
     this.process = deps.launcher.launchInteractive(
       ClaudeCommandBuilder.from(spec).buildInteractive(deps.claudeBin, deps.baseEnv),
     );
-    this.adapter = new StreamJsonAdapter({ runId: context.runId, source: context.source }, deps.clock);
+    this.adapter = new StreamJsonAdapter(
+      { runId: context.runId, source: context.source },
+      deps.clock,
+      deps.denials,
+    );
     this.log = deps.logger.child({ runId: context.runId, phase: context.source.phase, agent: spec.agent });
     this.log.info("Live session starting", {
       cwd: spec.cwd,

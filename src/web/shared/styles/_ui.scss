@@ -153,6 +153,27 @@
   }
 }
 
+// Disabled, every variant: a dashed outline with muted text, no fill, nothing on hover. No enabled button is dashed,
+// so it reads as "not now" without the faded fill that read as broken (a light grey block in dark mode). Busy
+// buttons are disabled too but keep their look: they're working.
+.btn:disabled:not([aria-busy="true"]) {
+  border-style: dashed;
+  border-color: var(--btn-disabled-line);
+  background: none;
+  color: var(--muted);
+  opacity: 1;
+  filter: none;
+}
+
+.btn-ghost:disabled:not([aria-busy="true"]) {
+  border-color: transparent;
+}
+
+.btn[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.8;
+}
+
 // ---------- panels & page ----------
 .panel {
   display: flex;

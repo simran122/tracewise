@@ -1,5 +1,6 @@
 import { TEXT_LIMITS } from "../../shared/constants.js";
 import type { Clock } from "../core/system.js";
+import type { ReportedDenials } from "../permissions/denial-reports.js";
 import {
   AgentText,
   PermissionDenied,
@@ -105,6 +106,8 @@ export class StreamJsonAdapter {
   constructor(
     private readonly context: AdapterContext,
     private readonly clock: Clock,
+    /** Denials the permission gate already showed: the session's end leaves them out. */
+    private readonly reported: ReportedDenials,
   ) {
     this.handlers = new Map<string, MessageHandler>([
       ["system", (raw, at) => this.adaptSystem(raw, at)],
@@ -216,16 +219,19 @@ export class StreamJsonAdapter {
     const parsed = resultMessageSchema.safeParse(raw);
     if (!parsed.success) return NOTHING;
     const data = parsed.data;
-    const denials = data.permission_denials.map(
-      (denial) =>
-        new PermissionDenied(
-          this.context.runId,
-          at,
-          this.context.source,
-          denial.tool_name,
-          denial.tool_use_id,
-        ),
-    );
+    // The permission gate already showed the denials it decided, when it decided them.
+    const denials = data.permission_denials
+      .filter((denial) => !this.reported.take(denial.tool_use_id))
+      .map(
+        (denial) =>
+          new PermissionDenied(
+            this.context.runId,
+            at,
+            this.context.source,
+            denial.tool_name,
+            denial.tool_use_id,
+          ),
+      );
     return {
       events: [
         ...denials,

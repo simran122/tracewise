@@ -4,7 +4,8 @@ import type { ProjectDto } from "../../../shared/schemas/project.js";
 import { NEW_PROJECT_ID } from "../../app/routes.js";
 import { openNewRun, setProjectFilter } from "../../app/ui-state.js";
 import { useProjects, useRuns } from "../../shared/api/queries.js";
-import { plural, timeAgo } from "../../shared/lib/format.js";
+import { plural } from "../../shared/lib/format.js";
+import { TimeAgo } from "../../shared/ui/TimeAgo.js";
 import { BrandLogo } from "../../shared/ui/BrandLogo.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Icon } from "../../shared/ui/Icon.js";
@@ -71,7 +72,12 @@ const ProjectCard = ({
     </div>
     <p className="muted">
       {plural(runCount, "run")}
-      {lastRun ? ` · last ${timeAgo(lastRun)}` : ""}
+      {lastRun ? (
+        <>
+          {" · last "}
+          <TimeAgo iso={lastRun} />
+        </>
+      ) : null}
       {project.jiraProjectKey ? ` · Jira ${project.jiraProjectKey}` : ""}
     </p>
   </Panel>

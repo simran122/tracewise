@@ -144,7 +144,7 @@ export const buildRcaDocument = (report: RcaReport): RcaDocument => ({
       id: "rootCause",
       title: "Root cause",
       blocks: [
-        new FactsBlock([["Location", report.rootCause.location]]),
+        new FactsBlock([["Location", report.rootCause.location || "Not in code"]]),
         new ParagraphBlock(report.rootCause.mechanism),
       ],
     },

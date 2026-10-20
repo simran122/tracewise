@@ -186,3 +186,45 @@ describe("RcaTab: inconclusive RCAs and Fix it", () => {
     expect(screen.queryByRole("button", { name: "Fix it" })).not.toBeInTheDocument();
   });
 });
+
+describe("RcaTab: the root cause's location and start", () => {
+  it("shows a real repo:path:line as a file chip that copies", async () => {
+    renderTab(run(RCA));
+    await screen.findByText(RCA.title);
+    const verdict = document.querySelector<HTMLElement>(".rca-verdict");
+    if (!verdict) throw new Error("no root-cause block");
+    const chip = within(verdict).getByRole("button", { name: /shop-web:src\/api\/quote\.js:6/ });
+    expect(chip).toHaveClass("copy-chip");
+  });
+
+  it("shows prose in 'location' as plain muted text, with no file icon or copy", async () => {
+    const prose =
+      "parallels-b-v2-0:operational — prl-dev-1 (138.197.30.43) sshd/firewall on :22 (not in source code)";
+    renderTab(run({ ...RCA, rootCause: { ...RCA.rootCause, location: prose } }));
+    const text = await screen.findByText(prose);
+    expect(text.tagName).toBe("P");
+    expect(text).toHaveClass("muted");
+    expect(text.closest(".copy-chip")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Copy parallels/ })).toBeNull();
+  });
+
+  it("shows nothing for an empty location", async () => {
+    renderTab(run({ ...RCA, rootCause: { ...RCA.rootCause, location: "" } }));
+    await screen.findByText(RCA.title);
+    expect(document.querySelector(".rca-verdict .copy-chip, .rca-location-text")).toBeNull();
+  });
+
+  it("shows an exact start as 'Started', and a start in words only as words under Impact", async () => {
+    renderTab(run({ ...RCA, impact: { ...RCA.impact, since: "2026-10-20T06:30:00Z" } }));
+    expect(await screen.findByText("Started")).toBeInTheDocument();
+    expect(screen.getByText(/^20 Oct 2026, \d\d:\d\d$/)).toBeInTheDocument();
+  });
+
+  it("never turns words into a midnight time (run 97dbc07c: 'Since 20 Oct 2026, 00:00')", async () => {
+    const words = "Unknown; first seen 2026-10-20 (likely after the 2026-10-18 OOM RCA)";
+    renderTab(run({ ...RCA, impact: { ...RCA.impact, since: words } }));
+    expect(await screen.findByText(`Started: ${words}`)).toHaveClass("muted");
+    expect(screen.queryByText(/00:00/)).toBeNull();
+    expect(screen.queryByText(/^Since/)).toBeNull();
+  });
+});

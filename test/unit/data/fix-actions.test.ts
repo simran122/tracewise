@@ -1,3 +1,4 @@
+import { NO_DENIAL_REPORTS } from "../../support/fakes.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { EventBus } from "../../../src/server/core/event-bus.js";
@@ -74,7 +75,7 @@ const setup = () => {
     clock,
     60_000,
   );
-  const gate = new PermissionGate(broker, { catalog: tools, approvals });
+  const gate = new PermissionGate(broker, { catalog: tools, approvals }, NO_DENIAL_REPORTS);
   /** Asks the gate, then decides the approval it opened like the user would. */
   const decide = async (request: ReturnType<typeof permissionRequest>, approve: boolean) => {
     const decision = gate.decide(request);

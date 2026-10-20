@@ -11,6 +11,7 @@ import type { ProcessLauncher, RunningProcess } from "../core/process.js";
 import type { Clock } from "../core/system.js";
 import type { EventSource, RunEvent } from "../domain/run/run-events.js";
 import type { LiveDrafts } from "../application/live-drafts.js";
+import type { ReportedDenials } from "../permissions/denial-reports.js";
 import { ClaudeCommandBuilder, type SessionSpec } from "./session-spec.js";
 import { type SessionInit, type SessionResult, StreamJsonAdapter } from "./stream-json-adapter.js";
 
@@ -53,6 +54,8 @@ export class ClaudeSessionRunner implements SessionRunner {
     private readonly baseEnv: Readonly<Record<string, string | undefined>>,
     /** Where text still being written goes, live (never stored). */
     private readonly drafts: Pick<LiveDrafts, "publish">,
+    /** Denials already shown by the permission gate, left out at the session's end. */
+    private readonly denials: ReportedDenials,
   ) {}
 
   async run(spec: SessionSpec, context: SessionContext): Promise<SessionOutcome> {
@@ -61,7 +64,11 @@ export class ClaudeSessionRunner implements SessionRunner {
     if (spec.resumeSessionId) await this.exiting.get(spec.resumeSessionId);
     const processSpec = ClaudeCommandBuilder.from(spec).build(this.config.claudeBin, this.baseEnv);
     const child = this.launcher.launch(processSpec);
-    const adapter = new StreamJsonAdapter({ runId: context.runId, source: context.source }, this.clock);
+    const adapter = new StreamJsonAdapter(
+      { runId: context.runId, source: context.source },
+      this.clock,
+      this.denials,
+    );
     const onAbort = (): void => {
       child.kill();
     };

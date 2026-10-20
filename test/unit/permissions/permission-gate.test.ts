@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../../../src/server/core/event-bus.js";
 import { FixApprovals } from "../../../src/server/data/fix-actions.js";
-import type { RunEvent } from "../../../src/server/domain/run/run-events.js";
+import { PermissionDenied, type RunEvent } from "../../../src/server/domain/run/run-events.js";
+import { DenialReports } from "../../../src/server/permissions/denial-reports.js";
 import { ApprovalBroker } from "../../../src/server/permissions/approval-broker.js";
 import { PermissionGate } from "../../../src/server/permissions/permission-gate.js";
 import type { PermissionRequest } from "../../../src/server/permissions/permission-chain.js";
-import { FixedClock, SequentialIds, silentLogger } from "../../support/fakes.js";
+import { FixedClock, NO_DENIAL_REPORTS, SequentialIds, silentLogger } from "../../support/fakes.js";
 import { HOME, REPO, bash, permissionRequest } from "../../support/permissions.js";
 import { MemoryApprovalStore } from "../../support/memory-approval-store.js";
 
@@ -36,6 +37,7 @@ const gate = (): PermissionGate =>
       60_000,
     ),
     NO_FIXES,
+    NO_DENIAL_REPORTS,
   );
 
 const verdictOf = async (request: PermissionRequest): Promise<string> => (await gate().verdict(request)).kind;
@@ -245,6 +247,54 @@ describe("PermissionGate.decide", () => {
   });
 });
 
+describe("PermissionGate: denials show when they're decided", () => {
+  const setup = () => {
+    const bus = new EventBus<RunEvent>(silentLogger());
+    const events: RunEvent[] = [];
+    bus.subscribe({ notify: (event) => events.push(event) });
+    const broker = new ApprovalBroker(
+      new MemoryApprovalStore(),
+      bus,
+      new SequentialIds(),
+      new FixedClock(),
+      60_000,
+    );
+    const denials = new DenialReports(bus, new FixedClock());
+    return { events, broker, denials, subject: new PermissionGate(broker, NO_FIXES, denials) };
+  };
+  const denied = (events: readonly RunEvent[]) => events.filter((e) => e instanceof PermissionDenied);
+
+  it("publishes PermissionDenied at once for a blocked call, and nothing for an allowed one", async () => {
+    const { events, subject, denials } = setup();
+    await subject.decide({ ...permissionRequest("Read", { file_path: `${REPO}/a.ts` }), toolUseId: "ok-1" });
+    expect(denied(events)).toEqual([]);
+
+    await subject.decide({ ...bash("ssh host"), toolUseId: "toolu_87" });
+    expect(denied(events)).toHaveLength(1);
+    expect(denied(events)[0]).toMatchObject({
+      toolName: "Bash",
+      toolUseId: "toolu_87",
+      source: { phase: "repoInvestigation", repoId: "shop-web" },
+    });
+    // The session's end then leaves it out, once.
+    expect(denials.take("toolu_87")).toBe(true);
+    expect(denials.take("toolu_87")).toBe(false);
+    expect(denials.take("ok-1")).toBe(false);
+  });
+
+  it("publishes it when you deny (or nobody answers) an asked call", async () => {
+    const { events, broker, subject } = setup();
+    const decided = subject.decide(
+      permissionRequest("Bash", { command: "npm test", dangerouslyDisableSandbox: true }, { sandbox: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(denied(events)).toEqual([]);
+    broker.expireRun("run-1", "stopped");
+    expect((await decided).behavior).toBe("deny");
+    expect(denied(events)).toHaveLength(1);
+  });
+});
+
 describe("PermissionGate chain: skills", () => {
   it("allows only skills approved in Tracewise, never the CLI's bundled ones, in any mode", async () => {
     expect(
@@ -271,7 +321,9 @@ describe("PermissionGate.decide in Auto mode", () => {
     const open = auto(
       permissionRequest("mcp__claude-in-chrome__navigate", { url: "https://grafana.example.com" }),
     );
-    expect((await new PermissionGate(broker, NO_FIXES).decide(open)).behavior).toBe("allow");
+    expect((await new PermissionGate(broker, NO_FIXES, NO_DENIAL_REPORTS).decide(open)).behavior).toBe(
+      "allow",
+    );
     expect(store.list({})[0]).toMatchObject({ decidedVia: "auto" });
   });
 
@@ -284,7 +336,7 @@ describe("PermissionGate.decide in Auto mode", () => {
       new FixedClock(),
       60_000,
     );
-    const subject = new PermissionGate(broker, NO_FIXES);
+    const subject = new PermissionGate(broker, NO_FIXES, NO_DENIAL_REPORTS);
 
     expect(await subject.decide(auto(bash("npm test")))).toEqual({
       behavior: "allow",
@@ -327,7 +379,9 @@ describe("PermissionGate.decide in Auto mode", () => {
       new FixedClock(),
       60_000,
     );
-    expect((await new PermissionGate(broker, NO_FIXES).decide(auto(request))).behavior).toBe("deny");
+    expect(
+      (await new PermissionGate(broker, NO_FIXES, NO_DENIAL_REPORTS).decide(auto(request))).behavior,
+    ).toBe("deny");
     expect(store.list({})).toEqual([]);
   });
 });
@@ -345,7 +399,7 @@ describe("PermissionGate: a command that leaves the sandbox you chose", () => {
       new FixedClock(),
       60_000,
     );
-    const subject = new PermissionGate(broker, NO_FIXES);
+    const subject = new PermissionGate(broker, NO_FIXES, NO_DENIAL_REPORTS);
     for (const command of ["npm test", "cat package.json"]) {
       expect(await subject.verdict(unsandboxed(command, true))).toEqual({
         kind: "ask",

@@ -12,7 +12,7 @@ import { unreachableCodeIn } from "../../data/source-health.js";
 import { DATA_SOURCE_LABELS } from "../../../shared/schemas/data-source.js";
 import type { SourceHealth, SourceState } from "../../../shared/schemas/source-health.js";
 import type { EnvironmentProfile } from "../../environment/environment-profile.js";
-import { normaliseText } from "../../../shared/text.js";
+import { normaliseText, uniqueQuestions } from "../../../shared/text.js";
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -48,17 +48,6 @@ const factKey = (where: string, reference: string, text: string): string => {
 
 const evidenceKey = (item: EvidenceItem): string =>
   factKey(item.dataSourceId ?? item.source, item.reference, item.excerpt);
-
-/** Words of a question, order and punctuation aside: "Is the VPN on?" and "is the vpn on" are one question. */
-const questionWords = (question: string): Set<string> =>
-  new Set(normaliseText(question).match(/[\p{L}\p{N}_]{2,}/gu) ?? []);
-
-/** One question repeats another when it asks nothing more: its words are all in the other. */
-const asksNothingNew = (question: string, existing: string): boolean => {
-  const words = questionWords(question);
-  const other = questionWords(existing);
-  return words.size > 0 && [...words].every((word) => other.has(word));
-};
 
 /**
  * Blackboard curated by the Lead. Agents contribute only through their validated findings; the brief keeps
@@ -168,13 +157,14 @@ export class RunBrief {
     }
   }
 
-  /** Adds a question unless one already asks it (same words, any order or wording around them). */
+  /** Adds a question unless one already asks it (nearly the same words); a fuller wording replaces the shorter. */
   addOpenQuestion(question: string): void {
     const clipped = clip(question, BRIEF_LIMITS.statement);
-    if (this.state.openQuestions.some((q) => asksNothingNew(clipped, q))) return;
-    // A fuller wording replaces the questions it covers.
-    const kept = this.state.openQuestions.filter((q) => !asksNothingNew(q, clipped));
-    this.state = { ...this.state, openQuestions: [...kept, clipped].slice(0, BRIEF_LIMITS.questions) };
+    const openQuestions = uniqueQuestions([...this.state.openQuestions, clipped]).slice(
+      0,
+      BRIEF_LIMITS.questions,
+    );
+    this.state = { ...this.state, openQuestions };
   }
 
   /**

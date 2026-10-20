@@ -157,7 +157,7 @@ const LANE_EVENTS: LaneHandlers = {
       lane,
       event.at,
       event.rootCause
-        ? `root-cause candidate at ${event.rootCause.location}${confidenceNote(event)}`
+        ? `root-cause candidate ${event.rootCause.location ? `at ${event.rootCause.location}` : "outside the code"}${confidenceNote(event)}`
         : `nothing wrong found${confidenceNote(event)}`,
     );
   },

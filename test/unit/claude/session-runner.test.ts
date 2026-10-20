@@ -1,3 +1,4 @@
+import { NONE_REPORTED } from "../../../src/server/permissions/denial-reports.js";
 import { describe, expect, it } from "vitest";
 import {
   TimeoutSessionRunner,
@@ -41,6 +42,7 @@ const runner = (launcher: ProcessLauncher): ClaudeSessionRunner =>
       PATH: "/bin",
     },
     { publish: () => undefined },
+    NONE_REPORTED,
   );
 
 /** A process whose output never ends until killed. */
@@ -143,6 +145,7 @@ describe("ClaudeSessionRunner", () => {
       silentLogger(),
       { PATH: "/bin" },
       { publish: (draft) => drafts.push(draft.text) },
+      NONE_REPORTED,
     );
     await expect(subject.run(spec, context())).rejects.toBeInstanceOf(ClaudeSessionError);
     expect(drafts).toEqual(["Looking at", ""]);
@@ -178,7 +181,10 @@ describe("ClaudeSessionRunner", () => {
 
     let resumed = false;
     const resume = subject
-      .run(new ClaudeCommandBuilder("/repo", "next", "opus").resume(outcome.result.sessionId).value, context())
+      .run(
+        new ClaudeCommandBuilder("/repo", "next", "opus").resume(outcome.result.sessionId).value,
+        context(),
+      )
       .then(() => {
         resumed = true;
       });

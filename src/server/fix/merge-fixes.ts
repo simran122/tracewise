@@ -5,6 +5,8 @@ import { type RcaReport, codeChanges } from "../../shared/schemas/rca.js";
 const checkPrefix = (repoId: string): string => `Fix check (${repoId}): `;
 
 const LANDED: ReadonlySet<FixOutcome> = new Set(["applied", "partial"]);
+/** A repo whose fix is done: changed and passing, or its agent found the code already right. */
+const DONE: ReadonlySet<FixOutcome> = new Set(["applied", "notNeeded"]);
 
 const checkLines = (fix: RepoFix): string[] => [
   ...fix.checks.map(
@@ -42,9 +44,10 @@ export const mergeFixes = (rca: RcaReport, fixes: readonly RepoFix[]): RcaReport
     ),
     ...fixes.flatMap(checkLines),
   ];
-  // Only code changes are applied; operational and "no change" entries never hold the status at "partial".
-  const allApplied =
-    landed.length > 0 && codeChanges(rca).every((change) => byRepo.get(change.repoId)?.outcome === "applied");
-  const status = allApplied ? "applied" : landed.length > 0 ? "partial" : rca.fix.status;
+  // Only code changes are applied; operational and "no change" entries never hold the status at "partial", and
+  // neither does a repo whose agent found nothing to change (run 97dbc07c: applied + notNeeded read "partial").
+  const outcomes = new Map(fixes.map((fix) => [fix.repoId, fix.outcome]));
+  const allDone = codeChanges(rca).every((change) => DONE.has(outcomes.get(change.repoId) ?? "failed"));
+  const status = landed.length === 0 ? rca.fix.status : allDone ? "applied" : "partial";
   return { ...rca, fix: { status, changes, verification } };
 };

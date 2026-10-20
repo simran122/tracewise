@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { type RunPhase, type SpecialistName, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import type { BriefCheck } from "../../shared/schemas/brief.js";
 import {
+  type EvidenceItem,
   type FindingsDelta,
   type RcaReport,
   type RcaVerdict,
@@ -16,6 +17,7 @@ import {
   repoFindingsOutputSchema,
   soloRcaOutputSchema,
   triagePlanOutputSchema,
+  withSourceKinds,
 } from "../../shared/schemas/rca.js";
 import { assembleRca } from "../reporting/rca-assembler.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
@@ -223,7 +225,7 @@ export class RunOrchestrator {
       likelyCause: found
         ? {
             statement: solo.rootCause.summary,
-            location: solo.rootCause.location,
+            location: solo.rootCause.location || null,
             confidence: solo.confidence,
           }
         : null,
@@ -250,7 +252,7 @@ export class RunOrchestrator {
         : null,
       confidence: solo.confidence,
       summary: solo.summary,
-      evidence: solo.evidence.slice(0, 25),
+      evidence: this.classified(run, solo.evidence.slice(0, 25)),
       proposedFix: null,
       ruledOut: solo.ruledOut,
       openQuestions: solo.openQuestions,
@@ -271,6 +273,14 @@ export class RunOrchestrator {
     );
     // Nothing to verify when the RCA says it couldn't find the root cause.
     return found ? this.verifyRca(run, drafted, signal) : drafted;
+  }
+
+  /** An agent's evidence with "other" replaced by its data source's kind (the run's sources, from the pre-flight). */
+  private classified<T extends EvidenceItem>(run: Run, items: readonly T[]): T[] {
+    const kinds = new Map(
+      this.deps.sourceGate.health(run.id).map((health) => [health.sourceId, health.kind]),
+    );
+    return withSourceKinds(items, kinds);
   }
 
   private async triage(run: Run, signal: AbortSignal): Promise<TriagePlan> {
@@ -313,7 +323,8 @@ export class RunOrchestrator {
       validator,
       this.context(run, { phase: "triage" }, signal),
     );
-    const plan = this.applyPinnedSpecialist(result.value, request);
+    const pinned = this.applyPinnedSpecialist(result.value, request);
+    const plan = { ...pinned, initialEvidence: this.classified(run, pinned.initialEvidence) };
     run.recordTriage(plan, result.sessionId);
     run.setBrief(RunBrief.fromTriage(plan, environmentProfile(project, request.environment)));
     this.currentBrief(run);
@@ -407,7 +418,12 @@ export class RunOrchestrator {
             { ...this.context(run, source, lane), limits: AGENT_WRAP_UP_LIMITS },
           ),
       });
-      this.publishCompleted(run, source, investigation.repoId, investigation.applyDelta(result.value));
+      this.publishCompleted(
+        run,
+        source,
+        investigation.repoId,
+        investigation.applyDelta({ ...result.value, evidence: this.classified(run, result.value.evidence) }),
+      );
     } catch (error: unknown) {
       if (signal.aborted) throw error;
       this.deps.logger.warn("Cross-check failed; keeping the first findings", {
@@ -537,11 +553,12 @@ export class RunOrchestrator {
             : null;
         },
       });
+      const findings = { ...result.value, evidence: this.classified(run, result.value.evidence) };
       investigation.attachSession(result.sessionId);
-      investigation.complete(result.value);
+      investigation.complete(findings);
       // Into the brief as soon as this lane is done: the Lead and the chat see it while the others still work.
-      this.requireBrief(run).absorb(result.value);
-      this.publishCompleted(run, source, investigation.repoId, result.value);
+      this.requireBrief(run).absorb(findings);
+      this.publishCompleted(run, source, investigation.repoId, findings);
     } catch (error: unknown) {
       const reason = error instanceof AgentStoppedError ? STOPPED_BY_YOU : errorMessage(error);
       investigation.fail(reason);

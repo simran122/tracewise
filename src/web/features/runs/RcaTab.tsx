@@ -5,8 +5,8 @@ import { copyFetchedText } from "../../shared/lib/clipboard.js";
 import { Button } from "../../shared/ui/Button.js";
 import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import type { RunDetail } from "../../../shared/schemas/api.js";
-import type { RcaReport } from "../../../shared/schemas/rca.js";
-import type { FixOutcome } from "../../../shared/schemas/fix.js";
+import { type RcaReport, parseCodeLocation } from "../../../shared/schemas/rca.js";
+import { FIX_OUTCOME_LABEL, type FixOutcome } from "../../../shared/schemas/fix.js";
 import { useTimeZone } from "../../shared/api/queries.js";
 import type { Tone } from "../../shared/lib/status.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
@@ -31,7 +31,7 @@ import { DraftToJira } from "./DraftToJira.js";
 import { FixConfirm, fixAvailability } from "./FixConfirm.js";
 import { collectEvidence } from "./evidence.js";
 import { EvidenceCard, type EvidenceOrigins, useEvidenceOrigins } from "./EvidenceCard.js";
-import { KEY_EVIDENCE, rcaRepoIds, timelineRows, verdictState } from "./rca-view.js";
+import { KEY_EVIDENCE, impactStart, rcaRepoIds, timelineRows, verdictState } from "./rca-view.js";
 
 /** A section of the RCA: a line icon and a heading, in a fixed scan order. */
 const Section = ({
@@ -265,7 +265,7 @@ const FixReports = ({ run }: { readonly run: RunDetail }): ReactElement | null =
         <li key={fix.repoId} className="stack">
           <span className="row">
             <b className="mono">{fix.repoId}</b>
-            <Pill tone={FIX_TONE[fix.outcome]}>{fix.outcome}</Pill>
+            <Pill tone={FIX_TONE[fix.outcome]}>{FIX_OUTCOME_LABEL[fix.outcome]}</Pill>
             <span className="muted">
               {fix.filesChanged.length === 1 ? "1 file" : `${String(fix.filesChanged.length)} files`}
             </span>
@@ -299,7 +299,7 @@ const SummaryCard = ({
   const inconclusive = rca.rootCause.kind === "inconclusive";
   const fix = fixAvailability(run);
   const fixReasonId = useId();
-  const since = rca.impact.since && !Number.isNaN(Date.parse(rca.impact.since)) ? rca.impact.since : null;
+  const start = impactStart(rca.impact.since);
   const repoIds = rcaRepoIds(run);
   return (
     <Panel className="rca-summary">
@@ -356,7 +356,7 @@ const SummaryCard = ({
                 <InlineMarkdown>{rca.rootCause.mechanism}</InlineMarkdown>
               </p>
             )}
-            <CopyChip text={rca.rootCause.location} mark={<Icon name="file-code" size={13} />} />
+            <RootCauseLocation location={rca.rootCause.location} />
           </div>
         </div>
       )}
@@ -365,10 +365,10 @@ const SummaryCard = ({
           <Icon name="server" size={14} />
           <b>{rca.impact.environment}</b>
         </span>
-        {since ? (
+        {start?.kind === "instant" ? (
           <span>
             <Icon name="clock" size={14} />
-            Since <b>{dateTime(since, timeZone)}</b>
+            Started <b>{dateTime(start.at, timeZone)}</b>
           </span>
         ) : null}
         {repoIds.length > 0 ? (
@@ -383,6 +383,22 @@ const SummaryCard = ({
       <Clamped text={rca.summary} />
     </Panel>
   );
+};
+
+/**
+ * Where the root cause is: a file pointer that copies, only when it really is repo:path[:line]. Older RCAs may hold
+ * prose here (an operational cause): shown as plain text, without the file icon or copy.
+ */
+const RootCauseLocation = ({ location }: { readonly location: string }): ReactElement | null => {
+  if (parseCodeLocation(location))
+    return <CopyChip text={location} mark={<Icon name="file-code" size={13} />} />;
+  return location.trim() ? <p className="muted rca-location-text">{location}</p> : null;
+};
+
+/** A start the agent described in words (not an exact time): shown as written, under the impact. */
+const ImpactStartText = ({ since }: { readonly since: string | undefined }): ReactElement | null => {
+  const start = impactStart(since);
+  return start?.kind === "text" ? <p className="muted">Started: {start.text}</p> : null;
 };
 
 const Timeline = ({
@@ -529,6 +545,7 @@ const Report = ({ rca, run }: { readonly rca: RcaReport; readonly run: RunDetail
         <p>
           <InlineMarkdown>{rca.impact.affected}</InlineMarkdown>
         </p>
+        <ImpactStartText since={rca.impact.since} />
       </Section>
       <Fix rca={rca} run={run} origins={origins} />
       <Section icon="terminal" title="Reproduction">

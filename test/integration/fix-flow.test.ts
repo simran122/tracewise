@@ -229,7 +229,7 @@ describe("Fix it (code fixes)", () => {
     expect(statuses.slice(-4)).toEqual(["fixing", "awaitingApproval", "fixing", "succeeded"]);
     expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(["fixStarted", "fixFinished"]));
     const lead = events.flatMap((e) => (e.type === "agentMessage" ? [e.text] : []));
-    expect(lead.at(-1)).toMatch(/^Fix finished \(applied\)[\s\S]*shop-web: applied \(1 file; npm test ✓\)/);
+    expect(lead.at(-1)).toMatch(/^Fix finished: 1 applied\.[\s\S]*shop-web: applied \(1 file; npm test ✓\)/);
   });
 
   it("in Auto mode, applies it without asking and records the approval as automatic", async () => {

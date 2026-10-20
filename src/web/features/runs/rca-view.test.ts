@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { timelineRows } from "./rca-view.js";
+import { impactStart, timelineRows } from "./rca-view.js";
 
 describe("timelineRows", () => {
   const zone = "Asia/Kolkata";
@@ -37,5 +37,25 @@ describe("timelineRows", () => {
       ["around lunch", null, null],
       ["16:30:00", null, "Sun 18 Oct"],
     ]);
+  });
+});
+
+describe("impactStart", () => {
+  it.each([
+    ["2026-10-20T06:30:00Z", { kind: "instant", at: "2026-10-20T06:30:00Z" }],
+    ["2026-10-20T12:00:00.000+05:30", { kind: "instant", at: "2026-10-20T12:00:00.000+05:30" }],
+    ["2026-10-20", { kind: "text", text: "2026-10-20" }],
+    ["Unknown; first seen 2026-10-20", { kind: "text", text: "Unknown; first seen 2026-10-20" }],
+    ["  ", null],
+    [undefined, null],
+  ] as const)("%j", (since, start) => {
+    expect(impactStart(since)).toEqual(start);
+  });
+});
+
+describe("timelineRows: a date alone", () => {
+  it("stays as written instead of becoming a midnight clock time", () => {
+    const [row] = timelineRows([{ at: "2026-10-20", event: "Every server check fails" }], "Asia/Kolkata");
+    expect(row).toMatchObject({ time: "2026-10-20", gap: null, day: null });
   });
 });

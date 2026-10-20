@@ -1,3 +1,4 @@
+import { NONE_REPORTED } from "../../../src/server/permissions/denial-reports.js";
 import { describe, expect, it, vi } from "vitest";
 import { ClaudeLiveSession } from "../../../src/server/claude/live-session.js";
 import { ClaudeCommandBuilder } from "../../../src/server/claude/session-spec.js";
@@ -148,6 +149,7 @@ const setup = (reply: (message: Message, process: ScriptedProcess) => void = ech
       clock: new FixedClock(),
       logger: silentLogger(),
       drafts: { publish: () => undefined },
+      denials: NONE_REPORTED,
     },
     { runId: "run-1", source: { phase: "triage" }, onEvent: (event) => events.push(event) },
   );

@@ -1,5 +1,6 @@
 import type { FixActionCatalog, FixApprovals } from "../data/fix-actions.js";
 import type { ApprovalBroker } from "./approval-broker.js";
+import type { DenialReports } from "./denial-reports.js";
 import {
   BrowserScopeHandler,
   DangerousCommandHandler,
@@ -42,6 +43,8 @@ export class PermissionGate {
   constructor(
     private readonly approvals: ApprovalBroker,
     private readonly fixes: FixActionGate,
+    /** Each denial shows in the chat when it's decided, not when the session ends. */
+    private readonly denials: Pick<DenialReports, "report">,
   ) {
     const handlers: PermissionHandler[] = [
       new SecretAccessHandler(),
@@ -72,6 +75,12 @@ export class PermissionGate {
   }
 
   async decide(request: PermissionRequest): Promise<PromptToolDecision> {
+    const decision = await this.judge(request);
+    if (decision.behavior === "deny") this.denials.report(request);
+    return decision;
+  }
+
+  private async judge(request: PermissionRequest): Promise<PromptToolDecision> {
     const verdict = await this.chain.handle(request);
     if (verdict.kind === "allow") return { behavior: "allow", updatedInput: request.input };
     if (verdict.kind === "deny") return { behavior: "deny", message: verdict.message };

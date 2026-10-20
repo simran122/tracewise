@@ -5,7 +5,8 @@ import { ALL_PROJECTS, openNewRun, projectFilter } from "../../app/ui-state.js";
 import { usePendingApprovals, useProjects, useRuns } from "../../shared/api/queries.js";
 import { leadAgent, specialistOptions } from "../../shared/lib/agents.js";
 import { Icon } from "../../shared/ui/Icon.js";
-import { plural, timeAgo } from "../../shared/lib/format.js";
+import { plural } from "../../shared/lib/format.js";
+import { TimeAgo } from "../../shared/ui/TimeAgo.js";
 import { RUN_STATUS, type Tone } from "../../shared/lib/status.js";
 import { useStore } from "../../shared/lib/store.js";
 import { AgentIcon } from "../../shared/ui/AgentIcon.js";
@@ -141,7 +142,7 @@ export const OverviewPage = (): ReactElement => {
                       <span className="grow">
                         <span className="ellipsis run-title">{runTitle(run)}</span>
                         <span className="muted run-preview">
-                          {run.projectId} · {run.environment} · {timeAgo(run.updatedAt)}
+                          {run.projectId} · {run.environment} · <TimeAgo iso={run.updatedAt} />
                         </span>
                       </span>
                       <StatusPill status={run.status} />
@@ -171,7 +172,9 @@ export const OverviewPage = (): ReactElement => {
                       <span className="mono ellipsis grow">
                         {toolLabel(approval.toolName)} · {JSON.stringify(approval.input).slice(0, 60)}
                       </span>
-                      <Pill tone="warn">{timeAgo(approval.createdAt)}</Pill>
+                      <Pill tone="warn">
+                        <TimeAgo iso={approval.createdAt} />
+                      </Pill>
                     </li>
                   ))}
                 </ul>

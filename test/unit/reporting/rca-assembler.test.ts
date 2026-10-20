@@ -86,6 +86,34 @@ describe("assembleRca", () => {
     expect(rca.fix.changes).toEqual([{ repoId: "shop-web", kind: "code", description: "Rename to qty" }]);
   });
 
+  it("merges near-duplicate open questions from the Lead and the specialists", () => {
+    const rca = assembleRca(
+      {
+        ...sampleRcaNarrative(),
+        openQuestions: [
+          "Should dev get a Coroot agent so its logs, restarts and OOM kills can be seen without SSH?",
+        ],
+      },
+      {
+        triage: sampleTriagePlan(),
+        findings: [
+          {
+            ...sampleFindings("shop-api", "dbg-api-debugger"),
+            openQuestions: [
+              "Should dev get a Coroot or node-exporter agent so that restarts and OOM kills can be seen without SSH?",
+              "Which db index does the dev REDIS_URL use?",
+            ],
+          },
+        ],
+        failed: [],
+      },
+    );
+    expect(rca.openQuestions).toEqual([
+      "Should dev get a Coroot or node-exporter agent so that restarts and OOM kills can be seen without SSH?",
+      "Which db index does the dev REDIS_URL use?",
+    ]);
+  });
+
   it("keeps at most 40 evidence items, the specialists' first", () => {
     const many = {
       ...web,

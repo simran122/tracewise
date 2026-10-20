@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import type { ApprovalDto, RunSummary } from "../../../shared/schemas/api.js";
 import { useJiraUpdates, usePendingApprovals, useRuns } from "../../shared/api/queries.js";
-import { timeAgo } from "../../shared/lib/format.js";
+import { TimeAgo } from "../../shared/ui/TimeAgo.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { EmptyState, PageHeader } from "../../shared/ui/Panel.js";
 import { Pill } from "../../shared/ui/Pill.js";
@@ -21,7 +21,9 @@ const Context = ({
       {run ? runTitle(run) : approval.runId}
     </Link>
     {approval.source.repoId ? <span className="mono">{approval.source.repoId}</span> : null}
-    <span>{timeAgo(approval.createdAt)}</span>
+    <span>
+      <TimeAgo iso={approval.createdAt} />
+    </span>
   </span>
 );
 

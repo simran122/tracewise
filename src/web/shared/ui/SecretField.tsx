@@ -1,5 +1,5 @@
 import { type ReactElement, useId, useState } from "react";
-import { timeAgo } from "../lib/format.js";
+import { TimeAgo } from "./TimeAgo.js";
 import { Button } from "./Button.js";
 import { Icon } from "./Icon.js";
 
@@ -116,7 +116,13 @@ export const SecretField = ({
       ) : (
         <div className="secret-saved" id={id}>
           <span className="secret-saved-text">
-            <Icon name="check" size={14} /> Saved{updatedAt ? ` · updated ${timeAgo(updatedAt)}` : ""}
+            <Icon name="check" size={14} /> Saved
+            {updatedAt ? (
+              <>
+                {" · updated "}
+                <TimeAgo iso={updatedAt} />
+              </>
+            ) : null}
           </span>
           <Button
             size="sm"

@@ -803,6 +803,13 @@
   min-width: 0;
 }
 
+// A root cause that isn't in code (older RCAs held prose in "location"): words, not a file pointer.
+.rca-location-text {
+  display: block;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 // The first read of the page: one step above body text.
 .doc .rca-verdict-statement {
   color: var(--fg);

@@ -16,7 +16,7 @@ import {
   toRunQuery,
 } from "./history-filters.js";
 import { leadAgent } from "../../shared/lib/agents.js";
-import { timeAgo } from "../../shared/lib/format.js";
+import { TimeAgo } from "../../shared/ui/TimeAgo.js";
 import { RUN_STATUS } from "../../shared/lib/status.js";
 import { cx } from "../../shared/lib/cx.js";
 import { useStore } from "../../shared/lib/store.js";
@@ -42,7 +42,7 @@ const RunItem = ({ run }: { readonly run: RunSummary }): ReactElement => {
         <span className="run-line">
           <span className="run-title ellipsis">{runTitle(run)}</span>
           <time className="run-time" dateTime={run.updatedAt}>
-            {timeAgo(run.updatedAt)}
+            <TimeAgo iso={run.updatedAt} />
           </time>
         </span>
         <span className="run-preview ellipsis">

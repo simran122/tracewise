@@ -123,3 +123,6 @@ export const NO_SSH_KEYS = {
 
 /** No API addresses confirmed in chat yet. */
 export const NO_API_ADDRESSES = { addressOf: (): null => null };
+
+/** A permission gate's denial reports, dropped (tests that don't look at the chat). */
+export const NO_DENIAL_REPORTS = { report: (): void => undefined };

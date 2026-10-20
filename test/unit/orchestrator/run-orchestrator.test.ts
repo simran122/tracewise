@@ -677,6 +677,51 @@ describe("source reachability", () => {
       "Redis 'Cache': unreachable (ECONNREFUSED) during the run (Needs WireGuard).",
     );
   });
+
+  it("gives an agent's 'other' evidence its data source's kind, in the findings and the RCA", async () => {
+    const health: SourceHealth[] = [
+      unreachable({ sourceId: "cache", name: "Cache", kind: "redis", state: "reachable", code: null }),
+      unreachable({ sourceId: "dev-host", state: "reachable", code: null }),
+    ];
+    const gate: SourceGate = { check: () => Promise.resolve(), health: () => health };
+    const fromSources = (spec: SessionSpec) => ({
+      ...sampleFindings(repoOfSpec(spec), specialistOf(spec)),
+      evidence: [
+        {
+          kind: "other" as const,
+          source: "redis_info stats",
+          reference: "rejected_connections",
+          excerpt: "0",
+          dataSourceId: "cache",
+        },
+        {
+          kind: "other" as const,
+          source: "server_diagnose",
+          reference: `docker_ps ${repoOfSpec(spec)}`,
+          excerpt: "up",
+          dataSourceId: "dev-host",
+        },
+      ],
+    });
+    const { execute } = setup(
+      (spec, index) =>
+        spec.agent !== TRIAGE_AGENT_NAME && spec.resumeSessionId === null
+          ? { structuredOutput: fromSources(spec) }
+          : happyScript(spec, index),
+      2,
+      0,
+      NO_BROWSER,
+      gate,
+    );
+    const run = await execute();
+    const kinds = run.investigations.flatMap((inv) => inv.findings?.evidence.map((e) => e.kind) ?? []);
+    expect(kinds).toEqual(["cache", "log", "cache", "log"]);
+    expect(run.rca?.evidence.filter((e) => e.dataSourceId).map((e) => e.kind)).toEqual([
+      "cache",
+      "log",
+      "log",
+    ]);
+  });
 });
 
 describe("withSkillsUsed", () => {

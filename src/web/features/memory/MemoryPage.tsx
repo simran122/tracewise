@@ -13,7 +13,8 @@ import type { MemorySearch } from "../../app/routes.js";
 import { ALL_PROJECTS, projectFilter } from "../../app/ui-state.js";
 import { useMemory } from "../../shared/api/memory.js";
 import { useProjects, useTimeZone } from "../../shared/api/queries.js";
-import { dateTime, timeAgo } from "../../shared/lib/format.js";
+import { dateTime } from "../../shared/lib/format.js";
+import { TimeAgo } from "../../shared/ui/TimeAgo.js";
 import { SEVERITY_TONE, type Tone } from "../../shared/lib/status.js";
 import { useStore } from "../../shared/lib/store.js";
 import { type Column, DataTable, Pagination, TableSkeleton } from "../../shared/ui/DataTable.js";
@@ -105,7 +106,10 @@ const columns = (
     key: "cause",
     header: "Root cause",
     render: (fix) => (
-      <code className="cell-ellipsis memory-cause" title={`${fix.rootCause.location} — ${fix.rootCause.mechanism}`}>
+      <code
+        className="cell-ellipsis memory-cause"
+        title={`${fix.rootCause.location} — ${fix.rootCause.mechanism}`}
+      >
         {fix.rootCause.location}
       </code>
     ),
@@ -117,7 +121,7 @@ const columns = (
     width: "10%",
     render: (fix) => (
       <time dateTime={fix.createdAt} title={dateTime(fix.createdAt, timeZone)}>
-        {timeAgo(fix.createdAt)}
+        <TimeAgo iso={fix.createdAt} />
       </time>
     ),
   },

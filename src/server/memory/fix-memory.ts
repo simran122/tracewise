@@ -8,7 +8,7 @@ import type {
   PastFix,
   SortDirection,
 } from "../../shared/schemas/memory.js";
-import { type RcaReport, rcaReportSchema } from "../../shared/schemas/rca.js";
+import { type RcaReport, parseCodeLocation, rcaReportSchema } from "../../shared/schemas/rca.js";
 import type { Observer } from "../core/event-bus.js";
 import type { Logger } from "../core/logger.js";
 import { errorMessage } from "../core/errors.js";
@@ -33,6 +33,12 @@ const DELETE_SQL = "DELETE FROM fix_memory WHERE run_id = :run";
 /** `repo:path:line` → `repo:path`, so files match whatever line they were at. */
 const fileOf = (location: string): string => location.replace(/:\d+(?::\d+)?$/, "");
 
+/** The root cause's file, when it is in code. */
+const rootCauseFiles = (location: string): string[] => {
+  const parts = parseCodeLocation(location);
+  return parts ? [`${parts.repoId}:${parts.path}`] : [];
+};
+
 /** The searchable text of one RCA, by column. */
 const document = (run: string, project: string, rca: RcaReport): Record<string, SQLInputValue> => ({
   run,
@@ -42,7 +48,7 @@ const document = (run: string, project: string, rca: RcaReport): Record<string, 
   rootCause: [rca.rootCause.location, rca.rootCause.mechanism, ...rca.contributingFactors].join("\n"),
   files: [
     ...new Set([
-      fileOf(rca.rootCause.location),
+      ...rootCauseFiles(rca.rootCause.location),
       ...rca.evidence.filter((e) => e.kind === "code").map((e) => fileOf(e.reference)),
       ...rca.fix.changes.map((c) => c.repoId),
     ]),

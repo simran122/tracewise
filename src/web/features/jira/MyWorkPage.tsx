@@ -3,7 +3,8 @@ import type { JiraTicketSummary } from "../../../shared/schemas/jira.js";
 import { ALL_PROJECTS, openRunFromTicket, projectFilter } from "../../app/ui-state.js";
 import { errorText } from "../../shared/api/http.js";
 import { useJiraMyWork, usePrepareJiraRun, useProjects, useTimeZone } from "../../shared/api/queries.js";
-import { dateTime, timeAgo } from "../../shared/lib/format.js";
+import { dateTime } from "../../shared/lib/format.js";
+import { TimeAgo } from "../../shared/ui/TimeAgo.js";
 import { useStore } from "../../shared/lib/store.js";
 import { type Column, DataTable, Pagination, TableSkeleton } from "../../shared/ui/DataTable.js";
 import { Button } from "../../shared/ui/Button.js";
@@ -53,7 +54,7 @@ const columns = (
     render: (ticket) =>
       ticket.updated ? (
         <time dateTime={ticket.updated} title={dateTime(ticket.updated, timeZone)}>
-          {timeAgo(ticket.updated)}
+          <TimeAgo iso={ticket.updated} />
         </time>
       ) : (
         "—"

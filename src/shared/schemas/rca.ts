@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CONFIDENCE_LEVELS, SPECIALIST_NAMES, TEXT_LIMITS } from "../constants.js";
+import type { DataSourceKind } from "./data-source.js";
 
 /**
  * Contracts the agents must return via `claude --json-schema`, and the shapes stored for each run.
@@ -29,7 +30,9 @@ export const evidenceKindSchema = z.enum([
   "code",
   "log",
   "trace",
+  "metric",
   "query",
+  "cache",
   "browser",
   "ticket",
   "pipeline",
@@ -39,7 +42,9 @@ export const evidenceKindSchema = z.enum([
 ]);
 
 export const evidenceItemSchema = z.strictObject({
-  kind: evidenceKindSchema,
+  kind: evidenceKindSchema.describe(
+    'What it is: "log" server or pod logs and diagnostics · "query" a database read · "cache" Redis · "metric" Coroot or metrics · "trace" a request trace · "code" · "config" · "browser" · "web" a page or HTTP API · "other" only when none fits',
+  ),
   source: text.describe("Where it came from, e.g. repo id, log source, data source name, URL"),
   reference: text.describe("Precise pointer: repo:path:line, log timestamp, query, request id"),
   excerpt: z.string().max(TEXT_LIMITS.evidenceExcerpt).describe("Verbatim excerpt (redacted)"),
@@ -54,6 +59,30 @@ export const evidenceItemSchema = z.strictObject({
     ),
 });
 
+/**
+ * What a data source's evidence is (lookup map). An agent's "other" from a source the run knows takes its source's
+ * kind (run 97dbc07c: server and Redis reads all showed "other").
+ */
+export const EVIDENCE_KIND_OF_SOURCE: Readonly<Record<DataSourceKind, EvidenceKind>> = {
+  postgres: "query",
+  mongodb: "query",
+  redis: "cache",
+  coroot: "metric",
+  server: "log",
+  kubernetes: "log",
+  api: "web",
+};
+
+/** Items with "other" replaced by their data source's kind, when `sourceKinds` knows the source. */
+export const withSourceKinds = <T extends EvidenceItem>(
+  items: readonly T[],
+  sourceKinds: ReadonlyMap<string, DataSourceKind>,
+): T[] =>
+  items.map((item) => {
+    const source = item.kind === "other" && item.dataSourceId ? sourceKinds.get(item.dataSourceId) : undefined;
+    return source ? { ...item, kind: EVIDENCE_KIND_OF_SOURCE[source] } : item;
+  });
+
 /** The same item as written by an agent: only the lines that matter. */
 export const evidenceItemOutputSchema = evidenceItemSchema.extend({
   excerpt: z
@@ -62,10 +91,44 @@ export const evidenceItemOutputSchema = evidenceItemSchema.extend({
     .describe("Verbatim excerpt (redacted): only the lines that prove the point"),
 });
 
+/** A code location as `repoId:path[:line[-line]]`: the only shape shown as a file pointer. */
+export interface CodeLocationParts {
+  readonly repoId: string;
+  readonly path: string;
+  readonly line: string | null;
+}
+
+const CODE_LOCATION = /^([\w.-]+):([^\s:]+)(?::(\d+(?:-\d+)?))?$/u;
+
+/**
+ * The parts of a location that really is `repoId:path[:line]`, or null for anything else (run 97dbc07c stored
+ * "parallels-b-v2-0:operational — prl-dev-1 … :22 (not in source code)", which isn't a place in any file).
+ */
+export const parseCodeLocation = (location: string): CodeLocationParts | null => {
+  const match = CODE_LOCATION.exec(location.trim());
+  if (!match?.[1] || !match[2]) return null;
+  return { repoId: match[1], path: match[2], line: match[3] ?? null };
+};
+
+/**
+ * Where a root cause is: a code location, or "" when the cause isn't in code (operational, inconclusive). Stored
+ * RCAs from before this rule may hold prose here: the UI shows only a parsed location as a file pointer.
+ */
+const locationSchema = z
+  .string()
+  .max(TEXT_LIMITS.freeText)
+  .describe(
+    'repoId:path:line of the code at fault, nothing else; "" when the cause isn\'t in code (operational: config, infra, network) or is inconclusive. Say those in the summary and mechanism, never here',
+  );
+
 export const codeLocationSchema = z.strictObject({
-  location: text.describe("repoId:path:line"),
+  location: locationSchema,
   mechanism: text.describe("How this defect produces the symptom"),
 });
+
+/** A root cause in one line for prompts and digests: "repo:path:line — mechanism", or the mechanism alone. */
+export const rootCauseLine = (cause: { readonly location: string; readonly mechanism: string }): string =>
+  cause.location ? `${cause.location} — ${cause.mechanism}` : cause.mechanism;
 
 /** The RCA's root cause: the location and mechanism, plus the one sentence a reader scans first. */
 const rootCauseSummarySchema = z
@@ -98,7 +161,6 @@ export const rcaRootCauseSchema = codeLocationSchema.extend({
 /** What the Lead or solo agent writes: the one-sentence summary and the kind are required. */
 export const rcaRootCauseOutputSchema = codeLocationSchema.extend({
   kind: rootCauseKindSchema,
-  location: text.describe('repoId:path:line; when "inconclusive", the best-supported candidate or "unknown"'),
   summary: rootCauseSummarySchema,
 });
 
@@ -280,7 +342,10 @@ export const rcaReportSchema = z.strictObject({
   impact: z.strictObject({
     environment: z.string().min(1),
     affected: text,
-    since: z.string().optional(),
+    since: z
+      .string()
+      .optional()
+      .describe("When the problem started, as an ISO-8601 instant with offset; omit it when unknown"),
     severity: z.enum(["sev1", "sev2", "sev3", "sev4"]),
   }),
   timeline: z.array(z.strictObject({ at: z.string().optional(), event: text })).min(1),
@@ -395,7 +460,7 @@ export const rcaHeadline = (rca: RcaReport): RcaHeadline => ({
   rootCause:
     rca.rootCause.kind === "inconclusive"
       ? `Inconclusive: ${rca.rootCause.summary ?? rca.rootCause.mechanism}`
-      : `${rca.rootCause.summary ?? rca.rootCause.mechanism} (${rca.rootCause.location})`,
+      : `${rca.rootCause.summary ?? rca.rootCause.mechanism}${rca.rootCause.location ? ` (${rca.rootCause.location})` : ""}`,
   confidence: rca.confidence,
   fixes: rca.fix.changes.map((change) => `${change.repoId} (${change.kind}): ${change.description}`),
 });

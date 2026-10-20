@@ -3,6 +3,25 @@ import type { RcaReport } from "../../../shared/schemas/rca.js";
 import { clockTime, dayLabel, gap } from "../../shared/lib/format.js";
 import type { RcaVerdictState } from "../../shared/lib/status.js";
 
+/** An exact instant with its offset: a date alone or prose isn't one. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/u;
+
+/** When the problem started: an exact instant, the agent's words, or nothing. */
+export type ImpactStart =
+  { readonly kind: "instant"; readonly at: string } | { readonly kind: "text"; readonly text: string } | null;
+
+/**
+ * `impact.since` is the agent's text. Only an exact instant is shown as a time: run 97dbc07c wrote "Unknown; first
+ * seen 2026-10-20 (…)", which the browser's lenient date parser read as midnight ("Since 20 Oct 2026, 00:00").
+ */
+export const impactStart = (since: string | undefined): ImpactStart => {
+  const value = since?.trim();
+  if (!value) return null;
+  return ISO_INSTANT.test(value) && !Number.isNaN(Date.parse(value))
+    ? { kind: "instant", at: value }
+    : { kind: "text", text: value };
+};
+
 export interface TimelineRow {
   readonly key: string;
   /** Clock time in the user's zone; the agent's raw text when it isn't a date; null when there's none. */
@@ -21,7 +40,8 @@ export const timelineRows = (timeline: RcaReport["timeline"], timeZone: string):
   let previous: number | null = null;
   let previousDay: string | null = null;
   return timeline.map((entry, index) => {
-    const ms = entry.at ? Date.parse(entry.at) : Number.NaN;
+    // Only an exact instant goes on the clock: a date alone ("2026-10-20") isn't midnight in any zone.
+    const ms = entry.at && ISO_INSTANT.test(entry.at) ? Date.parse(entry.at) : Number.NaN;
     if (Number.isNaN(ms)) {
       return {
         key: `${index}`,

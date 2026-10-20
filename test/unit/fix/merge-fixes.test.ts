@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeFixes } from "../../../src/server/fix/merge-fixes.js";
+import { fixOutcomeCounts } from "../../../src/shared/schemas/fix.js";
 import { sampleRca, sampleRepoFix } from "../../support/samples.js";
 
 const twoRepoRca = () =>
@@ -56,5 +57,33 @@ describe("mergeFixes", () => {
       "Fix check (shop-web): passed npm test — 12 passed",
     ]);
     expect(second.fix.status).toBe("applied");
+  });
+
+  it("is applied when every repo is applied or needed no change (run 97dbc07c read 'partial')", () => {
+    const rca = mergeFixes(twoRepoRca(), [
+      sampleRepoFix(),
+      sampleRepoFix({ repoId: "shop-api", outcome: "notNeeded", checks: [] }),
+    ]);
+    expect(rca.fix.status).toBe("applied");
+    // The repo that needed nothing keeps its proposal text: nothing landed there.
+    expect(rca.fix.changes[1]).toEqual({ repoId: "shop-api", kind: "code", description: "Validate qty" });
+  });
+
+  it("keeps the proposal when every repo needed no change", () => {
+    const rca = mergeFixes(sampleRca(), [sampleRepoFix({ outcome: "notNeeded", checks: [] })]);
+    expect(rca.fix.status).toBe("proposed");
+  });
+});
+
+describe("fixOutcomeCounts", () => {
+  it.each([
+    [["applied", "notNeeded"], "1 applied, 1 not needed"],
+    [["applied", "applied"], "2 applied"],
+    [["partial", "applied"], "1 applied, 1 partial"],
+    [["failed"], "1 failed"],
+    [["notNeeded", "notNeeded"], "2 not needed"],
+    [[], "no repo reported"],
+  ] as const)("%j reads %s", (outcomes, label) => {
+    expect(fixOutcomeCounts(outcomes)).toBe(label);
   });
 });

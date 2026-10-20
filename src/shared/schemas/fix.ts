@@ -11,6 +11,21 @@ const text = z.string().min(1).max(TEXT_LIMITS.freeText);
 export const FIX_OUTCOMES = ["applied", "partial", "failed", "notNeeded"] as const;
 export type FixOutcome = (typeof FIX_OUTCOMES)[number];
 
+/** How an outcome reads in a sentence ("1 applied, 1 not needed"). */
+export const FIX_OUTCOME_LABEL: Readonly<Record<FixOutcome, string>> = {
+  applied: "applied",
+  partial: "partial",
+  failed: "failed",
+  notNeeded: "not needed",
+};
+
+/** The fix phase's per-repo outcomes counted, in a fixed order: "1 applied, 1 not needed"; "no repo reported". */
+export const fixOutcomeCounts = (outcomes: readonly FixOutcome[]): string =>
+  FIX_OUTCOMES.flatMap((outcome) => {
+    const count = outcomes.filter((o) => o === outcome).length;
+    return count > 0 ? [`${String(count)} ${FIX_OUTCOME_LABEL[outcome]}`] : [];
+  }).join(", ") || "no repo reported";
+
 export const fixCheckSchema = z.strictObject({
   kind: z.enum(["test", "lint", "typecheck", "build", "other"]),
   command: z.string().min(1).max(500).describe("The exact command you ran, e.g. npm test"),
