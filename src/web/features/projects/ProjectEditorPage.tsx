@@ -50,12 +50,24 @@ type Form = UseFormReturn<ProjectInput, unknown, ProjectDto>;
 
 const projectRoute = getRouteApi("/projects/$projectId");
 
-const BLANK: ProjectInput = {
+/**
+ * The form's copy of a project: every optional field present, unset ones as `undefined`. A registered empty field
+ * writes its key into the form values, and React Hook Form's dirty check compares key sets, so defaults without
+ * those keys would keep an undone edit "unsaved".
+ */
+const toFormValues = (project: ProjectInput): ProjectInput => ({
+  ...project,
+  jiraProjectKey: project.jiraProjectKey,
+  bitbucketWorkspace: project.bitbucketWorkspace,
+  repos: project.repos.map((repo) => ({ ...repo, bitbucketRepo: repo.bitbucketRepo })),
+});
+
+const BLANK: ProjectInput = toFormValues({
   id: "",
   name: "",
   repos: [{ id: "", name: "", role: "frontend", stack: "react", localPath: "", primary: true }],
   environments: [{ kind: "local", access: "readWrite", urls: [] }],
-};
+});
 
 const TABS: readonly { readonly value: ProjectTab; readonly label: string }[] = [
   { value: "general", label: "General" },
@@ -572,7 +584,7 @@ export const ProjectEditorPage = (): ReactElement => {
 
   useEffect(() => {
     // A newer saved copy (another tab, a refetch) never wipes what you're typing.
-    if (existing) form.reset(existing, { keepDirtyValues: true });
+    if (existing) form.reset(toFormValues(existing), { keepDirtyValues: true });
   }, [existing, form]);
 
   // Leaving the project with unsaved edits asks first; switching tabs (same path) keeps them, so it doesn't.
@@ -598,7 +610,7 @@ export const ProjectEditorPage = (): ReactElement => {
       (isNew ? create.mutate : update.mutate)(project, {
         onSuccess: () => {
           setNote({ tone: "ok", text: "Saved" });
-          form.reset(project);
+          form.reset(toFormValues(project));
           if (isNew)
             void navigate({
               to: "/projects/$projectId",

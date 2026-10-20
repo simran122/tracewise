@@ -129,6 +129,50 @@ describe("ProjectEditorPage", () => {
     expect(await screen.findByText("Elsewhere")).toBeInTheDocument();
   });
 
+  it("clears unsaved changes when an edit is undone, and leaves without asking", async () => {
+    server.use(http.get("/api/projects", () => HttpResponse.json([PROJECT])));
+    const { leave } = renderEditor();
+    const name = await screen.findByDisplayValue("Sample Shop");
+    await userEvent.type(name, "x");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await userEvent.type(name, "{Backspace}");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    void leave();
+    expect(await screen.findByText("Elsewhere")).toBeInTheDocument();
+  });
+
+  it("clears unsaved changes when an app URL edit is undone", async () => {
+    const withUrl: ProjectDto = {
+      ...PROJECT,
+      environments: [
+        { kind: "local", access: "readWrite", urls: [{ label: "Web app", url: "http://localhost:5173" }] },
+      ],
+    };
+    server.use(http.get("/api/projects", () => HttpResponse.json([withUrl])));
+    const { leave } = renderEditor(); // opens on General, which registers the optional Bitbucket fields
+    await userEvent.click(await screen.findByRole("tab", { name: "Environments" }));
+    const url = await screen.findByDisplayValue("http://localhost:5173");
+    await userEvent.type(url, "x");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await userEvent.type(url, "{Backspace}");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+
+    void leave();
+    expect(await screen.findByText("Elsewhere")).toBeInTheDocument();
+  });
+
+  it("still asks before leaving after a real edit to the name", async () => {
+    server.use(http.get("/api/projects", () => HttpResponse.json([PROJECT])));
+    const { leave } = renderEditor();
+    await userEvent.type(await screen.findByDisplayValue("Sample Shop"), "x");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+    void leave();
+    expect(await screen.findByRole("dialog", { name: "Discard unsaved changes?" })).toBeInTheDocument();
+  });
+
   it("switches tabs without asking: the edits stay in the form", async () => {
     server.use(http.get("/api/projects", () => HttpResponse.json([PROJECT])));
     renderEditor("environments");
