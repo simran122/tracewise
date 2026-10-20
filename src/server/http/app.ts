@@ -18,6 +18,7 @@ import {
   jiraRunPrepSchema,
   runListQuerySchema,
   decisionRequestSchema,
+  type ErrorResponse,
   permissionPromptSchema,
   runDetailSchema,
   runSummarySchema,
@@ -107,6 +108,45 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   SKILL_SOURCE_LIMIT: 429,
 };
 
+/** Refusals that are routine, not problems: a signed-out tab polling the API. */
+const QUIET_REJECTIONS: ReadonlySet<string> = new Set(["UNAUTHENTICATED"]);
+
+interface Rejection {
+  readonly status: number;
+  readonly body: ErrorResponse;
+}
+
+/** The answer for an expected failure (domain or input validation); null for a bug (500). */
+const rejectionOf = (error: Error): Rejection | null => {
+  if (error instanceof DomainError) {
+    const fields =
+      error instanceof ValidationError && Object.keys(error.fields).length > 0
+        ? { fields: error.fields }
+        : {};
+    return {
+      status: STATUS_BY_CODE[error.code] ?? 500,
+      body: { error: error.message, code: error.code, ...fields },
+    };
+  }
+  if (hasZodFastifySchemaValidationErrors(error)) {
+    // Plain messages by input ("name": "Give it a name"), not Fastify's "body/name …" text.
+    const fields = Object.fromEntries(
+      error.validation.map((issue) => [
+        issue.instancePath.replace(/^\//, "").replaceAll("/", "."),
+        issue.message ?? "Check this field.",
+      ]),
+    );
+    return {
+      status: 400,
+      body: { error: error.validation[0]?.message ?? "Invalid request", code: "VALIDATION_FAILED", fields },
+    };
+  }
+  if ((error as { validation?: unknown }).validation !== undefined) {
+    return { status: 400, body: { error: error.message, code: "VALIDATION_FAILED" } };
+  }
+  return null;
+};
+
 const idParams = z.strictObject({ id: z.string().min(1) });
 
 /** Event types that change what the run lists, overview and approvals inbox show. */
@@ -141,39 +181,27 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       reply.header("content-security-policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'");
   });
 
-  app.setErrorHandler(async (thrown, _request, reply) => {
+  app.setErrorHandler(async (thrown, request, reply) => {
     const error = thrown instanceof Error ? thrown : new Error(String(thrown));
     if (error instanceof TooManyAttemptsError) reply.header("retry-after", String(error.retryAfterSeconds));
-    if (error instanceof DomainError) {
-      const fields =
-        error instanceof ValidationError && error.field ? { fields: { [error.field]: error.message } } : {};
-      await reply
-        .code(STATUS_BY_CODE[error.code] ?? 500)
-        .send({ error: error.message, code: error.code, ...fields });
+    const rejection = rejectionOf(error);
+    if (!rejection) {
+      options.logger.error("Unhandled HTTP error", { error: error.message });
+      await reply.code(500).send({ error: "Internal error", code: "INTERNAL" });
       return;
     }
-    if (hasZodFastifySchemaValidationErrors(error)) {
-      // Plain messages by input ("name": "Give it a name"), not Fastify's "body/name …" text.
-      const fields = Object.fromEntries(
-        error.validation.map((issue) => [
-          issue.instancePath.replace(/^\//, "").replaceAll("/", "."),
-          issue.message,
-        ]),
-      );
-      await reply.code(400).send({
-        error: error.validation[0]?.message ?? "Invalid request",
-        code: "VALIDATION_FAILED",
-        fields,
+    // One place for every refusal (schema, domain checks before a command, the command itself), so a request
+    // the user saw fail is in server.log too. Route pattern only: query strings can carry OAuth codes.
+    if (!QUIET_REJECTIONS.has(rejection.body.code)) {
+      options.logger.warn("Request rejected", {
+        method: request.method,
+        route: request.routeOptions.url ?? "unmatched",
+        status: rejection.status,
+        code: rejection.body.code,
+        error: rejection.body.error,
       });
-      return;
     }
-    const validation = (error as { validation?: unknown }).validation;
-    if (validation !== undefined) {
-      await reply.code(400).send({ error: error.message, code: "VALIDATION_FAILED" });
-      return;
-    }
-    options.logger.error("Unhandled HTTP error", { error: error.message });
-    await reply.code(500).send({ error: "Internal error", code: "INTERNAL" });
+    await reply.code(rejection.status).send(rejection.body);
   });
 
   // ------------------------------------------------------------- sign-in

@@ -28,3 +28,18 @@ export const ACCESS_LOCKED: Readonly<Record<EnvironmentKind, EnvironmentAccess |
   staging: null,
   production: "readOnly",
 };
+
+/** Which environment a new run starts on: the project's first in this order (lower first). */
+const RUN_ENVIRONMENT_RANK: Readonly<Record<EnvironmentKind, number>> = {
+  local: 0,
+  dev: 1,
+  staging: 2,
+  production: 3,
+};
+
+/** The environment a new run starts on, out of the ones offered (never one the project doesn't have). */
+export const defaultRunEnvironment = (offered: readonly EnvironmentKind[]): EnvironmentKind =>
+  offered.reduce<EnvironmentKind | null>(
+    (best, kind) => (best === null || RUN_ENVIRONMENT_RANK[kind] < RUN_ENVIRONMENT_RANK[best] ? kind : best),
+    null,
+  ) ?? "local"; // unreachable: a project has at least one environment, and no project offers every kind

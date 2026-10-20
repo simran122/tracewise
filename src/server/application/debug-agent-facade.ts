@@ -286,14 +286,15 @@ export class DebugAgentFacade {
 
   async saveProject(project: ProjectDto, actor: Actor): Promise<void> {
     const problems = await Promise.all(
-      project.repos.map(async (repo) => {
-        if (!isAbsolute(repo.localPath)) return `${repo.id}: path must be absolute`;
+      project.repos.map(async (repo, index): Promise<readonly [string, string] | null> => {
+        const field = `repos.${index}.localPath`;
+        if (!isAbsolute(repo.localPath)) return [field, "Use an absolute path."];
         const info = await stat(repo.localPath).catch(() => null);
-        return info?.isDirectory() ? null : `${repo.id}: ${repo.localPath} is not a directory`;
+        return info?.isDirectory() ? null : [field, "No folder at this path on this Mac."];
       }),
     );
-    const invalid = problems.filter((problem): problem is string => problem !== null);
-    if (invalid.length > 0) throw new ValidationError(`Invalid repo paths: ${invalid.join("; ")}`);
+    const fields = Object.fromEntries(problems.filter((problem) => problem !== null));
+    if (Object.keys(fields).length > 0) throw new ValidationError("Check the repo paths.", { fields });
     await this.deps.commands.execute(new SaveProjectCommand(this.deps.projects, project), actor);
   }
 

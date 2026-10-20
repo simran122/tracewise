@@ -23,6 +23,7 @@ Element.prototype.getBoundingClientRect = function getBoundingClientRect(): DOMR
   return DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 600 });
 };
 Element.prototype.scrollTo = noop;
+window.scrollTo = noop; // the router restores scroll on navigation; jsdom has no layout
 
 // jsdom has no modal dialogs (the DOM typings say they always exist, hence the optional view of the prototype).
 const dialogProto: Partial<Pick<HTMLDialogElement, "showModal" | "close">> = HTMLDialogElement.prototype;

@@ -137,6 +137,7 @@ export const errorResponseSchema = z.strictObject({
   fields: z.record(z.string(), z.string()).optional(),
 });
 
+export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 export type StartRunRequest = z.infer<typeof startRunRequestSchema>;
 export type RunListQuery = z.infer<typeof runListQuerySchema>;
 export type RunSummary = z.infer<typeof runSummarySchema>;

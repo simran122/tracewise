@@ -3,12 +3,12 @@
 // so a field never re-registers after `reset` and shows stale or empty values (e.g. the saved Jira key).
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ENV_LABEL } from "../projects/environments.js";
+import { ENV_LABEL, defaultRunEnvironment } from "../projects/environments.js";
 import { useNavigate } from "@tanstack/react-router";
 import type { UseMutationResult } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { Controller, useForm, useFormState, useWatch } from "react-hook-form";
-import { ENVIRONMENT_KINDS, RUN_MODES } from "../../../shared/constants.js";
+import { ENVIRONMENT_KINDS, type EnvironmentKind, RUN_MODES } from "../../../shared/constants.js";
 import { type RunSummary, type StartRunRequest, startRunRequestSchema } from "../../../shared/schemas/api.js";
 import type { ProjectDto } from "../../../shared/schemas/project.js";
 import type { AppSettings } from "../../../shared/schemas/settings.js";
@@ -33,6 +33,10 @@ import { MODE_HELP, MODE_LABELS } from "../../shared/lib/run-modes.js";
 import { Select } from "../../shared/ui/Select.js";
 
 const AUTO = "auto";
+
+/** The environments a run on `project` can target; every kind until a project is chosen. */
+const environmentsOf = (project: ProjectDto | undefined): readonly EnvironmentKind[] =>
+  project?.environments.map((env) => env.kind) ?? ENVIRONMENT_KINDS;
 
 /** The form's id: Start run sits in the dialog's footer, outside the form. */
 const FORM_ID = "new-run-form";
@@ -61,7 +65,7 @@ const NewRunForm = ({
     resolver: zodResolver(startRunRequestSchema),
     defaultValues: {
       projectId: initialProjectId,
-      environment: "local",
+      environment: defaultRunEnvironment(environmentsOf(projects.find((p) => p.id === initialProjectId))),
       problem,
       mode: settings.defaultMode,
       model: settings.defaultModel,
@@ -71,7 +75,7 @@ const NewRunForm = ({
   const projectId = useWatch({ control: form.control, name: "projectId" });
   const mode = useWatch({ control: form.control, name: "mode" }) ?? "manual";
   const project = projects.find((p) => p.id === projectId);
-  const environments = project?.environments.map((env) => env.kind) ?? ENVIRONMENT_KINDS;
+  const environments = environmentsOf(project);
 
   const submit = form.handleSubmit((values) => {
     const request = trigger
@@ -102,7 +106,14 @@ const NewRunForm = ({
                   ...(p.repos[0] ? { icon: <BrandLogo stack={p.repos[0].stack} size={16} /> } : {}),
                 }))}
                 value={field.value || null}
-                onChange={field.onChange}
+                onChange={(value) => {
+                  field.onChange(value);
+                  // Never keep an environment the newly chosen project doesn't have.
+                  form.setValue(
+                    "environment",
+                    defaultRunEnvironment(environmentsOf(projects.find((p) => p.id === value))),
+                  );
+                }}
                 onBlur={field.onBlur}
                 invalid={Boolean(fieldState.error)}
                 placeholder={projects.length === 0 ? "Add a project first" : "Choose…"}

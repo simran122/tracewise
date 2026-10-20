@@ -168,12 +168,12 @@ describe("SkillCatalog", () => {
   it("refuses an upload without front matter, with a bad name, or taking a GitHub skill's name", async () => {
     const { catalog } = setup();
     await expect(catalog.upload({ content: "# just markdown", agents: "all" })).rejects.toMatchObject({
-      field: "content",
+      fields: { content: "SKILL.md needs front matter with a name and a description." },
       message: "SKILL.md needs front matter with a name and a description.",
     });
     await expect(
       catalog.upload({ content: "---\nname: My Skill\ndescription: d\n---\n", agents: "all" }),
-    ).rejects.toMatchObject({ field: "content" });
+    ).rejects.toHaveProperty("fields.content");
     await catalog.install({ id: ID, commitSha: V1, agents: "all" });
     await expect(
       catalog.upload({ content: "---\nname: systematic-debugging\ndescription: mine\n---\n", agents: "all" }),

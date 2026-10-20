@@ -3,7 +3,7 @@
 // so a field never re-registers after `reset` and shows stale or empty values (e.g. the saved Jira key).
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
+import { Link, getRouteApi, useBlocker, useNavigate } from "@tanstack/react-router";
 import { type ChangeEvent, type ReactElement, useEffect, useState } from "react";
 import {
   type Control,
@@ -25,15 +25,11 @@ import {
 import { PROJECT_SCOPE } from "../../../shared/schemas/data-source.js";
 import { uniqueSlug } from "../../../shared/slug.js";
 import { NEW_PROJECT_ID, type ProjectTab } from "../../app/routes.js";
-import { errorText } from "../../shared/api/http.js";
-import {
-  useCreateProject,
-  useDeleteProject,
-  useProjects,
-  useSaveProject,
-} from "../../shared/api/queries.js";
+import { errorText, fieldErrors } from "../../shared/api/http.js";
+import { useCreateProject, useDeleteProject, useProjects, useSaveProject } from "../../shared/api/queries.js";
 import { BrandLogo } from "../../shared/ui/BrandLogo.js";
 import { Button } from "../../shared/ui/Button.js";
+import { Dialog } from "../../shared/ui/Dialog.js";
 import { FieldFrame, TextField } from "../../shared/ui/Field.js";
 import { CredentialsSection } from "./CredentialsSection.js";
 import { EmptyState, PageHeader, Panel } from "../../shared/ui/Panel.js";
@@ -42,7 +38,7 @@ import { SegmentedControl } from "../../shared/ui/SegmentedControl.js";
 import { Select } from "../../shared/ui/Select.js";
 import { Switch } from "../../shared/ui/Switch.js";
 import { Tabs } from "../../shared/ui/Tabs.js";
-import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
+import { InlineNote, type Note, useNote } from "../../shared/ui/InlineNote.js";
 import { DataSourceDialog } from "./data-sources/DataSourceDialog.js";
 import { DataSourcesSection } from "./data-sources/DataSourcesSection.js";
 import { useDataSources } from "../../shared/api/data-sources.js";
@@ -76,6 +72,12 @@ const TAB_OF_FIELD: Readonly<Record<keyof ProjectInput, ProjectTab>> = {
   repos: "general",
   environments: "environments",
 };
+
+const UNSAVED: Note = { tone: "neutral", text: "Unsaved changes" };
+
+/** The tab of an error's path ("repos.1.localPath" → general); undefined for a path the form doesn't have. */
+const tabOfPath = (path: string): ProjectTab | undefined =>
+  (TAB_OF_FIELD as Readonly<Record<string, ProjectTab>>)[path.split(".")[0] ?? ""];
 
 /**
  * Ids are generated from names, never typed: "Billing Service" → "billing-service" (then "-2", "-3" when taken).
@@ -149,7 +151,9 @@ const ProjectPanel = ({ form, isNew }: { readonly form: Form; readonly isNew: bo
           placeholder="acme"
           hint="Optional. Your repos' Bitbucket workspace."
           error={message(errors.bitbucketWorkspace)}
-          {...form.register("bitbucketWorkspace", { setValueAs: (value: string) => value.trim() || undefined })}
+          {...form.register("bitbucketWorkspace", {
+            setValueAs: (value: string) => value.trim() || undefined,
+          })}
         />
       </div>
     </Panel>
@@ -466,13 +470,22 @@ const EnvironmentCard = ({
   );
 };
 
-const EnvironmentsTab = ({ form }: { readonly form: Form }): ReactElement => (
-  <div className="stack">
-    {ENVIRONMENT_KINDS.map((kind) => (
-      <EnvironmentCard key={kind} kind={kind} control={form.control} form={form} />
-    ))}
-  </div>
-);
+const EnvironmentsTab = ({ form }: { readonly form: Form }): ReactElement => {
+  const { errors } = useFormState({ control: form.control });
+  const environmentsError = errors.environments?.root ?? errors.environments;
+  return (
+    <div className="stack">
+      {environmentsError?.message ? (
+        <p className="field-error" role="alert">
+          {environmentsError.message}
+        </p>
+      ) : null}
+      {ENVIRONMENT_KINDS.map((kind) => (
+        <EnvironmentCard key={kind} kind={kind} control={form.control} form={form} />
+      ))}
+    </div>
+  );
+};
 
 /** APIs belong to the project: every environment's runs can use them. */
 const ApisTab = ({ isNew }: { readonly isNew: boolean }): ReactElement | null => {
@@ -547,6 +560,8 @@ export const ProjectEditorPage = (): ReactElement => {
   const create = useCreateProject();
   const remove = useDeleteProject();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Why the last save failed, shown in the form body (field problems also go under their fields). */
+  const [saveError, setSaveError] = useState<string | null>(null);
   const existing = projects?.find((p) => p.id === projectId);
 
   const form: Form = useForm<ProjectInput, unknown, ProjectDto>({
@@ -556,8 +571,16 @@ export const ProjectEditorPage = (): ReactElement => {
   const { isDirty } = useFormState({ control: form.control });
 
   useEffect(() => {
-    if (existing) form.reset(existing);
+    // A newer saved copy (another tab, a refetch) never wipes what you're typing.
+    if (existing) form.reset(existing, { keepDirtyValues: true });
   }, [existing, form]);
+
+  // Leaving the project with unsaved edits asks first; switching tabs (same path) keeps them, so it doesn't.
+  const leaving = useBlocker({
+    shouldBlockFn: ({ current, next }) => isDirty && current.pathname !== next.pathname,
+    enableBeforeUnload: () => isDirty,
+    withResolver: true,
+  });
 
   const goTo = (next: ProjectTab): void => {
     void navigate({
@@ -570,23 +593,35 @@ export const ProjectEditorPage = (): ReactElement => {
 
   const submit = form.handleSubmit(
     (project) => {
+      setSaveError(null);
       // New projects are created (never replacing another); existing ones are updated.
       (isNew ? create.mutate : update.mutate)(project, {
         onSuccess: () => {
           setNote({ tone: "ok", text: "Saved" });
           form.reset(project);
           if (isNew)
-            void navigate({ to: "/projects/$projectId", params: { projectId: project.id }, search: { tab } });
+            void navigate({
+              to: "/projects/$projectId",
+              params: { projectId: project.id },
+              search: { tab },
+              ignoreBlocker: true,
+            });
         },
         onError: (error) => {
-          setNote({ tone: "err", text: errorText(error) });
+          const fields = Object.entries(fieldErrors(error));
+          for (const [path, text] of fields) {
+            form.setError(path as Parameters<Form["setError"]>[0], { type: "server", message: text });
+          }
+          const tabs = fields.map(([path]) => tabOfPath(path)).filter((t) => t !== undefined);
+          if (tabs[0]) goTo(tabs[0]);
+          setSaveError(errorText(error));
         },
       });
     },
     (errors) => {
       const first = (Object.keys(errors) as (keyof ProjectInput)[])[0];
       if (first) goTo(TAB_OF_FIELD[first]);
-      setNote({ tone: "err", text: "Some fields need attention" });
+      setSaveError("Some fields need attention.");
     },
   );
 
@@ -607,58 +642,85 @@ export const ProjectEditorPage = (): ReactElement => {
   }
   const View = TAB_VIEWS[tab];
   return (
-    <form className="page project-editor" onSubmit={(event) => void submit(event)} noValidate>
-      <PageHeader
-        title={isNew ? "New project" : (existing?.name ?? projectId)}
-        subtitle={isNew ? "Repos and environments the agents may work with." : `Project id ${projectId}`}
-        actions={
-          <>
-            <InlineNote note={note} />
-            {!isNew ? (
+    <>
+      <form className="page project-editor" onSubmit={(event) => void submit(event)} noValidate>
+        <PageHeader
+          title={isNew ? "New project" : (existing?.name ?? projectId)}
+          subtitle={isNew ? "Repos and environments the agents may work with." : `Project id ${projectId}`}
+          actions={
+            <>
+              <InlineNote note={note ?? (isDirty ? UNSAVED : null)} />
+              {!isNew ? (
+                <Button
+                  type="button"
+                  variant={confirmDelete ? "danger" : "ghost"}
+                  icon="trash-2"
+                  busy={remove.isPending}
+                  onClick={() => {
+                    if (!confirmDelete) {
+                      setConfirmDelete(true);
+                      return;
+                    }
+                    remove.mutate(projectId, {
+                      onSuccess: () => {
+                        // Nothing left to keep: the project is gone.
+                        void navigate({ to: "/projects", ignoreBlocker: true });
+                      },
+                      onError: (error) => {
+                        setConfirmDelete(false);
+                        setSaveError(errorText(error));
+                      },
+                    });
+                  }}
+                >
+                  {confirmDelete ? "Delete project and all its runs" : "Delete"}
+                </Button>
+              ) : null}
+              <Link to="/projects" className="btn btn-quiet">
+                Cancel
+              </Link>
               <Button
-                type="button"
-                variant={confirmDelete ? "danger" : "ghost"}
-                icon="trash-2"
-                busy={remove.isPending}
-                onClick={() => {
-                  if (!confirmDelete) {
-                    setConfirmDelete(true);
-                    return;
-                  }
-                  remove.mutate(projectId, {
-                    onSuccess: () => {
-                      void navigate({ to: "/projects" });
-                    },
-                    onError: (error) => {
-                      setConfirmDelete(false);
-                      setNote({ tone: "err", text: errorText(error) });
-                    },
-                  });
-                }}
+                type="submit"
+                variant="primary"
+                icon="check"
+                busy={create.isPending || update.isPending}
+                disabled={!isNew && !isDirty}
               >
-                {confirmDelete ? "Delete project and all its runs" : "Delete"}
+                Save
               </Button>
+            </>
+          }
+        />
+        <Tabs label="Project sections" items={TABS} value={tab} onChange={goTo}>
+          <div className="page-body editor-body">
+            {saveError ? (
+              <p className="field-error" role="alert">
+                {saveError}
+              </p>
             ) : null}
-            <Link to="/projects" className="btn btn-quiet">
-              Cancel
-            </Link>
-            <Button
-              type="submit"
-              variant="primary"
-              icon="check"
-              busy={create.isPending || update.isPending}
-              disabled={!isNew && !isDirty}
-            >
-              Save
+            <View form={form} isNew={isNew} />
+          </div>
+        </Tabs>
+      </form>
+      <Dialog
+        open={leaving.status === "blocked"}
+        onClose={() => leaving.reset?.()}
+        title="Discard unsaved changes?"
+        description="Your edits to this project aren't saved."
+        width="sm"
+        footer={
+          <>
+            <Button variant="quiet" onClick={() => leaving.reset?.()}>
+              Keep editing
+            </Button>
+            <Button variant="danger" onClick={() => leaving.proceed?.()}>
+              Discard
             </Button>
           </>
         }
-      />
-      <Tabs label="Project sections" items={TABS} value={tab} onChange={goTo}>
-        <div className="page-body editor-body">
-          <View form={form} isNew={isNew} />
-        </div>
-      </Tabs>
-    </form>
+      >
+        <p className="muted">Save first to keep them.</p>
+      </Dialog>
+    </>
   );
 };

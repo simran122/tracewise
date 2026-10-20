@@ -10,12 +10,19 @@ export abstract class DomainError extends Error {
 
 export class ValidationError extends DomainError {
   readonly code = "VALIDATION_FAILED";
-  /** The input the problem belongs to (e.g. "passphrase"), so a form can show it there. */
-  readonly field: string | undefined;
+  /** Problems by input (e.g. { passphrase: "…" } or { "repos.0.localPath": "…" }), so a form shows each under its field. */
+  readonly fields: Readonly<Record<string, string>>;
 
-  constructor(message: string, options?: ErrorOptions & { readonly field?: string }) {
+  /** `field`: the one input this message belongs to. `fields`: several inputs, each with its own message. */
+  constructor(
+    message: string,
+    options?: ErrorOptions & {
+      readonly field?: string;
+      readonly fields?: Readonly<Record<string, string>>;
+    },
+  ) {
     super(message, options);
-    this.field = options?.field;
+    this.fields = options?.fields ?? (options?.field ? { [options.field]: message } : {});
   }
 }
 

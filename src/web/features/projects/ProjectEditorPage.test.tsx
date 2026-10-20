@@ -6,7 +6,8 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import type { ProjectDto } from "../../../shared/schemas/project.js";
@@ -31,8 +32,15 @@ const PROJECT: ProjectDto = {
   environments: [{ kind: "local", access: "readWrite", urls: [] }],
 };
 
-const renderEditor = (): void => {
+const renderEditor = (
+  tab: "general" | "environments" = "general",
+): { readonly leave: () => Promise<void> } => {
   const root = createRootRoute();
+  const elsewhere = createRoute({
+    getParentRoute: () => root,
+    path: "/runs",
+    component: () => "Elsewhere",
+  });
   const editor = createRoute({
     getParentRoute: () => root,
     path: "/projects/$projectId",
@@ -40,8 +48,8 @@ const renderEditor = (): void => {
     component: ProjectEditorPage,
   });
   const router = createRouter({
-    routeTree: root.addChildren([editor]),
-    history: createMemoryHistory({ initialEntries: ["/projects/sample-shop?tab=general"] }),
+    routeTree: root.addChildren([editor, elsewhere]),
+    history: createMemoryHistory({ initialEntries: [`/projects/sample-shop?tab=${tab}`] }),
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -49,6 +57,18 @@ const renderEditor = (): void => {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return {
+    leave: async () => {
+      await router.navigate({ to: "/runs" });
+    },
+  };
+};
+
+/** Adds an app URL to the local environment: an unsaved change. */
+const addUrl = async (): Promise<void> => {
+  await userEvent.click(await screen.findByRole("button", { name: "Add URL" }));
+  await userEvent.type(screen.getByLabelText("Label"), "Web app");
+  await userEvent.type(screen.getByLabelText("URL"), "http://localhost:5173");
 };
 
 describe("ProjectEditorPage", () => {
@@ -58,5 +78,59 @@ describe("ProjectEditorPage", () => {
     expect(await screen.findByDisplayValue("Sample Shop")).toBeInTheDocument();
     expect(screen.getByLabelText("Jira project key")).toHaveValue("SHOP");
     expect(screen.getByLabelText("Local path")).toHaveValue("/repos/shop-web");
+  });
+
+  it("shows a refused save in the form body and each problem under its field, on that field's tab", async () => {
+    server.use(
+      http.get("/api/projects", () => HttpResponse.json([PROJECT])),
+      http.put("/api/projects/sample-shop", () =>
+        HttpResponse.json(
+          {
+            error: "Check the repo paths.",
+            code: "VALIDATION_FAILED",
+            fields: { "repos.0.localPath": "No folder at this path on this Mac." },
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderEditor("environments");
+    await addUrl();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("No folder at this path on this Mac.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Local path")).toBeInTheDocument(); // moved to the General tab
+    const alert = screen.getByText("Check the repo paths.");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert.closest(".editor-body")).not.toBeNull();
+  });
+
+  it("marks unsaved changes and asks before leaving with them", async () => {
+    server.use(http.get("/api/projects", () => HttpResponse.json([PROJECT])));
+    const { leave } = renderEditor("environments");
+    await addUrl();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+    void leave();
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByLabelText("URL")).toHaveValue("http://localhost:5173");
+
+    void leave();
+    await userEvent.click(
+      within(await screen.findByRole("dialog", { name: "Discard unsaved changes?" })).getByRole("button", {
+        name: "Discard",
+      }),
+    );
+    expect(await screen.findByText("Elsewhere")).toBeInTheDocument();
+  });
+
+  it("switches tabs without asking: the edits stay in the form", async () => {
+    server.use(http.get("/api/projects", () => HttpResponse.json([PROJECT])));
+    renderEditor("environments");
+    await addUrl();
+    await userEvent.click(screen.getByRole("tab", { name: "General" }));
+    expect(await screen.findByLabelText("Local path")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
   });
 });
