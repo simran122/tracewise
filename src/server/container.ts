@@ -11,7 +11,12 @@ import { MacUrlOpener, type UrlOpener } from "./core/url-opener.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { KmsService, kmsAllowHostTool, kmsFetchTool, kmsVerifyTool } from "./data/kms.js";
-import { appCredentialsListTool, appRequestTool } from "./data/app-credentials.js";
+import {
+  appCredentialsListTool,
+  appLoginRecipeProposeTool,
+  appRequestTool,
+} from "./data/app-credentials.js";
+import { AppLoginSessions } from "./data/app-logins.js";
 import {
   DataToolService,
   dataSourcesListTool,
@@ -335,6 +340,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
   const workspaces = new RunWorkspaces();
   // One database connection per source per run, closed when the run ends (see RunManager cleanups below).
   const connections = new RunConnections(clock);
+  const appLogins = new AppLoginSessions(clock);
   const fixApprovals = new FixApprovals(clock);
   const skills = new SkillCatalog(
     database,
@@ -416,6 +422,9 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       },
       (runId) => {
         void connections.releaseRun(runId);
+      },
+      (runId) => {
+        appLogins.releaseRun(runId);
       },
     ],
     events,
@@ -539,7 +548,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       kmsAllowHostTool(kms),
       kmsFetchTool(kms),
       appCredentialsListTool(projectCredentials),
-      appRequestTool(projectCredentials, projects),
+      appRequestTool(projectCredentials, projects, appLogins),
+      appLoginRecipeProposeTool(projectCredentials),
       memorySearchTool(memory),
       skillSuggestTool(skills),
       ...connectorTools(postgresConnector, connections),

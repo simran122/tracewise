@@ -22,6 +22,8 @@ import {
 import { Run } from "../../../src/server/domain/run/run.js";
 import { Approval } from "../../../src/server/domain/approval/approval.js";
 import { FixedClock } from "../../support/fakes.js";
+import { MemorySecretStore } from "../../../src/server/core/keychain.js";
+import { ProjectCredentialService } from "../../../src/server/application/project-credentials.js";
 import type { AppSettings } from "../../../src/shared/schemas/settings.js";
 import {
   sampleFindings,
@@ -102,6 +104,41 @@ describe("migration 24: the Jira status map is no longer a setting", () => {
     const settings = new SettingsStore(migrated, {} as AppSettings).get();
     expect(settings).toMatchObject({ defaultModel: "sonnet", timeZone: "UTC" });
     expect(settings).not.toHaveProperty("jiraStatusMap");
+    migrated.close();
+  });
+});
+
+describe("migration 25: login recipes on app credentials", () => {
+  it("adds an empty login recipe to existing credentials, which then saves and clears one", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "dbg-mig-")), "runs.db");
+    const first = new Database(path);
+    const credentials = new ProjectCredentialService(first, new MemorySecretStore(), new FixedClock());
+    await credentials.add("shop", {
+      kind: "login",
+      environment: "staging",
+      label: "Admin",
+      username: "admin@shop.test",
+      password: "pw-123456",
+    });
+    // Back to the shape before migration 25.
+    first.run("ALTER TABLE project_credentials DROP COLUMN login_json");
+    first.run("DELETE FROM schema_migrations WHERE version = 25");
+    first.close();
+
+    const migrated = new Database(path);
+    const after = new ProjectCredentialService(migrated, new MemorySecretStore(), new FixedClock());
+    expect(after.list("shop")).toEqual([expect.not.objectContaining({ login: expect.anything() as unknown })]);
+    const recipe = {
+      method: "POST",
+      path: "/v1/auth/login",
+      usernameField: "email",
+      passwordField: "password",
+      tokenPath: "data.accessToken",
+      sendAs: { in: "header", name: "Authorization", prefix: "Bearer" },
+    } as const;
+    expect(after.saveLoginRecipe("shop", "staging-admin", recipe).login).toEqual(recipe);
+    expect(after.list("shop")[0]?.login).toEqual(recipe);
+    expect(after.saveLoginRecipe("shop", "staging-admin", null).login).toBeUndefined();
     migrated.close();
   });
 });

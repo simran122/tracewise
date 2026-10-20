@@ -2,8 +2,10 @@ import { z } from "zod";
 import { ENVIRONMENT_KINDS, type EnvironmentKind } from "../../shared/constants.js";
 import {
   type AddCredential,
+  type LoginRecipe,
   type ProjectCredentialDto,
   credentialKindSchema,
+  loginRecipeSchema,
 } from "../../shared/schemas/credential.js";
 import { uniqueSlug } from "../../shared/slug.js";
 import { NotFoundError, ValidationError } from "../core/errors.js";
@@ -21,6 +23,7 @@ const credentialRow = z.object({
   kind: credentialKindSchema,
   username: z.string().nullable(),
   host: z.string().nullable(),
+  login_json: z.string().nullable(),
   created_at: z.string(),
 });
 
@@ -94,6 +97,18 @@ export class ProjectCredentialService {
     this.db.run("DELETE FROM project_credentials WHERE project_id = :projectId", { projectId });
   }
 
+  /** Saves (or, with null, clears) a login's recipe. Only a `login` credential has one. */
+  saveLoginRecipe(projectId: string, id: string, recipe: LoginRecipe | null): ProjectCredentialDto {
+    if (this.require(projectId, id).kind !== "login")
+      throw new ValidationError("Only a login credential has a login recipe.");
+    this.db.run("UPDATE project_credentials SET login_json = :login WHERE id = :id AND project_id = :projectId", {
+      id,
+      projectId,
+      login: recipe ? JSON.stringify(loginRecipeSchema.parse(recipe)) : null,
+    });
+    return this.require(projectId, id);
+  }
+
   /**
    * Server-side only, for the tool that uses a credential: only this project's and environment's. Null when it or its
    * secret is gone.
@@ -121,12 +136,23 @@ export class ProjectCredentialService {
   }
 }
 
-const toDto = (row: z.infer<typeof credentialRow>): ProjectCredentialDto => ({
-  id: row.id,
-  environment: row.environment,
-  label: row.label,
-  kind: row.kind,
-  ...(row.username ? { username: row.username } : {}),
-  ...(row.host ? { host: row.host } : {}),
-  createdAt: row.created_at,
-});
+/** A stored recipe that no longer parses is treated as none: an agent proposes a new one. */
+const parseRecipe = (json: string | null): LoginRecipe | null => {
+  if (json === null) return null;
+  const parsed = loginRecipeSchema.safeParse(JSON.parse(json));
+  return parsed.success ? parsed.data : null;
+};
+
+const toDto = (row: z.infer<typeof credentialRow>): ProjectCredentialDto => {
+  const login = row.kind === "login" ? parseRecipe(row.login_json) : null;
+  return {
+    id: row.id,
+    environment: row.environment,
+    label: row.label,
+    kind: row.kind,
+    ...(row.username ? { username: row.username } : {}),
+    ...(row.host ? { host: row.host } : {}),
+    ...(login ? { login } : {}),
+    createdAt: row.created_at,
+  };
+};

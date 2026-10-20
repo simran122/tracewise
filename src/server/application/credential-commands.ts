@@ -46,3 +46,22 @@ export class RemoveCredentialCommand implements Command<void> {
     return this.credentials.remove(this.projectId, this.id);
   }
 }
+
+/** Clears a login's recipe from its card; an agent proposes a new one on a later run. */
+export class ClearLoginRecipeCommand implements Command<ProjectCredentialDto> {
+  readonly name = "credential.clearLoginRecipe";
+
+  constructor(
+    private readonly credentials: ProjectCredentialService,
+    private readonly projectId: string,
+    private readonly id: string,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { projectId: this.projectId, id: this.id };
+  }
+
+  execute(): ProjectCredentialDto {
+    return this.credentials.saveLoginRecipe(this.projectId, this.id, null);
+  }
+}

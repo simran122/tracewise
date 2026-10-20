@@ -303,6 +303,12 @@ const MIGRATIONS: readonly Migration[] = [
     version: 24,
     sql: `UPDATE settings SET value_json = json_remove(value_json, '$.jiraStatusMap') WHERE key = 'app';`,
   },
+  {
+    // A login credential's login recipe (PLAN §9.5): how Tracewise logs in server-side. No secret in it; null until
+    // an agent proposes one and you approve it.
+    version: 25,
+    sql: `ALTER TABLE project_credentials ADD COLUMN login_json TEXT;`,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

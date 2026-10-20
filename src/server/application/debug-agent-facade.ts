@@ -87,7 +87,11 @@ import {
 } from "../integrations/bitbucket-commands.js";
 import type { ProjectCredentialService } from "./project-credentials.js";
 import type { AddCredential, ProjectCredentialDto } from "../../shared/schemas/credential.js";
-import { AddCredentialCommand, RemoveCredentialCommand } from "./credential-commands.js";
+import {
+  AddCredentialCommand,
+  ClearLoginRecipeCommand,
+  RemoveCredentialCommand,
+} from "./credential-commands.js";
 import type { ClaudeAuthMonitor } from "../claude/claude-auth.js";
 import type { LeadSessions } from "./lead-sessions.js";
 import type { RunTitleWriter } from "./run-titles.js";
@@ -262,6 +266,13 @@ export class DebugAgentFacade {
   async removeCredential(projectId: string, id: string, actor: Actor): Promise<void> {
     await this.deps.commands.execute(
       new RemoveCredentialCommand(this.deps.projectCredentials, projectId, id),
+      actor,
+    );
+  }
+
+  clearLoginRecipe(projectId: string, id: string, actor: Actor): Promise<ProjectCredentialDto> {
+    return this.deps.commands.execute(
+      new ClearLoginRecipeCommand(this.deps.projectCredentials, projectId, id),
       actor,
     );
   }

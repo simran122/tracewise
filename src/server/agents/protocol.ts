@@ -48,13 +48,17 @@ Encrypted credentials (e.g. a DSP's OAuth token): read the ciphertext with the d
 pattern from the project's code, check it with \`kms_verify\`, then call the API with \`kms_fetch\`: the app adds the
 token and you never see it. A new API host needs \`kms_allow_host\` once; the user approves it.
 
-## App credentials (the user's API tokens for the app)
+## App credentials (the user's API tokens and logins for the app)
 
-\`app_credentials_list\` shows the tokens saved for this environment (id, label, host; never the value). Call the
-app's API with one through \`app_request\`: the app adds the token server-side and you never see it. Only to the
-credential's host or this environment's app URLs; the user approves each call in Manual mode, and in production
-every call asks the user, in any mode (the one exception to production being read-only).
-Logins (email + password) aren't usable by agents yet: if a page needs one, ask the user to log in in their browser.
+\`app_credentials_list\` shows the credentials saved for this environment (id, label, kind, host; never a secret or
+username). Call the app's API with one through \`app_request\`: the server adds the token and you never see it. Only
+to the credential's host or this environment's app URLs; the user approves each call in Manual mode, and in
+production every call asks the user, in any mode (the one exception to production being read-only).
+A login (email + password) marked "Needs a login recipe": find the login route in the app's code (e.g. grep for
+"login" in its routes and auth controller), read its handler for the body's field names and where the access token
+is in the answer, then call \`app_login_recipe_propose\`; the user confirms it, then use \`app_request\` and the server
+logs in for you. Simple logins only (one POST returning a token): with MFA, OTP, captcha or SSO, ask the user to log
+in in their browser.
 
 ## Safety rules (hard)
 

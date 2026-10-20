@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Redactor } from "../../../src/server/data/redactor.js";
+import { Redactor, tokenScrubber } from "../../../src/server/data/redactor.js";
 
 describe("Redactor", () => {
   it("removes exact secret values, longest first", () => {
@@ -28,5 +28,18 @@ describe("Redactor", () => {
     expect(
       redactor.redact("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----"),
     ).toBe("[redacted]");
+  });
+});
+
+describe("tokenScrubber", () => {
+  it("scrubs every secret raw, URL-, form- and JSON-encoded", () => {
+    const password = 'p@ss "w/rd"+1';
+    const scrub = tokenScrubber("tok-123", password, "");
+    const echoed = JSON.stringify({
+      raw: `${password} tok-123`,
+      url: encodeURIComponent(password),
+      form: new URLSearchParams({ p: password }).toString(),
+    });
+    expect(scrub(echoed)).toBe(JSON.stringify({ raw: "[REDACTED] [REDACTED]", url: "[REDACTED]", form: "p=[REDACTED]" }));
   });
 });

@@ -396,6 +396,22 @@ export const useRemoveCredential = (projectId: string): UseMutationResult<void, 
   });
 };
 
+/** Clears a login credential's recipe; an agent proposes a new one on a later run. */
+export const useClearLoginRecipe = (
+  projectId: string,
+): UseMutationResult<ProjectCredentialDto, Error, string> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (credId: string) =>
+      request(
+        `/api/projects/${encodeURIComponent(projectId)}/credentials/${encodeURIComponent(credId)}/login`,
+        projectCredentialSchema,
+        { method: "DELETE" },
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.projectCredentials(projectId) }),
+  });
+};
+
 export const useApiDocs = (): UseQueryResult<SavedApiDocs[]> =>
   useQuery({
     queryKey: queryKeys.apiDocs,

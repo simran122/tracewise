@@ -41,8 +41,19 @@ export class Redactor {
 
 const REDACTED = "[REDACTED]";
 
-/** Scrubs one token wherever it comes back: raw, URL-encoded or form-encoded (an API echoing a request). */
-export const tokenScrubber = (token: string): ((text: string) => string) => {
-  const forms = [...new Set([token, encodeURIComponent(token), new URLSearchParams({ t: token }).toString().slice(2)])];
-  return (text) => forms.reduce((out, form) => out.replaceAll(form, REDACTED), text);
-};
+/**
+ * Scrubs secrets (a token, a password) wherever they come back: raw, URL-encoded, form-encoded or JSON-escaped (an
+ * API echoing a request, an answer serialised for the agent).
+ */
+export const tokenScrubber = (...tokens: readonly string[]): ((text: string) => string) => (text) =>
+  tokens
+    .filter((token) => token !== "")
+    .flatMap((token) => [
+      token,
+      encodeURIComponent(token),
+      new URLSearchParams({ t: token }).toString().slice(2),
+      JSON.stringify(token).slice(1, -1),
+    ])
+    // Longest first, so an encoded form isn't left half-replaced by a shorter one.
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, form) => out.replaceAll(form, REDACTED), text);

@@ -1,7 +1,11 @@
 import { type ReactElement, useState } from "react";
 import type { EnvironmentKind } from "../../../shared/constants.js";
-import type { CredentialKind, ProjectCredentialDto } from "../../../shared/schemas/credential.js";
-import { useProjectCredentials, useRemoveCredential } from "../../shared/api/queries.js";
+import {
+  type CredentialKind,
+  type ProjectCredentialDto,
+  loginRecipeSummary,
+} from "../../../shared/schemas/credential.js";
+import { useClearLoginRecipe, useProjectCredentials, useRemoveCredential } from "../../shared/api/queries.js";
 import { Button } from "../../shared/ui/Button.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { Pill } from "../../shared/ui/Pill.js";
@@ -10,6 +14,39 @@ import { CredentialDialog } from "./CredentialDialog.js";
 const KIND_LABEL: Readonly<Record<CredentialKind, string>> = {
   apiToken: "API token",
   login: "Email + password",
+};
+
+/** A login's recipe, read-only: agents propose it in a run and you approve it there. */
+const LoginRecipeLine = ({
+  projectId,
+  credential,
+}: {
+  readonly projectId: string;
+  readonly credential: ProjectCredentialDto;
+}): ReactElement => {
+  const clear = useClearLoginRecipe(projectId);
+  return (
+    <span className="muted host-key-trusted">
+      <Icon name="user" size={14} />
+      {credential.login ? (
+        <>
+          Login: <code>{loginRecipeSummary(credential.login)}</code>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="x"
+            busy={clear.isPending}
+            aria-label={`Clear the login recipe of ${credential.label}`}
+            onClick={() => {
+              clear.mutate(credential.id);
+            }}
+          />
+        </>
+      ) : (
+        "Login: an agent proposes how, during a run; you approve it."
+      )}
+    </span>
+  );
 };
 
 const CredentialCard = ({
@@ -51,6 +88,7 @@ const CredentialCard = ({
           {confirming ? "Remove" : undefined}
         </Button>
       </header>
+      {credential.kind === "login" ? <LoginRecipeLine projectId={projectId} credential={credential} /> : null}
     </article>
   );
 };

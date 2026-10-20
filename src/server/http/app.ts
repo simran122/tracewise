@@ -286,13 +286,19 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
       async (request, reply) =>
         reply.code(201).send(await facade.addCredential(request.params.id, request.body, "dashboard")),
     );
+    const credentialParams = z.strictObject({ id: z.string().min(1), credId: z.string().min(1).max(128) });
     api.delete(
       "/api/projects/:id/credentials/:credId",
-      { schema: { params: z.strictObject({ id: z.string().min(1), credId: z.string().min(1).max(128) }) } },
+      { schema: { params: credentialParams } },
       async (request, reply) => {
         await facade.removeCredential(request.params.id, request.params.credId, "dashboard");
         return reply.code(204).send();
       },
+    );
+    api.delete(
+      "/api/projects/:id/credentials/:credId/login",
+      { schema: { params: credentialParams, response: { 200: projectCredentialSchema } } },
+      (request) => facade.clearLoginRecipe(request.params.id, request.params.credId, "dashboard"),
     );
 
     // ----------------------------------------------------------- jira
