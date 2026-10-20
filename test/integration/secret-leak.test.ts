@@ -25,6 +25,7 @@ import {
   FakeJiraWriter,
   fakeAtlassianOAuth,
 } from "../support/fake-atlassian.js";
+import { continueWithoutSources } from "../support/sources.js";
 
 const { utils } = ssh2;
 
@@ -205,7 +206,12 @@ describe("secret leak test (G5b)", () => {
     const jiraWriter = new FakeJiraWriter();
     const opener = new CapturingOpener();
     const s = createServerContainer({
-      env: { DEBUG_AGENT_HOME: home, DEBUG_AGENT_LOG_LEVEL: "debug", PATH: process.env["PATH"] },
+      env: {
+        DEBUG_AGENT_HOME: home,
+        DEBUG_AGENT_LOG_LEVEL: "debug",
+        DEBUG_AGENT_SOURCE_PROBE_TIMEOUT_MS: "1000",
+        PATH: process.env["PATH"],
+      },
       logSink: { write: (line) => logs.push(line) },
       launcher,
       databasePath: ":memory:",
@@ -341,6 +347,8 @@ describe("secret leak test (G5b)", () => {
         },
       })
     ).json<RunSummary>();
+    // Every source points at a closed port: the pre-flight asks, and the run goes on without them.
+    await continueWithoutSources(s.http, headers, run.id);
     // Four tool approvals: the two app_request calls, the login recipe, then triage's reproduction.
     for (let attempt = 0, approved = 0; attempt < 400 && approved < 4; attempt++) {
       const [pending] = (
@@ -379,14 +387,18 @@ describe("secret leak test (G5b)", () => {
     expect(jiraWriter.writes.length).toBe(jiraDrafts.length);
     expect(dataResults).toHaveLength(CALLS.length);
     // Each call reached its connector and failed there (closed ports), not at the door.
+    // A closed port is a source the run can't reach: the fixed hint, never the address.
+    const unreachable = (name: string): string =>
+      `SOURCE_UNREACHABLE (ECONNREFUSED): Couldn't reach ${name}. This is often the user's own network (VPN or ` +
+      "tunnel off), not the remote. Don't diagnose the remote from this; record it as an evidence gap and tell the user.";
     expect(dataResults.slice(1, -1)).toEqual([
-      "connect ECONNREFUSED 127.0.0.1:1",
-      "connect ECONNREFUSED 127.0.0.1:1",
+      unreachable("Orders DB"),
+      unreachable("Cache"),
       // fetch refuses port 1 itself ("bad port"); the cause is shown now, not just "fetch failed".
       "fetch failed: bad port",
       "The saved private key can't be used: it isn't a valid key, or the passphrase is wrong.",
       // The saved key decrypts with its passphrase and reaches the (closed) server port.
-      "connect ECONNREFUSED 127.0.0.1:1",
+      unreachable("Key box"),
     ]);
     // The kubeconfig parsed and the call went out (refused as a "bad port"); the token never comes back.
     expect(dataResults.at(-1)).toBe("fetch failed: bad port");

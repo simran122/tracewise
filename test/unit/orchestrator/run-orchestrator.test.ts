@@ -23,6 +23,8 @@ import {
 } from "../../../src/server/domain/run/run-events.js";
 import type { RunRequest } from "../../../src/server/domain/run/run-request.js";
 import { noSandboxQuestion } from "../../../src/server/orchestrator/sandbox-gate.js";
+import { type SourceGate, noSourceCheck } from "../../../src/server/orchestrator/source-gate.js";
+import type { SourceHealth } from "../../../src/shared/schemas/source-health.js";
 import {
   NO_SKILLS,
   RunOrchestrator,
@@ -61,7 +63,13 @@ const happyScript: Script = (spec) => {
   return { structuredOutput: sampleFindings(repoId, specialistOf(spec)) };
 };
 
-const setup = (script: Script, retries = 2, crossCheckRounds = 0, browser: BrowserPolicy = NO_BROWSER) => {
+const setup = (
+  script: Script,
+  retries = 2,
+  crossCheckRounds = 0,
+  browser: BrowserPolicy = NO_BROWSER,
+  sourceGate: SourceGate = noSourceCheck,
+) => {
   const runner = new ScriptedSessionRunner(script);
   const events: RunEvent[] = [];
   const bus = new EventBus<RunEvent>(silentLogger());
@@ -69,6 +77,7 @@ const setup = (script: Script, retries = 2, crossCheckRounds = 0, browser: Brows
   const prompts = new PhasePromptFactory();
   const orchestrator = new RunOrchestrator({
     sandboxGate: noSandboxQuestion,
+    sourceGate,
     memory: NO_FIX_MEMORY,
     browser,
     skills: NO_SKILLS,
@@ -335,6 +344,97 @@ describe("RunOrchestrator", () => {
     expect(
       runner.calls.filter((c) => c.spec.agent !== TRIAGE_AGENT_NAME && c.spec.resumeSessionId !== null),
     ).toHaveLength(0);
+  });
+});
+
+describe("source reachability", () => {
+  const unreachable = (overrides: Partial<SourceHealth> = {}): SourceHealth => ({
+    sourceId: "parallel-dev",
+    name: "Parallel Dev",
+    kind: "server",
+    state: "unreachable",
+    code: "ECONNREFUSED",
+    detail: null,
+    networkHint: "Needs WireGuard",
+    seen: "preflight",
+    skipped: true,
+    ...overrides,
+  });
+
+  it("checks the sources before triage, tells triage which ones are down, and records them as brief facts", async () => {
+    const health: SourceHealth[] = [
+      unreachable(),
+      unreachable({
+        sourceId: "cache",
+        name: "Cache",
+        kind: "redis",
+        state: "reachable",
+        code: null,
+        skipped: false,
+      }),
+    ];
+    const order: string[] = [];
+    const gate: SourceGate = {
+      check: () => {
+        order.push("check");
+        return Promise.resolve();
+      },
+      health: () => health,
+    };
+    const { runner, execute } = setup(
+      (spec, index) => {
+        if (index === 0) order.push("triage");
+        return happyScript(spec, index);
+      },
+      2,
+      0,
+      NO_BROWSER,
+      gate,
+    );
+    const run = await execute();
+
+    expect(order).toEqual(["check", "triage"]);
+    const triagePrompt = runner.calls[0]?.spec.prompt ?? "";
+    expect(triagePrompt).toContain("Parallel Dev (Server (SSH logs)");
+    expect(triagePrompt).toContain("UNREACHABLE (ECONNREFUSED), the user chose to continue without it");
+    expect(triagePrompt).toContain("never a symptom to investigate or a root cause");
+    expect(triagePrompt).toContain(`Don't assign a specialist to "why can't we connect"`);
+    const facts = run.brief?.toDto().facts.map((fact) => fact.statement) ?? [];
+    expect(facts).toContain(
+      "Server (SSH logs) 'Parallel Dev': unreachable (ECONNREFUSED) at run start; the user continued without it (Needs WireGuard).",
+    );
+    expect(facts).toContain("Redis 'Cache': reachable at run start (Needs WireGuard).");
+    const synthesis = runner.calls.at(-1)?.spec.prompt ?? "";
+    expect(synthesis).toContain('set "rootCause.kind" to "inconclusive"');
+    expect(synthesis).toContain('start the title with "Inconclusive:"');
+    expect(synthesis).toContain("Fix it applies");
+  });
+
+  it("puts a source that failed during the run into the brief the next agents see", async () => {
+    const health: SourceHealth[] = [];
+    const gate: SourceGate = { check: () => Promise.resolve(), health: () => health };
+    const { runner, execute } = setup(
+      (spec, index) => {
+        // While triage runs, a data tool can't reach the cache.
+        if (index === 0)
+          health.push(
+            unreachable({ sourceId: "cache", name: "Cache", kind: "redis", seen: "midRun", skipped: false }),
+          );
+        return happyScript(spec, index);
+      },
+      2,
+      0,
+      NO_BROWSER,
+      gate,
+    );
+    await execute();
+    const investigation =
+      runner.calls.find(
+        (call) => call.spec.cwd === "/repos/shop-web" && call.spec.agent !== TRIAGE_AGENT_NAME,
+      )?.spec.prompt ?? "";
+    expect(investigation).toContain(
+      "Redis 'Cache': unreachable (ECONNREFUSED) during the run (Needs WireGuard).",
+    );
   });
 });
 

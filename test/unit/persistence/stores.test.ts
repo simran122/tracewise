@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { Database } from "../../../src/server/persistence/database.js";
+import { DataSourceStore, type StoredDataSource } from "../../../src/server/persistence/data-source-store.js";
 import {
   HealthNoticeStore,
   RunEventLog,
@@ -127,7 +128,9 @@ describe("migration 25: login recipes on app credentials", () => {
 
     const migrated = new Database(path);
     const after = new ProjectCredentialService(migrated, new MemorySecretStore(), new FixedClock());
-    expect(after.list("shop")).toEqual([expect.not.objectContaining({ login: expect.anything() as unknown })]);
+    expect(after.list("shop")).toEqual([
+      expect.not.objectContaining({ login: expect.anything() as unknown }),
+    ]);
     const recipe = {
       method: "POST",
       path: "/v1/auth/login",
@@ -139,6 +142,47 @@ describe("migration 25: login recipes on app credentials", () => {
     expect(after.saveLoginRecipe("shop", "staging-admin", recipe).login).toEqual(recipe);
     expect(after.list("shop")[0]?.login).toEqual(recipe);
     expect(after.saveLoginRecipe("shop", "staging-admin", null).login).toBeUndefined();
+    migrated.close();
+  });
+});
+
+describe("migration 26: a network note on data sources", () => {
+  it("keeps existing sources (no note), which then save and load one", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "dbg-mig-")), "runs.db");
+    const first = new Database(path);
+    const source: StoredDataSource = {
+      projectId: "parallel",
+      environment: "dev",
+      id: "parallel-dev",
+      name: "Parallel Dev",
+      config: {
+        kind: "server",
+        settings: {
+          host: "10.8.0.1",
+          port: 22,
+          username: "deploy",
+          sshKeyId: null,
+          maskPii: true,
+          piiFields: [],
+        },
+      },
+      hostKey: null,
+      networkHint: null,
+    };
+    new DataSourceStore(first).save(source, new Date());
+    // Back to the shape before migration 26.
+    first.run("ALTER TABLE data_sources DROP COLUMN network_hint");
+    first.run("DELETE FROM schema_migrations WHERE version = 26");
+    first.close();
+
+    const migrated = new Database(path);
+    const store = new DataSourceStore(migrated);
+    expect(store.get("parallel", "dev", "parallel-dev")).toMatchObject({
+      name: "Parallel Dev",
+      networkHint: null,
+    });
+    store.save({ ...source, networkHint: "Needs WireGuard" }, new Date());
+    expect(store.get("parallel", "dev", "parallel-dev")?.networkHint).toBe("Needs WireGuard");
     migrated.close();
   });
 });

@@ -23,6 +23,21 @@ export interface RepoChanges {
   since(baseline: RepoBaseline): Promise<RepoDiff>;
 }
 
+/** Where a repo stands before Fix it edits it: shown in the confirmation, so your own work is never a surprise. */
+export interface RepoState {
+  /** The checked-out branch; null when HEAD is detached. */
+  readonly branch: string | null;
+  /** Changed or new files in the repo's folder (`git status`). */
+  readonly uncommitted: number;
+  /** Commits not on the upstream branch; null when the branch has no upstream. */
+  readonly unpushed: number | null;
+}
+
+/** Reads a repo's state with read-only git commands; null when the folder isn't a git repository. */
+export interface RepoStatus {
+  state(cwd: string): Promise<RepoState | null>;
+}
+
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const MAX_NEW_FILES = 50;
 
@@ -38,7 +53,27 @@ const outputOf = (error: unknown): string | null =>
  * ponytail: an untracked file that existed before and was edited by the fix isn't in the diff; add it when a
  * fix needs to edit one.
  */
-export class GitRepoChanges implements RepoChanges {
+export class GitRepoChanges implements RepoChanges, RepoStatus {
+  async state(cwd: string): Promise<RepoState | null> {
+    const git = (args: readonly string[]) => this.git(cwd, args);
+    try {
+      await git(["rev-parse", "--is-inside-work-tree"]);
+    } catch {
+      return null;
+    }
+    const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "HEAD")).trim();
+    const status = await git(["status", "--porcelain", "--", "."]);
+    const unpushed = await git(["rev-list", "--count", "@{upstream}..HEAD"]).then(
+      (count) => Number(count.trim()),
+      () => null,
+    );
+    return {
+      branch: branch === "HEAD" ? null : branch,
+      uncommitted: status.split("\n").filter(Boolean).length,
+      unpushed,
+    };
+  }
+
   async snapshot(cwd: string): Promise<RepoBaseline> {
     const git = (args: readonly string[]) => this.git(cwd, args);
     try {

@@ -144,6 +144,10 @@ export class Run {
     this.state = this.state.requestSandboxChoice();
   }
 
+  requestSourceCheck(): void {
+    this.state = this.state.requestSourceCheck();
+  }
+
   /** The only change a request allows after creation: your answer to the sandbox question, before triage starts. */
   chooseSandbox(enabled: boolean): void {
     if (this.status !== "awaitingSandboxChoice") {

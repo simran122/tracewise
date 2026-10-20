@@ -11,6 +11,8 @@ import type { Command } from "./command-bus.js";
 import type { ProjectRemover } from "./project-remover.js";
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
+import type { SourceCheckBroker } from "./source-check.js";
+import type { SourceCheckAction } from "../../shared/schemas/source-health.js";
 import type { SandboxChoiceChannel } from "../domain/run/run-events.js";
 import type {
   JiraActionExecutor,
@@ -222,6 +224,25 @@ export class ChooseSandboxCommand implements Command<void> {
 
   execute(): void {
     this.broker.choose(this.runId, this.enabled, this.via);
+  }
+}
+
+/** Your answer to "Can't reach: …" before triage: Retry or Continue without. */
+export class AnswerSourceCheckCommand implements Command<void> {
+  readonly name = "run.sources";
+
+  constructor(
+    private readonly broker: Pick<SourceCheckBroker, "answer">,
+    private readonly runId: string,
+    private readonly action: SourceCheckAction,
+  ) {}
+
+  get audit(): Readonly<Record<string, unknown>> {
+    return { runId: this.runId, action: this.action };
+  }
+
+  execute(): Promise<void> {
+    return this.broker.answer(this.runId, this.action);
   }
 }
 

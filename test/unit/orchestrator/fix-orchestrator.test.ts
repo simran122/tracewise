@@ -8,11 +8,12 @@ import { RepoInvestigation } from "../../../src/server/domain/run/repo-investiga
 import { FixFinished, type RunEvent } from "../../../src/server/domain/run/run-events.js";
 import { Run } from "../../../src/server/domain/run/run.js";
 import type { RepoChanges } from "../../../src/server/fix/repo-changes.js";
-import { FixOrchestrator } from "../../../src/server/orchestrator/fix-orchestrator.js";
+import { FixOrchestrator, fixTargets } from "../../../src/server/orchestrator/fix-orchestrator.js";
 import { ReadOnlyInvestigationPolicy } from "../../../src/server/orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "../../../src/server/orchestrator/structured-session.js";
 import { FixedClock, type ScriptedTurn, ScriptedSessionRunner, silentLogger } from "../../support/fakes.js";
 import { sampleFindings, sampleRca, sampleRequest } from "../../support/samples.js";
+import type { RcaReport } from "../../../src/shared/schemas/rca.js";
 
 /** git stand-in: the fix "changed" quote.js. */
 const changes: RepoChanges = {
@@ -20,18 +21,53 @@ const changes: RepoChanges = {
   since: () => Promise.resolve({ diff: "+      qty: line.count,\n", filesChanged: ["src/api/quote.js"] }),
 };
 
-const finishedRun = (): Run => {
+const finishedRun = (rca: RcaReport = sampleRca()): Run => {
   const run = new Run("run-1", sampleRequest(), new Date());
   run.startTriage();
-  const web = new RepoInvestigation("shop-web", "dbg-frontend-debugger", "focus", "/repos/shop-web");
-  run.beginInvestigation([web]);
-  web.start();
-  web.attachSession("web-session");
-  web.complete(sampleFindings("shop-web", "dbg-frontend-debugger"));
+  const investigations = [
+    new RepoInvestigation("shop-web", "dbg-frontend-debugger", "focus", "/repos/shop-web"),
+    new RepoInvestigation("shop-api", "dbg-api-debugger", "focus", "/repos/shop-api"),
+  ];
+  run.beginInvestigation(investigations);
+  for (const inv of investigations) {
+    inv.start();
+    inv.attachSession(inv.repoId === "shop-web" ? "web-session" : "api-session");
+    inv.complete(sampleFindings(inv.repoId, inv.specialist));
+  }
   run.beginSynthesis();
-  run.succeed(sampleRca());
+  run.succeed(rca);
   return run;
 };
+
+describe("fixTargets", () => {
+  const withChanges = (changes: RcaReport["fix"]["changes"], overrides: Partial<RcaReport> = {}): RcaReport =>
+    sampleRca({ fix: { status: "proposed", changes, verification: [] }, ...overrides });
+
+  it("targets only repos with a code change, never operational or no-change entries", () => {
+    const run = finishedRun(
+      withChanges([
+        { repoId: "shop-web", kind: "code", description: "Rename to qty" },
+        { repoId: "shop-api", kind: "none", description: "No code change" },
+      ]),
+    );
+    expect(fixTargets(run).map((inv) => inv.repoId)).toEqual(["shop-web"]);
+    const operational = finishedRun(
+      withChanges([{ repoId: "shop-api", kind: "operational", description: "Reconnect the VPN" }]),
+    );
+    expect(() => fixTargets(operational)).toThrow("This RCA proposes no code change to apply.");
+  });
+
+  it("refuses an inconclusive or low-confidence RCA, with the reason", () => {
+    const code = [{ repoId: "shop-web", kind: "code", description: "Rename to qty" }] as const;
+    const inconclusive = withChanges([...code], {
+      rootCause: { ...sampleRca().rootCause, kind: "inconclusive" },
+    });
+    expect(() => fixTargets(finishedRun(inconclusive))).toThrow("The RCA is inconclusive");
+    expect(() => fixTargets(finishedRun(withChanges([...code], { confidence: "low" })))).toThrow(
+      "Low-confidence RCA",
+    );
+  });
+});
 
 const setup = (script: () => ScriptedTurn | Error) => {
   const runner = new ScriptedSessionRunner(script);

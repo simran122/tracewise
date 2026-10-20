@@ -15,6 +15,7 @@ import {
   ModePolicyHandler,
   ReadOnlyAllowlistHandler,
   SkillScopeHandler,
+  UnsandboxedCommandHandler,
   WebFetchDomainHandler,
   WebQueryGuardHandler,
 } from "./decision-handlers.js";
@@ -55,6 +56,7 @@ export class PermissionGate {
       new WebQueryGuardHandler(),
       new WebFetchDomainHandler(),
       new SkillScopeHandler(),
+      new UnsandboxedCommandHandler(),
       new ReadOnlyAllowlistHandler(),
       new ModePolicyHandler(),
     ];
@@ -91,7 +93,8 @@ export class PermissionGate {
         : await this.approvals.request(approval);
     if (
       resolution.outcome === "approved" &&
-      (this.fixes.catalog.isConfirmation(request.toolName) || this.fixes.catalog.isFixAction(request.toolName))
+      (this.fixes.catalog.isConfirmation(request.toolName) ||
+        this.fixes.catalog.isFixAction(request.toolName))
     ) {
       this.fixes.approvals.grant(request.runId, request.toolName, request.input, {
         approvalId: resolution.approvalId,

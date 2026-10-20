@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import { type FixReport, type RepoFix, fixReportSchema } from "../../shared/schemas/fix.js";
-import type { RcaReport } from "../../shared/schemas/rca.js";
+import { type RcaReport, codeChanges, fixBlockReason } from "../../shared/schemas/rca.js";
 import type { AgentCatalog } from "../agents/agent-catalog.js";
 import type { PhasePromptFactory } from "../agents/phase-prompts.js";
 import type { BrowserPolicy } from "../browser/browser-policy.js";
@@ -44,13 +44,16 @@ export interface FixOrchestratorDeps {
 const RUN_SOURCE: EventSource = { phase: "run" };
 
 /**
- * The repos a "Fix it" works on: each one the RCA proposes a change for, whose investigation finished with a
- * session to resume (the fix agent keeps everything it found). Throws when there's nothing to fix.
+ * The repos a "Fix it" works on: each one the RCA proposes a **code** change for (never operational or "no change"
+ * entries), whose investigation finished with a session to resume (the fix agent keeps everything it found).
+ * Throws when there's nothing to fix, or when the RCA is inconclusive or low-confidence.
  */
 export const fixTargets = (run: Run): RepoInvestigation[] => {
   const rca = run.rca;
   if (!rca) throw new ValidationError("This run has no RCA to fix from.");
-  const proposed = new Set(rca.fix.changes.map((change) => change.repoId));
+  const blocked = fixBlockReason(rca);
+  if (blocked) throw new ValidationError(blocked);
+  const proposed = new Set(codeChanges(rca).map((change) => change.repoId));
   const targets = run.investigations.filter(
     (inv) => proposed.has(inv.repoId) && inv.status === "completed" && inv.sessionId !== null,
   );

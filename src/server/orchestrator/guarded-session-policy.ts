@@ -103,6 +103,7 @@ export class GuardedSessionPolicy implements SessionPolicy {
         repoPaths: request.project.repos.map((repo) => repo.localPath),
         cwd: builder.value.cwd,
         trustedDocDomains: this.options.trustedDocDomains,
+        sandbox: request.sandbox,
       },
       lease,
     );

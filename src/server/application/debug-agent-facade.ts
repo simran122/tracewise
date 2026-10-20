@@ -9,6 +9,7 @@ import type {
   RunDetail,
   RunListQuery,
   RunSummary,
+  FixPreview,
   StartRunRequest,
 } from "../../shared/schemas/api.js";
 import type { StoredRunEvent } from "../../shared/schemas/events.js";
@@ -59,12 +60,16 @@ import {
   SendChatMessageCommand,
   ChangeModeCommand,
   FixRunCommand,
+  AnswerSourceCheckCommand,
   ChooseSandboxCommand,
   StartRunCommand,
   StopRunCommand,
 } from "./commands.js";
 import type { RunManager } from "./run-manager.js";
 import type { SandboxChoiceBroker } from "./sandbox-choice.js";
+import type { SourceCheckBroker } from "./source-check.js";
+import type { SourceCheckAction } from "../../shared/schemas/source-health.js";
+import type { RepoStatus } from "../fix/repo-changes.js";
 import type { MarkdownRcaRenderer } from "../reporting/markdown-rca-renderer.js";
 import type { JiraGateway } from "../integrations/jira-gateway.js";
 import type {
@@ -113,6 +118,10 @@ export interface FacadeDeps {
   readonly lead: LeadChannel;
   readonly settings: SettingsStore;
   readonly sandboxChoices: SandboxChoiceBroker;
+  /** "Can't reach: …" before triage (Retry / Continue without). */
+  readonly sourceChecks: Pick<SourceCheckBroker, "answer">;
+  /** Where each repo stands before Fix it edits it (read-only git). */
+  readonly repoStatus: RepoStatus;
   readonly markdown: MarkdownRcaRenderer;
   /** Reads your Jira ("My work", start-from-ticket): your own Atlassian login, else the Claude proxy; never writes. */
   readonly jira: JiraGateway;
@@ -502,6 +511,30 @@ export class DebugAgentFacade {
       ),
       actor,
     );
+  }
+
+  async answerSourceCheck(runId: string, action: SourceCheckAction, actor: Actor): Promise<void> {
+    await this.deps.commands.execute(
+      new AnswerSourceCheckCommand(this.deps.sourceChecks, runId, action),
+      actor,
+    );
+  }
+
+  /**
+   * What Fix it would do, for its confirmation: the repos it edits and where each stands (branch, uncommitted and
+   * unpushed work), read with read-only git. Refused with the reason when Fix it can't run (e.g. inconclusive RCA).
+   */
+  async fixPreview(runId: string): Promise<FixPreview> {
+    const targets = fixTargets(this.restore(runId));
+    const repos = await Promise.all(
+      targets.map(async (target) => {
+        const state = await this.deps.repoStatus.state(target.cwd);
+        return state
+          ? { repoId: target.repoId, git: true, ...state }
+          : { repoId: target.repoId, git: false, branch: null, uncommitted: 0, unpushed: null };
+      }),
+    );
+    return { repos };
   }
 
   /** "Fix it": the run's specialists apply the RCA's change in their repos; the run is live until they finish. */

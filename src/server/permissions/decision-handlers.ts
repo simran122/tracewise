@@ -7,6 +7,7 @@ import {
   type Verdict,
   allow,
   ask,
+  askAlways,
   deny,
   isBash,
   stringInput,
@@ -176,9 +177,21 @@ export class ReadOnlyAllowlistHandler extends PermissionHandler {
     if (isReadOnlyIntegrationTool(request.toolName)) return allow();
     if (request.toolName === "mcp__claude-in-chrome__computer" && !isBrowserInteraction(request))
       return allow();
-    if (isBash(request) && isReadOnlyCommand(request))
-      return allow();
+    if (isBash(request) && isReadOnlyCommand(request)) return allow();
     return null;
+  }
+}
+
+/**
+ * 10a. The run uses Claude Code's sandbox (your choice): a Bash call that asks to leave it
+ * (`dangerouslyDisableSandbox`) is a question for you in every mode, Auto included, even for a read-only command.
+ * It runs after every deny guard, so a blocked command stays blocked.
+ */
+export class UnsandboxedCommandHandler extends PermissionHandler {
+  protected evaluate(request: PermissionRequest): Verdict | null {
+    return request.sandbox && isBash(request) && request.input["dangerouslyDisableSandbox"] === true
+      ? askAlways("Run this command outside the sandbox you chose for this run.")
+      : null;
   }
 }
 

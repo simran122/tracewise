@@ -18,6 +18,8 @@ export interface PermissionRequest {
   /** The session's working directory: relative paths and `cd` in its commands start here. */
   readonly cwd: string;
   readonly trustedDocDomains: readonly string[];
+  /** The run uses Claude Code's sandbox (your choice for this run). */
+  readonly sandbox: boolean;
 }
 
 export type Verdict =

@@ -16,6 +16,8 @@ export interface StoredDataSource {
   readonly config: DataSourceConfig;
   /** Servers: the trusted SSH host key fingerprint. */
   readonly hostKey: string | null;
+  /** Your note on what reaching it needs (e.g. "Needs WireGuard"), shown when it's unreachable. */
+  readonly networkHint: string | null;
 }
 
 type SourceRef = Pick<StoredDataSource, "projectId" | "environment" | "id">;
@@ -28,6 +30,7 @@ const row = z.object({
   kind: z.string(),
   settings_json: z.string(),
   host_key: z.string().nullable(),
+  network_hint: z.string().nullable(),
 });
 
 const toSource = (r: z.infer<typeof row>): StoredDataSource => ({
@@ -37,6 +40,7 @@ const toSource = (r: z.infer<typeof row>): StoredDataSource => ({
   name: r.name,
   config: dataSourceConfigSchema.parse({ kind: r.kind, settings: JSON.parse(r.settings_json) as unknown }),
   hostKey: r.host_key,
+  networkHint: r.network_hint,
 });
 
 const refParams = (ref: SourceRef): Record<string, string> => ({
@@ -71,10 +75,11 @@ export class DataSourceStore {
 
   save(source: StoredDataSource, now: Date): void {
     this.db.run(
-      `INSERT INTO data_sources (project_id, environment, id, kind, name, settings_json, created_at, updated_at)
-       VALUES (:project, :env, :id, :kind, :name, :settings, :now, :now)
+      `INSERT INTO data_sources (project_id, environment, id, kind, name, settings_json, network_hint, created_at, updated_at)
+       VALUES (:project, :env, :id, :kind, :name, :settings, :hint, :now, :now)
        ON CONFLICT (project_id, environment, id) DO UPDATE SET
-         name = excluded.name, settings_json = excluded.settings_json, updated_at = excluded.updated_at`,
+         name = excluded.name, settings_json = excluded.settings_json, network_hint = excluded.network_hint,
+         updated_at = excluded.updated_at`,
       {
         project: source.projectId,
         env: source.environment,
@@ -82,6 +87,7 @@ export class DataSourceStore {
         kind: source.config.kind,
         name: source.name,
         settings: JSON.stringify(source.config.settings),
+        hint: source.networkHint,
         now: now.toISOString(),
       },
     );

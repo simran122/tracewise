@@ -5,7 +5,15 @@ import { ENVIRONMENT_KINDS } from "../constants.js";
  * Data sources an environment's agents may read: databases, Coroot, servers (logs over SSH), HTTP APIs.
  * Settings are plain config; secret fields are write-only (Keychain) and never returned by any API.
  */
-export const DATA_SOURCE_KINDS = ["postgres", "mongodb", "redis", "coroot", "server", "kubernetes", "api"] as const;
+export const DATA_SOURCE_KINDS = [
+  "postgres",
+  "mongodb",
+  "redis",
+  "coroot",
+  "server",
+  "kubernetes",
+  "api",
+] as const;
 export type DataSourceKind = (typeof DATA_SOURCE_KINDS)[number];
 
 /** Where a source is used: one environment's runs, or every run of the project ("project"). */
@@ -355,7 +363,11 @@ export const DATA_SOURCE_LABELS: Readonly<Record<DataSourceKind, string>> = {
 
 /** Create / update body: a name plus the kind's settings. The id is generated from the name. */
 export const saveDataSourceRequestSchema = z
-  .object({ name: z.string().trim().min(1, "Give it a name").max(60) })
+  .object({
+    name: z.string().trim().min(1, "Give it a name").max(60),
+    /** What reaching it needs from your network, e.g. "Needs WireGuard". Empty: none. */
+    networkHint: z.string().trim().max(120, "Keep it under 120 characters").optional(),
+  })
   .and(dataSourceConfigSchema);
 
 export const credentialStatusSchema = z.strictObject({
@@ -376,6 +388,8 @@ export const dataSourceDtoSchema = z
     hostKey: z.string().nullable(),
     /** APIs: where the key goes (a known provider's, or one you confirmed in chat); null until then. */
     apiAddress: z.string().nullable().default(null),
+    /** Your note on what reaching it needs (e.g. "Needs WireGuard"). */
+    networkHint: z.string().nullable().default(null),
   })
   .and(dataSourceConfigSchema);
 

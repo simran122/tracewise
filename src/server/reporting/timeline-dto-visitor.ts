@@ -2,6 +2,8 @@ import type { RunEventDto } from "../../shared/schemas/events.js";
 import type {
   AgentMessageSent,
   SandboxChoiceRequested,
+  SourceCheckAnswered,
+  SourceCheckRequested,
   SandboxChosen,
   AgentText,
   ApprovalRequested,
@@ -235,5 +237,23 @@ export class TimelineDtoVisitor implements RunEventVisitor<RunEventDto> {
 
   visitSandboxChosen(event: SandboxChosen): RunEventDto {
     return { ...this.base(event), type: "sandboxChosen", enabled: event.enabled, via: event.via };
+  }
+
+  visitSourceCheckRequested(event: SourceCheckRequested): RunEventDto {
+    return {
+      ...this.base(event),
+      type: "sourceCheckRequested",
+      sources: event.sources.map((source) => ({ ...source })),
+      autoContinueAt: event.autoContinueAt?.toISOString() ?? null,
+    };
+  }
+
+  visitSourceCheckAnswered(event: SourceCheckAnswered): RunEventDto {
+    return {
+      ...this.base(event),
+      type: "sourceCheckAnswered",
+      outcome: event.outcome,
+      unavailable: [...event.unavailable],
+    };
   }
 }

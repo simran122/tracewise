@@ -18,7 +18,7 @@ export const profile = (overrides: Partial<EnvironmentProfile> = {}): Environmen
 export const permissionRequest = (
   toolName: string,
   input: Record<string, unknown>,
-  options: { mode?: RunMode; environment?: Partial<EnvironmentProfile> } = {},
+  options: { mode?: RunMode; environment?: Partial<EnvironmentProfile>; sandbox?: boolean } = {},
 ): PermissionRequest => ({
   runId: "run-1",
   projectId: "shop",
@@ -31,6 +31,7 @@ export const permissionRequest = (
   repoPaths: [REPO, "/repos/shop-api"],
   cwd: REPO,
   trustedDocDomains: ["github.com", "react.dev", "developer.mozilla.org"],
+  sandbox: options.sandbox ?? false,
 });
 
 export const bash = (

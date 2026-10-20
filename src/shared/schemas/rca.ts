@@ -76,11 +76,44 @@ const rootCauseSummarySchema = z
     "The root cause in one plain sentence (at most 200 characters): what broke and why, no file paths",
   );
 
-/** Stored: `summary` is missing on RCAs from before it existed. */
-export const rcaRootCauseSchema = codeLocationSchema.extend({ summary: rootCauseSummarySchema.optional() });
+/**
+ * found: the evidence establishes the root cause · inconclusive: it doesn't (sources unreachable, missing access),
+ * so the RCA says what blocked it instead of guessing, and Fix it stays off.
+ */
+export const ROOT_CAUSE_KINDS = ["found", "inconclusive"] as const;
+export type RootCauseKind = (typeof ROOT_CAUSE_KINDS)[number];
 
-/** What the Lead or solo agent writes: the one-sentence summary is required. */
-export const rcaRootCauseOutputSchema = codeLocationSchema.extend({ summary: rootCauseSummarySchema });
+const rootCauseKindSchema = z
+  .enum(ROOT_CAUSE_KINDS)
+  .describe(
+    '"found" only when the evidence establishes the root cause; "inconclusive" when gaps (unreachable sources, missing access) prevent a conclusion',
+  );
+
+/** Stored: `summary` and `kind` are missing on RCAs from before they existed (those all claimed a root cause). */
+export const rcaRootCauseSchema = codeLocationSchema.extend({
+  summary: rootCauseSummarySchema.optional(),
+  kind: z.enum(ROOT_CAUSE_KINDS).default("found"),
+});
+
+/** What the Lead or solo agent writes: the one-sentence summary and the kind are required. */
+export const rcaRootCauseOutputSchema = codeLocationSchema.extend({
+  kind: rootCauseKindSchema,
+  location: text.describe('repoId:path:line; when "inconclusive", the best-supported candidate or "unknown"'),
+  summary: rootCauseSummarySchema,
+});
+
+/**
+ * What a fix entry asks for. Only "code" changes are applied by Fix it; "operational" (config, infra, a restart, the
+ * user's own network) and "none" (this repo needs nothing) are for you to read.
+ */
+export const FIX_CHANGE_KINDS = ["code", "operational", "none"] as const;
+export type FixChangeKind = (typeof FIX_CHANGE_KINDS)[number];
+
+const fixChangeKindSchema = z
+  .enum(FIX_CHANGE_KINDS)
+  .describe(
+    '"code": an edit in this repo · "operational": config, infra or network, no code · "none": no change here',
+  );
 
 export const ruledOutSchema = z.strictObject({
   hypothesis: text,
@@ -223,7 +256,13 @@ export const rcaReportSchema = z.strictObject({
     // partial: a fix was applied but something still fails (set by the fix phase, never by the RCA itself).
     status: z.enum(["proposed", "applied", "partial", "none"]),
     changes: z.array(
-      z.strictObject({ repoId: z.string().min(1), description: text, diff: z.string().optional() }),
+      z.strictObject({
+        repoId: z.string().min(1),
+        // Entries from before kinds existed were all applied as code.
+        kind: z.enum(FIX_CHANGE_KINDS).default("code"),
+        description: text,
+        diff: z.string().optional(),
+      }),
     ),
     verification: z.array(text),
   }),
@@ -255,7 +294,9 @@ export const rcaNarrativeSchema = z.strictObject({
   contributingFactors: z.array(text).max(REPORT_LIMITS.shortList),
   fix: z.strictObject({
     status: z.enum(["proposed", "none"]),
-    changes: z.array(z.strictObject({ repoId: z.string().min(1), description: text })).max(6),
+    changes: z
+      .array(z.strictObject({ repoId: z.string().min(1), kind: fixChangeKindSchema, description: text }))
+      .max(6),
     verification: z.array(text).max(6),
   }),
   prevention: z.array(text).min(1).max(REPORT_LIMITS.shortList),
@@ -292,3 +333,27 @@ export type RcaVerdict = z.infer<typeof rcaVerdictSchema>;
 export type RcaNarrative = z.infer<typeof rcaNarrativeSchema>;
 export type RepoFindingsOutput = z.infer<typeof repoFindingsOutputSchema>;
 export type LikelyCause = z.infer<typeof likelyCauseSchema>;
+export type FixChange = RcaReport["fix"]["changes"][number];
+
+/** The changes Fix it applies: code edits only, never operational notes or "no change" entries. */
+export const codeChanges = (rca: Pick<RcaReport, "fix">): FixChange[] =>
+  rca.fix.changes.filter((change) => change.kind === "code");
+
+/**
+ * Why Fix it is off for this RCA, or null when it may run (lookup list, first match wins). An inconclusive or
+ * low-confidence root cause isn't something to edit code for: 47 minutes of run 97dbc07c went into exactly that.
+ */
+const FIX_BLOCKERS: readonly { readonly applies: (rca: RcaReport) => boolean; readonly reason: string }[] = [
+  {
+    applies: (rca) => rca.rootCause.kind === "inconclusive",
+    reason: "The RCA is inconclusive: find the root cause first.",
+  },
+  {
+    applies: (rca) => rca.confidence === "low",
+    reason: "Low-confidence RCA: confirm the root cause first.",
+  },
+  { applies: (rca) => codeChanges(rca).length === 0, reason: "This RCA proposes no code change to apply." },
+];
+
+export const fixBlockReason = (rca: RcaReport): string | null =>
+  FIX_BLOCKERS.find((blocker) => blocker.applies(rca))?.reason ?? null;

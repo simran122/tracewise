@@ -5,9 +5,11 @@ import { copyFetchedText } from "../../shared/lib/clipboard.js";
 import { Button } from "../../shared/ui/Button.js";
 import { InlineNote, useNote } from "../../shared/ui/InlineNote.js";
 import type { RunDetail } from "../../../shared/schemas/api.js";
-import type { RcaReport } from "../../../shared/schemas/rca.js";
+import { type RcaReport, codeChanges, fixBlockReason } from "../../../shared/schemas/rca.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
-import { useFixRun, useTimeZone } from "../../shared/api/queries.js";
+import { useFixPreview, useFixRun, useTimeZone } from "../../shared/api/queries.js";
+import type { FixPreviewRepo } from "../../../shared/schemas/api.js";
+import { Dialog } from "../../shared/ui/Dialog.js";
 import type { Tone } from "../../shared/lib/status.js";
 import { agentMeta, leadAgent } from "../../shared/lib/agents.js";
 import { cx } from "../../shared/lib/cx.js";
@@ -212,37 +214,127 @@ const CopyMarkdown = ({ runId }: { readonly runId: string }): ReactElement => {
 
 const FIXABLE: ReadonlySet<RcaReport["fix"]["status"]> = new Set(["proposed", "partial"]);
 
-/** "Fix it" shows on a finished run whose RCA still has a change to apply in a repo that was investigated. */
-const canFix = (run: RunDetail): boolean => {
+/**
+ * "Fix it" shows on a finished run whose RCA still has a code change to apply in a repo that was investigated. It is
+ * off, with the reason, when the RCA is inconclusive or low-confidence (`fixBlockReason`, shared with the server).
+ */
+export const fixAvailability = (run: RunDetail): { readonly blocked: string | null } | null => {
   const rca = run.rca;
-  if (run.status !== "succeeded" || !rca || !FIXABLE.has(rca.fix.status)) return false;
-  const proposed = new Set(rca.fix.changes.map((change) => change.repoId));
-  return run.investigations.some(
+  if (run.status !== "succeeded" || !rca || !FIXABLE.has(rca.fix.status)) return null;
+  const proposed = new Set(codeChanges(rca).map((change) => change.repoId));
+  const fixable = run.investigations.some(
     (inv) => proposed.has(inv.repoId) && inv.status === "completed" && inv.sessionId,
+  );
+  return fixable ? { blocked: fixBlockReason(rca) } : null;
+};
+
+/** One repo Fix it will edit: its branch, and a warning for work of yours that isn't committed or pushed. */
+const FixRepoRow = ({ repo }: { readonly repo: FixPreviewRepo }): ReactElement => {
+  const warnings = repo.git
+    ? [
+        ...(repo.uncommitted > 0
+          ? [`${String(repo.uncommitted)} uncommitted file${repo.uncommitted === 1 ? "" : "s"}`]
+          : []),
+        ...(repo.unpushed
+          ? [`${String(repo.unpushed)} unpushed commit${repo.unpushed === 1 ? "" : "s"}`]
+          : []),
+      ]
+    : ["Not a git repository: no diff afterwards"];
+  return (
+    <li className="fix-confirm-repo">
+      <Icon name="git-branch" size={14} />
+      <b className="mono">{repo.repoId}</b>
+      {repo.branch ? <span className="muted mono">{repo.branch}</span> : null}
+      {warnings.map((warning) => (
+        <Pill key={warning} tone="warn">
+          {warning}
+        </Pill>
+      ))}
+    </li>
   );
 };
 
-const FixIt = ({ run }: { readonly run: RunDetail }): ReactElement => {
+/** Fix it's confirmation: which repos it edits, and what of yours is already in them. */
+const FixConfirm = ({
+  run,
+  open,
+  onClose,
+}: {
+  readonly run: RunDetail;
+  readonly open: boolean;
+  readonly onClose: () => void;
+}): ReactElement => {
+  const preview = useFixPreview(run.id, open);
   const fix = useFixRun(run.id);
-  const [note, setNote] = useNote();
+  const repos = preview.data?.repos ?? [];
+  const failure = preview.error ?? fix.error;
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Fix it?"
+      description="Agents edit these repos; nothing is committed or pushed."
+      width="sm"
+      fitContent
+      footer={
+        <>
+          <Button variant="quiet" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            icon="wrench"
+            busy={fix.isPending}
+            disabled={!preview.data}
+            onClick={() => {
+              fix.mutate(undefined, { onSuccess: onClose });
+            }}
+          >
+            Fix it
+          </Button>
+        </>
+      }
+    >
+      {preview.isPending ? <p className="muted">Reading the repos…</p> : null}
+      <ul className="fix-confirm">
+        {repos.map((repo) => (
+          <FixRepoRow key={repo.repoId} repo={repo} />
+        ))}
+      </ul>
+      {failure ? <p className="field-error">{errorText(failure)}</p> : null}
+    </Dialog>
+  );
+};
+
+const FixIt = ({
+  run,
+  blocked,
+}: {
+  readonly run: RunDetail;
+  readonly blocked: string | null;
+}): ReactElement => {
+  const [open, setOpen] = useState(false);
   return (
     <span className="row">
-      <InlineNote note={note} />
+      {blocked ? <span className="muted">{blocked}</span> : null}
       <Button
         size="sm"
         variant="primary"
         icon="wrench"
-        busy={fix.isPending}
+        disabled={blocked !== null}
         onClick={() => {
-          fix.mutate(undefined, {
-            onError: (error) => {
-              setNote({ tone: "err", text: errorText(error) });
-            },
-          });
+          setOpen(true);
         }}
       >
         {run.rca?.fix.status === "partial" ? "Fix again" : "Fix it"}
       </Button>
+      <FixConfirm
+        run={run}
+        open={open}
+        onClose={() => {
+          setOpen(false);
+        }}
+      />
     </span>
   );
 };
@@ -293,6 +385,8 @@ const SummaryCard = ({
   readonly timeZone: string;
 }): ReactElement => {
   const verdict = RCA_VERDICT[verdictState(rca)];
+  const inconclusive = rca.rootCause.kind === "inconclusive";
+  const fix = fixAvailability(run);
   const since = rca.impact.since && !Number.isNaN(Date.parse(rca.impact.since)) ? rca.impact.since : null;
   const repoIds = rcaRepoIds(run);
   return (
@@ -300,36 +394,50 @@ const SummaryCard = ({
       <div className="row">
         <Pill tone={SEVERITY_TONE[rca.impact.severity]}>{rca.impact.severity.toUpperCase()}</Pill>
         <Pill tone={CONFIDENCE_TONE[rca.confidence]}>{rca.confidence} confidence</Pill>
-        <span title={rca.verification?.note ?? "The independent check didn't run for this RCA"}>
-          <Pill tone={verdict.tone}>
-            <Icon name={verdict.icon} size={13} />
-            {verdict.label}
+        {inconclusive ? (
+          <Pill tone="warn">
+            <Icon name="circle-help" size={13} />
+            Inconclusive
           </Pill>
-        </span>
+        ) : (
+          <span title={rca.verification?.note ?? "The independent check didn't run for this RCA"}>
+            <Pill tone={verdict.tone}>
+              <Icon name={verdict.icon} size={13} />
+              {verdict.label}
+            </Pill>
+          </span>
+        )}
         <span className="doc-actions">
           <CopyMarkdown runId={run.id} />
           <DraftToJira run={run} />
-          {canFix(run) ? <FixIt run={run} /> : null}
+          {fix ? <FixIt run={run} blocked={fix.blocked} /> : null}
         </span>
       </div>
       <h2 className="doc-title">{rca.title}</h2>
-      <div className="rca-verdict">
-        <Icon name="crosshair" size={16} />
-        <div className="rca-verdict-text">
-          <span className="doc-label">Root cause</span>
-          {rca.rootCause.summary ? (
-            <p className="rca-verdict-statement">
-              <InlineMarkdown>{rca.rootCause.summary}</InlineMarkdown>
-            </p>
-          ) : (
-            // Older RCAs have no one-line summary: the mechanism's first lines; the full text is in Root cause below.
-            <p className="clamp-2">
-              <InlineMarkdown>{rca.rootCause.mechanism}</InlineMarkdown>
-            </p>
-          )}
-          <CopyChip text={rca.rootCause.location} mark={<Icon name="file-code" size={13} />} />
+      {inconclusive ? (
+        // No root cause to point at: what blocked the conclusion instead.
+        <p className="rca-blocked">
+          <InlineMarkdown>{rca.rootCause.summary ?? rca.rootCause.mechanism}</InlineMarkdown>
+        </p>
+      ) : (
+        <div className="rca-verdict">
+          <Icon name="crosshair" size={16} />
+          <div className="rca-verdict-text">
+            <span className="doc-label">Root cause</span>
+            {rca.rootCause.summary ? (
+              <p className="rca-verdict-statement">
+                <InlineMarkdown>{rca.rootCause.summary}</InlineMarkdown>
+              </p>
+            ) : (
+              // Older RCAs have no one-line summary: the mechanism's first lines; the full text is in Root cause below.
+              <p className="clamp-2">
+                <InlineMarkdown>{rca.rootCause.mechanism}</InlineMarkdown>
+              </p>
+            )}
+            <CopyChip text={rca.rootCause.location} mark={<Icon name="file-code" size={13} />} />
+          </div>
         </div>
-      </div>
+      )}
       <div className="rca-facts">
         <span>
           <Icon name="server" size={14} />

@@ -86,6 +86,7 @@ export const sampleRca = (overrides: Partial<RcaReport> = {}): RcaReport => ({
     },
   ],
   rootCause: {
+    kind: "found",
     location: "shop-web:src/api/quote.js:6",
     mechanism: "Violates the documented `qty` contract",
     summary: "The web client sends `quantity` where the API reads `qty`, so cart totals come back null.",
@@ -96,6 +97,7 @@ export const sampleRca = (overrides: Partial<RcaReport> = {}): RcaReport => ({
     changes: [
       {
         repoId: "shop-web",
+        kind: "code",
         description: "Rename to qty",
         diff: "-      quantity: line.count,\n+      qty: line.count,",
       },
@@ -121,13 +123,15 @@ export const sampleRcaNarrative = (overrides: Partial<RcaNarrative> = {}): RcaNa
     timeline: rca.timeline,
     reproduction: rca.reproduction,
     rootCause: {
-      ...rca.rootCause,
+      kind: "found",
+      location: rca.rootCause.location,
+      mechanism: rca.rootCause.mechanism,
       summary: rca.rootCause.summary ?? "The client and API disagree on `qty`.",
     },
     contributingFactors: rca.contributingFactors,
     fix: {
       status: "proposed",
-      changes: [{ repoId: "shop-web", description: "Rename to qty" }],
+      changes: [{ repoId: "shop-web", kind: "code", description: "Rename to qty" }],
       verification: ["Quote total is a number"],
     },
     prevention: rca.prevention,

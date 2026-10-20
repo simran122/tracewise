@@ -2,6 +2,8 @@ import type { Observer } from "../server/core/event-bus.js";
 import type {
   AgentMessageSent,
   SandboxChoiceRequested,
+  SourceCheckAnswered,
+  SourceCheckRequested,
   SandboxChosen,
   AgentText,
   ApprovalRequested,
@@ -143,6 +145,16 @@ export class ConsoleTimeline implements RunEventVisitor<string | null>, Observer
 
   visitSandboxChosen(event: SandboxChosen): string {
     return `✓ sandbox ${event.enabled ? "on" : "off"} (${event.via})`;
+  }
+
+  visitSourceCheckRequested(event: SourceCheckRequested): string {
+    return `? can't reach: ${event.sources.map((s) => `${s.name} (${s.code ?? s.state})`).join(", ")}`;
+  }
+
+  visitSourceCheckAnswered(event: SourceCheckAnswered): string {
+    return event.unavailable.length === 0
+      ? "✓ every data source reachable"
+      : `→ continuing without ${event.unavailable.join(", ")} (${event.outcome})`;
   }
 
   visitJiraActionFinished(event: JiraActionFinished): string {

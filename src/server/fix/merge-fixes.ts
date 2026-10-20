@@ -1,5 +1,5 @@
 import type { FixOutcome, RepoFix } from "../../shared/schemas/fix.js";
-import type { RcaReport } from "../../shared/schemas/rca.js";
+import { type RcaReport, codeChanges } from "../../shared/schemas/rca.js";
 
 /** Marks verification lines that came from a fix, so a later fix of the same repo replaces them. */
 const checkPrefix = (repoId: string): string => `Fix check (${repoId}): `;
@@ -28,7 +28,12 @@ export const mergeFixes = (rca: RcaReport, fixes: readonly RepoFix[]): RcaReport
   const changes = rca.fix.changes.map((change) => {
     const fix = byRepo.get(change.repoId);
     if (!fix) return change;
-    return { repoId: change.repoId, description: fix.summary, ...(fix.diff ? { diff: fix.diff } : {}) };
+    return {
+      repoId: change.repoId,
+      kind: change.kind,
+      description: fix.summary,
+      ...(fix.diff ? { diff: fix.diff } : {}),
+    };
   });
   const fixedRepos = new Set(fixes.map((fix) => fix.repoId));
   const verification = [
@@ -37,8 +42,9 @@ export const mergeFixes = (rca: RcaReport, fixes: readonly RepoFix[]): RcaReport
     ),
     ...fixes.flatMap(checkLines),
   ];
+  // Only code changes are applied; operational and "no change" entries never hold the status at "partial".
   const allApplied =
-    landed.length > 0 && rca.fix.changes.every((change) => byRepo.get(change.repoId)?.outcome === "applied");
+    landed.length > 0 && codeChanges(rca).every((change) => byRepo.get(change.repoId)?.outcome === "applied");
   const status = allApplied ? "applied" : landed.length > 0 ? "partial" : rca.fix.status;
   return { ...rca, fix: { status, changes, verification } };
 };

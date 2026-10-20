@@ -11,6 +11,22 @@ import type { DataTool } from "../data-tools.js";
 import type { FixPreview } from "../fix-actions.js";
 import { PiiMasker } from "../pii-masker.js";
 import type { OpenConnection, RunConnections } from "../run-connections.js";
+import { type SourceRef, SourceUnreachableError, unreachableCode, withDeadline } from "../source-health.js";
+
+/**
+ * How long a data tool waits for a connection: above the connectors' own connect timeouts (10 s), so theirs usually
+ * answer first, but a hang with none (a TLS handshake that never completes) still ends.
+ */
+export const CONNECT_DEADLINE_MS = 15_000;
+
+/** Opens a connection within `ms`; one that arrives late is closed. */
+export const openWithin = <H>(
+  open: () => Promise<OpenConnection<H>>,
+  ms: number,
+): Promise<OpenConnection<H>> =>
+  withDeadline(open(), ms, (late) => {
+    void late.close().catch(() => undefined);
+  });
 
 export type SourceOf<K extends DataSourceKind> = StoredDataSource & {
   readonly config: Extract<DataSourceConfig, { kind: K }>;
@@ -87,6 +103,14 @@ export const missingSecrets = (
   secrets: Readonly<Record<string, string>>,
 ): boolean => !hasRequiredSecrets(source.config.kind, (field) => Boolean(secrets[field]));
 
+/** What a reachability record needs to know about a source. */
+export const sourceRef = (source: StoredDataSource): SourceRef => ({
+  id: source.id,
+  name: source.name,
+  kind: source.config.kind,
+  networkHint: source.networkHint,
+});
+
 /** A fix action's preview, naming the source it runs on. */
 const onSource =
   (preview: (args: Record<string, unknown>) => FixPreview) =>
@@ -126,12 +150,16 @@ export const connectorTools = <K extends DataSourceKind, H>(
       const secrets = await context.secretsFor(source);
       if (missingSecrets(source, secrets)) throw new Error(`"${source.id}" has no saved credentials yet.`);
       const scope: ToolScope = { environment: context.environment };
-      const handle = await connections.use(
-        context.runId,
-        `${source.projectId}|${source.environment}|${source.id}`,
-        () => connector.open(source, secrets, scope),
-      );
-      const value = await spec.run(handle, args, scope);
+      const value = await connections
+        .use(context.runId, `${source.projectId}|${source.environment}|${source.id}`, () =>
+          openWithin(() => connector.open(source, secrets, scope), CONNECT_DEADLINE_MS),
+        )
+        .then((handle) => spec.run(handle, args, scope))
+        .catch((error: unknown) => {
+          // Can't reach it at all: a precondition (often the user's VPN), not something to investigate.
+          const code = unreachableCode(error);
+          throw code ? new SourceUnreachableError(sourceRef(source), code) : error;
+        });
       const pii = settingsPii(source.config);
       const masked =
         pii && (pii.maskPii || context.environment === "production")

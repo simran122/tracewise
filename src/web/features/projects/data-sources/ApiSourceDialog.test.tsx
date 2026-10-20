@@ -15,6 +15,7 @@ const saved = (settings: unknown, ready: boolean): Record<string, unknown> => ({
   credentials: { apiKey: { saved: ready, updatedAt: ready ? "2026-10-18T10:00:00Z" : null } },
   ready,
   hostKey: null,
+  networkHint: null,
   kind: "api",
   settings,
 });

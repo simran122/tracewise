@@ -45,7 +45,11 @@ describe("MarkdownRcaRenderer (Visitor over RCA blocks)", () => {
   it("leads with the one-sentence root cause, and leaves it out on older RCAs without one", () => {
     expect(markdown).toMatch(/^# .+\n\n\*\*Root cause:\*\* The web client sends `quantity`/);
     const old = sampleRca();
-    const rootCause = { location: old.rootCause.location, mechanism: old.rootCause.mechanism };
+    const rootCause = {
+      kind: "found",
+      location: old.rootCause.location,
+      mechanism: old.rootCause.mechanism,
+    } as const;
     const legacy = new MarkdownRcaRenderer().render({ ...old, rootCause });
     expect(legacy).not.toContain("**Root cause:**");
     expect(legacy).toMatch(/^# .+\n\n## Summary/);

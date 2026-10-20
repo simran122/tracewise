@@ -146,6 +146,43 @@ describe("buildConversation", () => {
   });
 });
 
+describe("buildConversation: unreachable data sources", () => {
+  it("shows one Can't-reach card, updated by each retry, until it's answered", () => {
+    const source = {
+      sourceId: "parallel-dev",
+      name: "Parallel Dev",
+      kind: "server",
+      state: "unreachable",
+      code: "ECONNREFUSED",
+      detail: null,
+      networkHint: "Needs WireGuard",
+      seen: "preflight",
+      skipped: false,
+    } as const;
+    const asked = buildConversation([
+      ev({ type: "sourceCheckRequested", phase: "run", sources: [source], autoContinueAt: null }),
+      ev({
+        type: "sourceCheckRequested",
+        phase: "run",
+        sources: [{ ...source, code: "ETIMEDOUT" }],
+        autoContinueAt: null,
+      }),
+    ]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      kind: "sources",
+      lane: "lead",
+      outcome: null,
+      sources: [{ code: "ETIMEDOUT" }],
+    });
+    const answered = buildConversation([
+      ev({ type: "sourceCheckRequested", phase: "run", sources: [source], autoContinueAt: AT }),
+      ev({ type: "sourceCheckAnswered", phase: "run", outcome: "timedOut", unavailable: ["parallel-dev"] }),
+    ]);
+    expect(answered[0]).toMatchObject({ kind: "sources", outcome: "timedOut", autoContinueAt: AT });
+  });
+});
+
 describe("withNotes", () => {
   it("shows a fix as a hand-off to the repo's specialist, its work in that repo's lane, and how it ended", () => {
     const items = buildConversation([

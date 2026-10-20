@@ -13,7 +13,7 @@ export const STATUS_GROUPS = {
   },
   needsYou: {
     label: "Needs you",
-    statuses: ["awaitingSandboxChoice", "awaitingApproval", "awaitingUserReply"],
+    statuses: ["awaitingSandboxChoice", "awaitingSourceCheck", "awaitingApproval", "awaitingUserReply"],
   },
   succeeded: { label: "RCA ready", statuses: ["succeeded"] },
   ended: { label: "Failed or stopped", statuses: ["failed", "stopped", "timedOut"] },

@@ -309,6 +309,11 @@ const MIGRATIONS: readonly Migration[] = [
     version: 25,
     sql: `ALTER TABLE project_credentials ADD COLUMN login_json TEXT;`,
   },
+  {
+    // Your note on what a data source needs from your network (e.g. "Needs WireGuard"), shown when it's unreachable.
+    version: 26,
+    sql: `ALTER TABLE data_sources ADD COLUMN network_hint TEXT;`,
+  },
 ];
 
 export type SqlParams = Readonly<Record<string, SQLInputValue>>;

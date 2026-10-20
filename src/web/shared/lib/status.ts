@@ -15,6 +15,7 @@ export interface StatusMeta {
 export const RUN_STATUS: Readonly<Record<RunStatusDto, StatusMeta>> = {
   queued: { label: "Queued", tone: "neutral", active: true, needsYou: false },
   awaitingSandboxChoice: { label: "Sandbox?", tone: "warn", active: false, needsYou: true },
+  awaitingSourceCheck: { label: "Can't reach", tone: "warn", active: false, needsYou: true },
   triage: { label: "Triage", tone: "run", active: true, needsYou: false },
   repoInvestigation: { label: "Investigating", tone: "run", active: true, needsYou: false },
   rcaSynthesis: { label: "Writing RCA", tone: "run", active: true, needsYou: false },
@@ -41,6 +42,7 @@ export const PHASE_STEPS = [
 const PHASE_INDEX: Readonly<Partial<Record<RunStatusDto, number>>> = {
   queued: -1,
   awaitingSandboxChoice: -1,
+  awaitingSourceCheck: -1,
   triage: 0,
   repoInvestigation: 1,
   rcaSynthesis: 2,

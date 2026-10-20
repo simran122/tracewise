@@ -34,6 +34,10 @@ const appConfigSchema = z.strictObject({
   approvalTimeoutMs: positiveInt,
   /** A finished run's Lead stays open this long after your last message (fast chat), then closes. */
   leadIdleMs: positiveInt,
+  /** Pre-flight: how long one data source's connection test may take before triage. */
+  sourceProbeTimeoutMs: positiveInt,
+  /** Auto mode: how long "Can't reach …" waits before the run goes on without those sources. */
+  sourceCheckAutoContinueMs: positiveInt,
   trustedDocDomains: z.array(z.string().min(3)).min(1),
   /** One answer to your chat message: as broad as a question can be (a report may take dozens of queries). */
   chatLimits: sessionLimitsSchema,
@@ -82,7 +86,8 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
     homeDir: env["DEBUG_AGENT_HOME"] ?? join(homedir(), ".debug-agent"),
     sshDir: env["DEBUG_AGENT_SSH_DIR"] ?? join(homedir(), ".ssh"),
     // This file is src/server/core/config.ts, so the repo root is three levels up.
-    selfRepoPath: env["DEBUG_AGENT_SELF_REPO"] ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
+    selfRepoPath:
+      env["DEBUG_AGENT_SELF_REPO"] ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
     defaultModel: env["DEBUG_AGENT_MODEL"] ?? "opus",
     logLevel: env["DEBUG_AGENT_LOG_LEVEL"] ?? "info",
     investigationConcurrency: env["DEBUG_AGENT_CONCURRENCY"] ?? 2,
@@ -94,6 +99,8 @@ export const loadAppConfig = (env: NodeJS.ProcessEnv): AppConfig => {
     atlassianMcpUrl: env["DEBUG_AGENT_ATLASSIAN_MCP_URL"] ?? "https://mcp.atlassian.com/v2/mcp",
     approvalTimeoutMs: env["DEBUG_AGENT_APPROVAL_TIMEOUT_MS"] ?? 15 * MINUTE,
     leadIdleMs: env["DEBUG_AGENT_LEAD_IDLE_MS"] ?? 15 * MINUTE,
+    sourceProbeTimeoutMs: env["DEBUG_AGENT_SOURCE_PROBE_TIMEOUT_MS"] ?? 8_000,
+    sourceCheckAutoContinueMs: env["DEBUG_AGENT_SOURCE_CHECK_AUTO_MS"] ?? 2 * MINUTE,
     trustedDocDomains:
       env["DEBUG_AGENT_DOC_DOMAINS"]
         ?.split(",")

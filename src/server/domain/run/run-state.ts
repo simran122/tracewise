@@ -3,6 +3,7 @@ import { IllegalStateTransitionError } from "../../core/errors.js";
 export type RunStatus =
   | "queued"
   | "awaitingSandboxChoice"
+  | "awaitingSourceCheck"
   | "triage"
   | "repoInvestigation"
   | "rcaSynthesis"
@@ -25,6 +26,10 @@ export abstract class RunState {
 
   requestSandboxChoice(): RunState {
     return this.illegal("ask for the sandbox choice");
+  }
+
+  requestSourceCheck(): RunState {
+    return this.illegal("ask about unreachable data sources");
   }
 
   startTriage(): RunState {
@@ -136,6 +141,10 @@ export class QueuedState extends LiveState {
     return new AwaitingSandboxChoiceState();
   }
 
+  override requestSourceCheck(): RunState {
+    return new AwaitingSourceCheckState();
+  }
+
   override startTriage(): RunState {
     return new TriageState();
   }
@@ -143,6 +152,19 @@ export class QueuedState extends LiveState {
 
 export class AwaitingSandboxChoiceState extends LiveState {
   readonly status = "awaitingSandboxChoice";
+
+  override requestSourceCheck(): RunState {
+    return new AwaitingSourceCheckState();
+  }
+
+  override startTriage(): RunState {
+    return new TriageState();
+  }
+}
+
+/** "Can't reach: …": the pre-flight found an unreachable data source and waits for Retry or Continue without. */
+export class AwaitingSourceCheckState extends LiveState {
+  readonly status = "awaitingSourceCheck";
 
   override startTriage(): RunState {
     return new TriageState();

@@ -48,6 +48,10 @@ export interface ProjectLookup {
 const account = (source: Pick<StoredDataSource, "projectId" | "environment" | "id">, field: string): string =>
   `${source.projectId}/${source.environment}/${source.id}/${field}`;
 
+/** An empty network note is no note. */
+const noteOrNull = (note: string | undefined): string | null =>
+  note === undefined || note === "" ? null : note;
+
 /** A server's host key belongs to its address: a new host or port must be trusted again. */
 const sameAddress = (a: DataSourceConfig, b: DataSourceConfig): boolean =>
   a.kind !== "server" ||
@@ -91,7 +95,7 @@ export class DataSourceService {
     const id = uniqueSlug(input.name, taken);
     if (!id) throw new ValidationError("Use at least one letter or digit in the name.");
     this.requireSavedKey(input);
-    const { name, ...config } = input;
+    const { name, networkHint, ...config } = input;
     const source: StoredDataSource = {
       projectId,
       environment,
@@ -99,6 +103,7 @@ export class DataSourceService {
       name,
       config,
       hostKey: null,
+      networkHint: noteOrNull(networkHint),
     };
     this.store.save(source, this.clock.now());
     return this.toDto(source);
@@ -113,9 +118,15 @@ export class DataSourceService {
     const existing = this.require(projectId, environment, id);
     if (existing.config.kind !== input.kind) throw new ValidationError("A data source's kind can't change.");
     this.requireSavedKey(input);
-    const { name, ...config } = input;
+    const { name, networkHint, ...config } = input;
     const moved = !sameAddress(existing.config, config);
-    const source: StoredDataSource = { ...existing, name, config, hostKey: moved ? null : existing.hostKey };
+    const source: StoredDataSource = {
+      ...existing,
+      name,
+      config,
+      hostKey: moved ? null : existing.hostKey,
+      networkHint: noteOrNull(networkHint),
+    };
     this.store.save(source, this.clock.now());
     if (moved) this.store.setHostKey(source, null);
     return this.toDto(source);
@@ -211,6 +222,7 @@ export class DataSourceService {
       ),
       hostKey: source.hostKey,
       apiAddress: this.apiAddressOf(source.config),
+      networkHint: source.networkHint,
       ...source.config,
     };
   }

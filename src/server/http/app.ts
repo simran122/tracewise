@@ -13,6 +13,7 @@ import {
   approvalDtoSchema,
   chatMessageRequestSchema,
   sandboxChoiceRequestSchema,
+  fixPreviewSchema,
   changeModeRequestSchema,
   healthNoticeSchema,
   jiraRunPrepSchema,
@@ -32,6 +33,7 @@ import {
   jiraTicketSummarySchema,
 } from "../../shared/schemas/jira.js";
 import { jiraDraftRequestSchema } from "../../shared/schemas/jira-actions.js";
+import { sourceCheckRequestSchema } from "../../shared/schemas/source-health.js";
 import { JIRA_OAUTH_CALLBACK_PATH } from "../integrations/atlassian-oauth.js";
 import { oauthResultPage } from "./oauth-page.js";
 import { bitbucketStatusSchema, saveBitbucketTokenSchema } from "../../shared/schemas/bitbucket.js";
@@ -506,6 +508,21 @@ export const buildHttpApp = (options: HttpOptions): FastifyInstance => {
         await facade.chooseSandbox(request.params.id, request.body.enabled, "dashboard");
         await reply.code(204).send();
       },
+    );
+
+    api.post(
+      "/api/runs/:id/sources",
+      { schema: { params: idParams, body: sourceCheckRequestSchema } },
+      async (request, reply) => {
+        await facade.answerSourceCheck(request.params.id, request.body.action, "dashboard");
+        await reply.code(204).send();
+      },
+    );
+
+    api.get(
+      "/api/runs/:id/fix",
+      { schema: { params: idParams, response: { 200: fixPreviewSchema } } },
+      async (request) => facade.fixPreview(request.params.id),
     );
 
     api.post(

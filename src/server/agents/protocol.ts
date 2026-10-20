@@ -11,6 +11,7 @@ export const DEBUGGING_PROTOCOL = `
 7. **Fix at the origin layer**: bad data → fix the writer; bad contract → fix the producer or consumer that violates the documented contract; never mask a defect in another layer. Check every caller of what you would change.
 8. **Prevention**: say what test, validation, or alert would have caught it.
 9. **Calibrate confidence**: "high" only when the mechanism is demonstrated end to end by evidence; "medium" when strongly indicated; "low" otherwise. List open questions honestly.
+10. **Unreachable sources are preconditions**: a tool that can't connect (SOURCE_UNREACHABLE: refused, timed out, no route, no DNS) is a precondition failure, never a symptom to investigate or a root cause; record it as an evidence gap, tell the user, and go on with what you can reach.
 
 ## Web research (when it helps)
 

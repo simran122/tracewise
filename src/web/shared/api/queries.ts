@@ -10,6 +10,8 @@ import {
   type ApprovalDto,
   approvalDtoSchema,
   type DecisionRequest,
+  type FixPreview,
+  fixPreviewSchema,
   type HealthNotice,
   healthNoticeSchema,
   type JiraRunPrep,
@@ -28,6 +30,7 @@ import {
   jiraTicketSummarySchema,
 } from "../../../shared/schemas/jira.js";
 import type { JiraDraftRequest } from "../../../shared/schemas/jira-actions.js";
+import type { SourceCheckAction } from "../../../shared/schemas/source-health.js";
 import { type BitbucketStatus, bitbucketStatusSchema } from "../../../shared/schemas/bitbucket.js";
 import {
   type AddCredential,
@@ -241,6 +244,27 @@ export const useChooseSandbox = (runId: string): UseMutationResult<void, Error, 
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
   });
 };
+
+/** "Can't reach: …": Retry tests the sources again; Continue goes on without them. */
+export const useAnswerSourceCheck = (runId: string): UseMutationResult<void, Error, SourceCheckAction> => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (action: SourceCheckAction) =>
+      requestVoid(`/api/runs/${encodeURIComponent(runId)}/sources`, { method: "POST", body: { action } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.run(runId) }),
+  });
+};
+
+/** Fix it's confirmation: the repos it edits and their uncommitted or unpushed work, read when it opens. */
+export const useFixPreview = (runId: string, enabled: boolean): UseQueryResult<FixPreview> =>
+  useQuery({
+    queryKey: queryKeys.fixPreview(runId),
+    queryFn: ({ signal }) =>
+      request(`/api/runs/${encodeURIComponent(runId)}/fix`, fixPreviewSchema, { signal }),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+  });
 
 /** "Fix it" / `/fix`: the run's specialists apply the RCA's change in their repos. */
 export const useFixRun = (runId: string): UseMutationResult<RunSummary, Error, void> => {

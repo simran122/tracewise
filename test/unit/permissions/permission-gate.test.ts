@@ -306,6 +306,42 @@ describe("PermissionGate.decide in Auto mode", () => {
   });
 });
 
+describe("PermissionGate: a command that leaves the sandbox you chose", () => {
+  const unsandboxed = (command: string, sandbox: boolean): PermissionRequest =>
+    permissionRequest("Bash", { command, dangerouslyDisableSandbox: true }, { mode: "auto", sandbox });
+
+  it("asks you even in Auto mode, read-only commands included, and waits for your answer", async () => {
+    const store = new MemoryApprovalStore();
+    const broker = new ApprovalBroker(
+      store,
+      new EventBus<RunEvent>(silentLogger()),
+      new SequentialIds(),
+      new FixedClock(),
+      60_000,
+    );
+    const subject = new PermissionGate(broker, NO_FIXES);
+    for (const command of ["npm test", "cat package.json"]) {
+      expect(await subject.verdict(unsandboxed(command, true))).toEqual({
+        kind: "ask",
+        reason: "Run this command outside the sandbox you chose for this run.",
+        always: true,
+      });
+    }
+    const decided = subject.decide(unsandboxed("npm test", true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(broker.pendingCount("run-1")).toBe(1);
+    expect(store.list({})[0]).toMatchObject({ status: "pending", toolName: "Bash" });
+    broker.expireRun("run-1", "stopped");
+    expect((await decided).behavior).toBe("deny");
+  });
+
+  it("still denies blocked commands, and doesn't ask when the run has no sandbox", async () => {
+    expect(await verdictOf(unsandboxed("cat ~/.ssh/id_rsa", true))).toBe("deny");
+    expect(await verdictOf(unsandboxed("cat package.json", false))).toBe("allow");
+    expect(await verdictOf(bash("cat package.json", { mode: "auto", sandbox: true }))).toBe("allow");
+  });
+});
+
 describe("PermissionGate chain: paths in Bash commands", () => {
   // The command an agent ran during the acceptance run (2026-10-17): Tracewise's own repo, above the project.
   const outside = `cd ${HOME} && grep -n "spawn\\|API_PORT\\|server.js"`;

@@ -11,7 +11,7 @@
 > may be open-sourced later, so keep code and docs clean and generic. When in doubt: "would a stranger's project use
 > this unchanged?" If not, redesign it.
 
-## ▶ Resume here (updated 2026-10-19)
+## ▶ Resume here (updated 2026-10-20)
 
 Read this block first in a new session; the detailed history follows under "Progress".
 
@@ -20,7 +20,13 @@ Read this block first in a new session; the detailed history follows under "Prog
 OpenSSH / k3s containers, bundle budget) and `npm run e2e` (Playwright tests, fake Claude CLI). The app runs as a
 launchd service at http://localhost:4317: `npm run service:install` once builds it and starts it at every login (it
 restarts if it crashes); `npm run service:restart` after every change; logs in `~/.debug-agent/logs/server.log`.
-Database at migration **25**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
+Database at migration **26**. Your only real project is **Parallel** (plus the built-in **Tracewise (self-heal)**).
+
+**Shipped 2026-10-20: wrong-RCA prevention (P4d run 97dbc07c, `~/.debug-agent/handoff/p4d-run1-findings.md` top fixes 1–2 + the safety bug):**
+- **Source reachability is a precondition** (§8a): a pre-flight tests every data source of the run's environment in parallel before triage (`ConnectionTester.health`, 8 s each); an unreachable one pauses the run at **"Can't reach: X (server)" → Retry / Continue without** (`SourceCheckBroker`, status `awaitingSourceCheck`); it asks in Auto too and continues without after 2 min. Connect failures (`ECONNREFUSED`, `ETIMEDOUT`, `EHOSTUNREACH`, `ENETUNREACH`, `ENOTFOUND`, `EAI_AGAIN`, SSH handshake timeout, Tracewise's 15 s connect deadline) are classified by a lookup map (`source-health.ts`) into `SOURCE_UNREACHABLE (<code>)` with a fixed "probably your VPN; record it as a gap, tell the user" hint; a failure mid-run never pauses. The per-run source-health map becomes brief facts. Optional per-source **Network note** (e.g. "Needs WireGuard"; migration 26 `data_sources.network_hint`). Protocol, triage and synthesis prompts: an unreachable source is never a symptom or a root cause.
+- **Inconclusive RCAs, gated Fix:** `rootCause.kind: found | inconclusive` (required from agents, defaults to `found` on stored RCAs); the RCA tab shows an **Inconclusive** pill and what blocked it. Fix changes carry `kind: code | operational | none`; `fixTargets` takes only `code`. Fix it is off (with the reason) for inconclusive or low-confidence RCAs (`fixBlockReason`, shared server/web) and asks first in a small confirmation listing the repos with uncommitted / unpushed work (`GET /api/runs/:id/fix`, read-only git).
+- **Safety:** with the run's sandbox on, a Bash call with `dangerouslyDisableSandbox` asks in every mode (`UnsandboxedCommandHandler`, `askAlways`, §9.2).
+- Next from the findings: top fixes 3–6 (fix-phase time discipline, evidence ledger, cross-check delta, Lead digest/control, RCA revision from chat, SSE multiplexing).
 
 **Shipped 2026-10-19 (not folded into the phases below):**
 - **KMS credential access** for agents: a per-environment master key in the Keychain; `kms_verify` (checks a ciphertext decrypts, returns length/shape only), `kms_allow_host` (you approve a host once, per project), and `kms_fetch` (decrypts and GETs a DSP API server-side — the agent never sees the token, hosts must be approved). Generic to any project/DSP.
@@ -591,6 +597,7 @@ sequenceDiagram
     O-->>U: RCA + proposed fixes (edits only with your approval)
 ```
 
+- **Pre-flight** (before triage, 2026-10-20): every data source of the environment is tested in parallel with a short timeout. Unreachable ones pause the run ("Can't reach: … → Retry / Continue without"; Auto asks too and goes on without them after a timeout). The source-health map goes to triage's prompt and the brief as facts; a source failing later answers `SOURCE_UNREACHABLE` and becomes a fact, without pausing. An unreachable source is an evidence gap, never the root cause; when gaps block a conclusion the RCA is `inconclusive` and Fix it stays off.
 - **Phase 1 — Triage** (read-only, whole project):
   - Reads the symptom, ticket, pipeline log, or Slack thread.
   - Gets the **top 3 similar past RCAs** from memory.
@@ -647,9 +654,9 @@ sequenceDiagram
 | Timeline | First occurrence → detection → each investigation step, **in your time zone** |
 | Reproduction | Exact steps / request / URL; screenshot if from the browser |
 | Evidence | Log lines (source + time), traces, DB/Redis query + masked result, console/network entries, code refs `repo:file:line` |
-| Root cause | The defect at its origin: `repo:file:line` + mechanism |
+| Root cause | The defect at its origin: `repo:file:line` + mechanism; or `inconclusive` with what blocked it (unreachable sources, missing access), titled "Inconclusive: …" |
 | Contributing factors | Why it wasn't caught (missing test, validation, alert, config drift…) |
-| Fix | Proposed/applied diff per repo + verification evidence |
+| Fix | Proposed/applied diff per repo + verification evidence; each change is `code`, `operational` or `none` (Fix it applies only `code`) |
 | Prevention | Tests, validation, monitoring/alerts, guardrails to add |
 | Related | Similar past RCAs (memory), sibling defects, Jira/pipeline links |
 | Evidence gaps | Sources that were unavailable (logged-out integration, unreachable server, missing credential) and what that leaves unverified |
@@ -702,6 +709,7 @@ sequenceDiagram
 5a. `WebQueryGuardHandler`: WebSearch queries containing known secret values, PII (emails, phone numbers, tokens), internal hostnames, or project URLs → **deny**, with a message telling the agent to search generic terms
 5b. `WebFetchDomainHandler`: WebFetch to a trusted documentation domain → allow; any other domain → human approval; URLs carrying query data that looks like secrets/PII → deny
 5. `DangerousCommandHandler`: `rm -rf`, `git push --force`, `git reset --hard`, `DROP`, `kill -9`, package publish… → deny
+5c. `UnsandboxedCommandHandler`: the run uses the sandbox and a Bash call sets `dangerouslyDisableSandbox` → **ask in every mode** (`askAlways`; run 97dbc07c auto-approved one in Auto)
 6. `ReadOnlyAllowlistHandler`: read tools, read-only shell, Coroot/Mongo read tools → allow
 7. `ModePolicyHandler`: delegates to the run's `PermissionModeStrategy`
 8. `HumanApprovalHandler`: creates an `Approval`, waits for dashboard/Slack (timeout → deny)
@@ -773,6 +781,8 @@ The Lead (and every specialist it starts) runs in one of two modes. They replace
 - **Scope:** files outside the project's repos, browser outside the project's URLs.
 - **Web search guard:** queries carrying secrets or personal data.
 - **Jira writes (§9.3):** drafts still wait for your Approve in both modes.
+- **Leaving the sandbox:** with the run's sandbox on, a command asking to run outside it waits for you in both modes (§9.2 5c).
+- **Unreachable sources** (§8a pre-flight): "Can't reach … → Retry / Continue without" is a precondition, not an approval, so Auto asks too; it goes on without them after 2 minutes and says so.
 
 **How it works:**
 - `RUN_MODES = ["manual", "auto"]`.

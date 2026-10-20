@@ -6,6 +6,8 @@ import {
   type RunBriefDto,
 } from "../../../shared/schemas/brief.js";
 import type { RepoFindings, TriagePlan } from "../../../shared/schemas/rca.js";
+import { DATA_SOURCE_LABELS } from "../../../shared/schemas/data-source.js";
+import type { SourceHealth, SourceState } from "../../../shared/schemas/source-health.js";
 import type { EnvironmentProfile } from "../../environment/environment-profile.js";
 import { normaliseText } from "../../../shared/text.js";
 
@@ -13,6 +15,21 @@ const clip = (text: string, max: number): string => (text.length > max ? `${text
 
 /** Location ("repo:path:line") → the repo it points into. */
 const repoOf = (location: string): string => location.split(":")[0] ?? location;
+
+/** How each reachability state reads in a fact (lookup map). */
+const HEALTH_TEXT: Readonly<Record<SourceState, (health: SourceHealth) => string>> = {
+  reachable: () => "reachable",
+  unreachable: (health) => `unreachable (${health.code ?? "no connection"})`,
+  failed: (health) => `connect failed: ${health.detail ?? "unknown error"}`,
+};
+
+const SEEN_TEXT: Readonly<Record<SourceHealth["seen"], string>> = {
+  preflight: "at run start",
+  midRun: "during the run",
+};
+
+/** Who established source-health facts: the app itself, not an agent. */
+const APP = "tracewise";
 
 /**
  * Blackboard curated by the Lead. Agents contribute only through their validated findings; the brief keeps
@@ -97,6 +114,24 @@ export class RunBrief {
     return rootRepos.size !== 1 || askedOthers;
   }
 
+  /**
+   * The run's source-health map as facts ("Server (SSH logs) 'Parallel Dev': unreachable (ECONNREFUSED) at run
+   * start"), so no agent mistakes a dead connection for a finding. Repeats are dropped by their evidence key.
+   */
+  recordSourceHealth(entries: readonly SourceHealth[]): void {
+    for (const health of entries) {
+      const skipped = health.skipped ? "; the user continued without it" : "";
+      const hint = health.networkHint ? ` (${health.networkHint})` : "";
+      this.addFact({
+        statement: `${DATA_SOURCE_LABELS[health.kind]} '${health.name}': ${HEALTH_TEXT[health.state](health)} ${SEEN_TEXT[health.seen]}${skipped}${hint}.`,
+        evidence: `source-health:${health.sourceId}:${health.seen}:${health.state}${health.skipped ? ":skipped" : ""}`,
+        agent: APP,
+        repoId: null,
+        confidence: "high",
+      });
+    }
+  }
+
   addOpenQuestion(question: string): void {
     const clipped = clip(question, BRIEF_LIMITS.statement);
     if (this.state.openQuestions.some((q) => normaliseText(q) === normaliseText(clipped))) return;
@@ -128,7 +163,8 @@ export class RunBrief {
   }): void {
     const statement = clip(input.statement, BRIEF_LIMITS.statement);
     const duplicate = this.state.facts.some(
-      (fact) => normaliseText(fact.statement) === normaliseText(statement) || fact.evidence === input.evidence,
+      (fact) =>
+        normaliseText(fact.statement) === normaliseText(statement) || fact.evidence === input.evidence,
     );
     if (duplicate || this.state.facts.length >= BRIEF_LIMITS.facts) return;
     const fact: BriefFact = {

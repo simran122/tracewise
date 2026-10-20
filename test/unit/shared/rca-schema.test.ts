@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { toCliJsonSchema } from "../../../src/server/claude/json-schema.js";
 import {
+  codeChanges,
+  fixBlockReason,
   rcaNarrativeSchema,
   rcaReportSchema,
   repoFindingsOutputSchema,
@@ -62,5 +64,73 @@ describe("RCA contracts: one-sentence root cause and evidence data source", () =
     const item = node.parse(property(toCliJsonSchema(repoFindingsOutputSchema), "evidence").items);
     expect(Object.keys(item.properties)).toContain("dataSourceId");
     expect(item.required).not.toContain("dataSourceId");
+  });
+});
+
+describe("RCA contracts: an inconclusive RCA, and fix change kinds", () => {
+  const inconclusive = () =>
+    sampleRcaNarrative({
+      title: "Inconclusive: dev health sweep blocked by an unreachable server",
+      rootCause: {
+        kind: "inconclusive",
+        location: "unknown",
+        mechanism: "The dev server's logs could not be read: SSH was unreachable (ECONNREFUSED).",
+        summary: "Couldn't conclude: the dev server was unreachable from this Mac (VPN off?).",
+      },
+      confidence: "low",
+      fix: {
+        status: "none",
+        changes: [{ repoId: "shop-web", kind: "none", description: "Nothing to change" }],
+        verification: [],
+      },
+    });
+
+  it("lets the agents say they couldn't find the root cause, and requires them to say which", () => {
+    expect(rcaNarrativeSchema.safeParse(inconclusive()).success).toBe(true);
+    const narrative = sampleRcaNarrative();
+    const withoutKind = {
+      location: narrative.rootCause.location,
+      mechanism: narrative.rootCause.mechanism,
+      summary: narrative.rootCause.summary,
+    };
+    expect(rcaNarrativeSchema.safeParse({ ...narrative, rootCause: withoutKind }).success).toBe(false);
+    for (const schema of [rcaNarrativeSchema, soloRcaOutputSchema]) {
+      expect(property(toCliJsonSchema(schema), "rootCause").required).toContain("kind");
+    }
+  });
+
+  it("requires a kind on each fix change from the agents, and defaults stored ones to found / code", () => {
+    const narrative = sampleRcaNarrative();
+    const changes = [{ repoId: "shop-web", description: "Rename to qty" }];
+    expect(rcaNarrativeSchema.safeParse({ ...narrative, fix: { ...narrative.fix, changes } }).success).toBe(
+      false,
+    );
+    const rca = sampleRca();
+    const stored = rcaReportSchema.parse({
+      ...rca,
+      rootCause: { location: rca.rootCause.location, mechanism: rca.rootCause.mechanism },
+      fix: { ...rca.fix, changes: [{ repoId: "shop-web", description: "Rename to qty" }] },
+    });
+    expect(stored.rootCause.kind).toBe("found");
+    expect(stored.fix.changes[0]?.kind).toBe("code");
+  });
+
+  it("blocks Fix it for an inconclusive or low-confidence RCA, and when nothing is a code change", () => {
+    expect(fixBlockReason(sampleRca())).toBeNull();
+    expect(fixBlockReason(sampleRca({ rootCause: { ...sampleRca().rootCause, kind: "inconclusive" } }))).toBe(
+      "The RCA is inconclusive: find the root cause first.",
+    );
+    expect(fixBlockReason(sampleRca({ confidence: "low" }))).toBe(
+      "Low-confidence RCA: confirm the root cause first.",
+    );
+    const operational = sampleRca({
+      fix: {
+        status: "proposed",
+        changes: [{ repoId: "shop-web", kind: "operational", description: "Turn the VPN on" }],
+        verification: [],
+      },
+    });
+    expect(fixBlockReason(operational)).toBe("This RCA proposes no code change to apply.");
+    expect(codeChanges(operational)).toEqual([]);
   });
 });

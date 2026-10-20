@@ -3,6 +3,7 @@ import compass from "lucide-static/icons/compass.svg?url";
 import server from "lucide-static/icons/server.svg?url";
 import bug from "lucide-static/icons/bug.svg?url";
 import plug from "lucide-static/icons/plug.svg?url";
+import unplug from "lucide-static/icons/unplug.svg?url";
 import appWindow from "lucide-static/icons/app-window.svg?url";
 import database from "lucide-static/icons/database.svg?url";
 import gauge from "lucide-static/icons/gauge.svg?url";
@@ -80,6 +81,7 @@ export const ICONS = {
   server: server,
   bug: bug,
   plug: plug,
+  unplug: unplug,
   "app-window": appWindow,
   database: database,
   gauge: gauge,

@@ -113,6 +113,7 @@ describe("Redis connector (real server)", () => {
         name: "x",
         config: source.body,
         hostKey: null,
+        networkHint: null,
       },
       { url },
       { environment: "staging" },

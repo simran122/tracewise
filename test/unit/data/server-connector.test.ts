@@ -29,6 +29,7 @@ const source = {
   name: "Box",
   environment: "staging",
   hostKey: null,
+  networkHint: null,
   ready: true,
   credentials: {},
   config: {

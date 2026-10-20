@@ -12,6 +12,7 @@ import type { DataSourceService } from "./data-source-service.js";
 import { Redactor } from "./redactor.js";
 import type { StoredDataSource } from "../persistence/data-source-store.js";
 import type { AuditEntry } from "../persistence/stores.js";
+import { IGNORE_SOURCE_HEALTH, type SourceHealthRecorder, SourceUnreachableError } from "./source-health.js";
 import {
   type ActionVerdict,
   type ApprovedActionKind,
@@ -147,6 +148,8 @@ export class DataToolService implements FixActionCatalog {
     private readonly sources: DataSourceService,
     private readonly fixes: FixApprovals,
     private readonly audit: AuditTrail,
+    /** The run's source-health map: a source that can't be reached mid-run is recorded there (and in the brief). */
+    private readonly health: SourceHealthRecorder = IGNORE_SOURCE_HEALTH,
   ) {
     this.tools = new Map(tools.map((tool) => [tool.name, tool]));
   }
@@ -168,7 +171,11 @@ export class DataToolService implements FixActionCatalog {
     return tool.confirm(parsed.data);
   }
 
-  confirmationSettled(toolName: string, input: Readonly<Record<string, unknown>>, projectId: string): boolean {
+  confirmationSettled(
+    toolName: string,
+    input: Readonly<Record<string, unknown>>,
+    projectId: string,
+  ): boolean {
     const tool = this.byQualifiedName(toolName);
     if (!tool?.confirm || !tool.settled) return false;
     const parsed = tool.input.safeParse(input);
@@ -220,7 +227,8 @@ export class DataToolService implements FixActionCatalog {
     if (tool.confirm) {
       // Already in place for this project (host already approved): run it, don't ask again — matches the gate,
       // which allows a settled confirmation without a grant.
-      if (tool.settled?.(parsed.data, { projectId: scope.projectId })) return this.run(tool, parsed.data, scope);
+      if (tool.settled?.(parsed.data, { projectId: scope.projectId }))
+        return this.run(tool, parsed.data, scope);
       return this.runConfirmed(tool, tool.confirm, name, args, parsed.data, scope);
     }
     if (!tool.preview) return this.run(tool, parsed.data, scope);
@@ -294,6 +302,21 @@ export class DataToolService implements FixActionCatalog {
         text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n…(truncated)` : text;
       return { text: redactor.redact(capped), isError: false };
     } catch (error: unknown) {
+      if (error instanceof SourceUnreachableError) {
+        this.health.record(scope.runId, {
+          sourceId: error.source.id,
+          name: error.source.name,
+          kind: error.source.kind,
+          state: "unreachable",
+          code: error.code,
+          detail: null,
+          networkHint: error.source.networkHint,
+          seen: "midRun",
+          skipped: false,
+        });
+        // The fixed hint only (no host or raw message): a precondition to report, not a lead.
+        return { text: redactor.redact(error.message), isError: true };
+      }
       return { text: redactor.redact(errorWithCause(error)), isError: true };
     }
   }

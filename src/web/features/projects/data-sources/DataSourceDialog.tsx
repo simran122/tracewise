@@ -89,6 +89,7 @@ export const DataSourceDialog = ({
   // An API is called by its provider's name: no separate name to type.
   const [kind, setKind] = useState<DataSourceKind>(source?.kind ?? firstKind);
   const [name, setName] = useState(source?.name ?? "");
+  const [networkHint, setNetworkHint] = useState(source?.networkHint ?? "");
   const [values, setValues] = useState<Values>(asValues(source?.settings ?? DEFAULT_SETTINGS[firstKind]));
   const [secrets, setSecrets] = useState<Values>({});
   const [pii, setPii] = useState<PiiState>(piiOf(source));
@@ -119,6 +120,7 @@ export const DataSourceDialog = ({
   const submit = async (): Promise<void> => {
     const parsed = saveDataSourceRequestSchema.safeParse({
       name: named ? (values["provider"] ?? "") : name,
+      networkHint: named ? undefined : networkHint,
       kind,
       settings: toSettings(kind, values, pii, usesSavedKey ? sshKey : null),
     });
@@ -214,6 +216,17 @@ export const DataSourceDialog = ({
             }}
           />
         ))}
+        {named ? null : (
+          <TextField
+            label="Network note (optional)"
+            placeholder="e.g. Needs WireGuard"
+            value={networkHint}
+            error={errors["networkHint"]}
+            onChange={(event) => {
+              setNetworkHint(event.target.value);
+            }}
+          />
+        )}
         {kind === "server" ? (
           <FieldFrame
             label="SSH key"

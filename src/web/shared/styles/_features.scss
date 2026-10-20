@@ -770,6 +770,31 @@
   }
 }
 
+// An inconclusive RCA: what blocked the conclusion, where the root-cause strip would be.
+.rca-blocked {
+  display: block;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--warn);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.fix-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fix-confirm-repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .rca-verdict-text {
   display: flex;
   flex-direction: column;
@@ -1233,6 +1258,14 @@
 
 .sandbox-icon {
   color: var(--run);
+}
+
+.source-card {
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--hairline));
+}
+
+.source-icon {
+  color: var(--warn);
 }
 
 .lanes {

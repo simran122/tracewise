@@ -3,12 +3,14 @@ import { RUN_PHASES, SPECIALIST_NAMES } from "../constants.js";
 import { FIX_OUTCOMES } from "./fix.js";
 import { CONFIDENCE_LEVELS } from "../constants.js";
 import { codeLocationSchema, likelyCauseSchema, rcaReportSchema } from "./rca.js";
+import { SOURCE_CHECK_OUTCOMES, sourceHealthSchema } from "./source-health.js";
 
 /** Wire format of run events: stored in SQLite, streamed over SSE, rendered by the UI. One schema for all (DRY). */
 
 export const runStatusSchema = z.enum([
   "queued",
   "awaitingSandboxChoice",
+  "awaitingSourceCheck",
   "triage",
   "repoInvestigation",
   "rcaSynthesis",
@@ -170,6 +172,21 @@ export const runEventDtoSchema = z.discriminatedUnion("type", [
     issueKey: z.string(),
     outcome: z.enum(["sent", "failed"]),
     detail: z.string().nullable(),
+  }),
+  /** "Can't reach: …" before triage (Retry / Continue without); a retry that still fails asks again. */
+  z.strictObject({
+    ...base,
+    type: z.literal("sourceCheckRequested"),
+    sources: z.array(sourceHealthSchema),
+    /** Auto mode: when the run continues without them by itself; null in Manual (it waits for you). */
+    autoContinueAt: z.string().nullable(),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("sourceCheckAnswered"),
+    outcome: z.enum(SOURCE_CHECK_OUTCOMES),
+    /** The sources the run goes on without. */
+    unavailable: z.array(z.string()),
   }),
   z.strictObject({
     ...base,

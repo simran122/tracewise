@@ -83,7 +83,7 @@ describe("assembleRca", () => {
       "shop-worker (dbg-debugger) investigation failed: Session timed out",
     ]);
     expect(rca.related).toEqual([]);
-    expect(rca.fix.changes).toEqual([{ repoId: "shop-web", description: "Rename to qty" }]);
+    expect(rca.fix.changes).toEqual([{ repoId: "shop-web", kind: "code", description: "Rename to qty" }]);
   });
 
   it("keeps at most 40 evidence items, the specialists' first", () => {

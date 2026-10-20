@@ -1,5 +1,6 @@
 import { errorWithCause } from "../core/errors.js";
 import type { EnvironmentKind } from "../../shared/constants.js";
+import type { SourceHealth } from "../../shared/schemas/source-health.js";
 import {
   DATA_SOURCE_LABELS,
   type DataSourceKind,
@@ -13,7 +14,12 @@ import {
   missingSecrets,
 } from "./connectors/connector.js";
 import type { DataSourceService } from "./data-source-service.js";
+import type { StoredDataSource } from "../persistence/data-source-store.js";
 import { Redactor } from "./redactor.js";
+import { unreachableCode, withDeadline } from "./source-health.js";
+
+/** A "failed" source's detail stays one short line. */
+const MAX_DETAIL = 200;
 
 /**
  * "Test connection": connects with the saved credentials on a fresh connection (not a run's), reports what it
@@ -27,6 +33,52 @@ export class ConnectionTester {
     private readonly sources: DataSourceService,
   ) {
     this.testers = new Map(testers.map((t) => [t.kind, t]));
+  }
+
+  /**
+   * The run's pre-flight: every source of the environment tested in parallel, each within `timeoutMs`, so a dead VPN
+   * shows before triage instead of as a "finding" (run 97dbc07c). Sources without saved credentials or a tester
+   * are left out: they can't be reached by agents either, and that isn't a network question.
+   */
+  async health(projectId: string, environment: EnvironmentKind, timeoutMs: number): Promise<SourceHealth[]> {
+    const checked = await Promise.all(
+      this.sources
+        .forEnvironment(projectId, environment)
+        .map((source) => this.probe(source, environment, timeoutMs)),
+    );
+    return checked.filter((entry) => entry !== null);
+  }
+
+  private async probe(
+    source: StoredDataSource,
+    environment: EnvironmentKind,
+    timeoutMs: number,
+  ): Promise<SourceHealth | null> {
+    const tester = this.testers.get(source.config.kind);
+    const secrets = await this.sources.secretsFor(source);
+    if (!tester || missingSecrets(source, secrets)) return null;
+    const entry = {
+      sourceId: source.id,
+      name: source.name,
+      kind: source.config.kind,
+      networkHint: source.networkHint,
+      seen: "preflight",
+      skipped: false,
+    } as const;
+    try {
+      await withDeadline(tester.test(source, secrets, { environment }), timeoutMs);
+      return { ...entry, state: "reachable", code: null, detail: null };
+    } catch (error: unknown) {
+      const code = unreachableCode(error);
+      return code
+        ? { ...entry, state: "unreachable", code, detail: null }
+        : {
+            ...entry,
+            state: "failed",
+            code: null,
+            detail: new Redactor(Object.values(secrets)).redact(errorWithCause(error)).slice(0, MAX_DETAIL),
+          };
+    }
   }
 
   async test(projectId: string, environment: DataSourceScope, id: string): Promise<ConnectionTestResult> {

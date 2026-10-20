@@ -15,6 +15,8 @@ export interface SessionPermissionContext {
   /** The session's working directory: relative paths and `cd` in its commands start here. */
   readonly cwd: string;
   readonly trustedDocDomains: readonly string[];
+  /** The run uses Claude Code's sandbox: a command that asks to leave it must ask you, in every mode. */
+  readonly sandbox: boolean;
 }
 
 interface Entry {

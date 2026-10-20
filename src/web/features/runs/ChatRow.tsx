@@ -20,6 +20,7 @@ import type {
 } from "./conversation.js";
 import { toolLabel, toolSummary } from "./conversation.js";
 import { SandboxCard } from "./SandboxCard.js";
+import { SourceCheckCard } from "./SourceCheckCard.js";
 
 type Item<K extends ChatItem["kind"]> = Extract<ChatItem, { kind: K }>;
 
@@ -295,6 +296,19 @@ const SandboxRow = ({
   </div>
 );
 
+const SourcesRow = ({
+  item,
+  ctx,
+}: {
+  readonly item: Item<"sources">;
+  readonly ctx: RowContext;
+}): ReactElement => (
+  <div className="chat-group">
+    <Sender agent="lead" />
+    <SourceCheckCard item={item} runId={ctx.runId} />
+  </div>
+);
+
 /** Seconds since `since`, ticking: a quiet stretch shows as time passing, not as a frozen chat. */
 const Elapsed = ({ since }: { readonly since: string }): ReactElement => {
   const [now, setNow] = useState(() => Date.now());
@@ -345,6 +359,7 @@ const ROWS: {
   handoff: HandoffRow,
   approval: ApprovalRow,
   sandbox: SandboxRow,
+  sources: SourcesRow,
   rca: RcaRow,
   finding: FindingRow,
   notice: NoticeRow,

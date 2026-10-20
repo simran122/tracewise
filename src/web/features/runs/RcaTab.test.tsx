@@ -1,0 +1,164 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
+import { describe, expect, it } from "vitest";
+import type { FixPreview, RunDetail } from "../../../shared/schemas/api.js";
+import type { RcaReport } from "../../../shared/schemas/rca.js";
+import { server } from "../../test/msw.js";
+import { RcaTab } from "./RcaTab.js";
+
+const RCA: RcaReport = {
+  title: "Cart total crashes: frontend sends quantity, API expects qty",
+  summary: "The web client sends `quantity`; the API reads `qty`.",
+  impact: { environment: "dev", affected: "Every cart quote", severity: "sev2" },
+  timeline: [{ event: "Quote request sent with quantity" }],
+  reproduction: { steps: ["Open the cart"] },
+  evidence: [
+    { kind: "code", source: "shop-web", reference: "shop-web:src/api/quote.js:6", excerpt: "quantity" },
+  ],
+  rootCause: {
+    kind: "found",
+    location: "shop-web:src/api/quote.js:6",
+    mechanism: "Violates the `qty` contract",
+    summary: "The web client sends `quantity` where the API reads `qty`.",
+  },
+  contributingFactors: [],
+  fix: {
+    status: "proposed",
+    changes: [
+      { repoId: "shop-web", kind: "code", description: "Rename to qty" },
+      { repoId: "shop-api", kind: "code", description: "Validate qty" },
+    ],
+    verification: [],
+  },
+  prevention: ["Validate request bodies"],
+  related: [],
+  ruledOut: [],
+  evidenceGaps: [],
+  confidence: "high",
+  openQuestions: [],
+};
+
+const INCONCLUSIVE: RcaReport = {
+  ...RCA,
+  title: "Inconclusive: the dev sweep couldn't read the dev server",
+  rootCause: {
+    kind: "inconclusive",
+    location: "unknown",
+    mechanism: "The dev server's logs couldn't be read.",
+    summary: "Couldn't conclude: Parallel Dev was unreachable (VPN off?).",
+  },
+  confidence: "low",
+};
+
+const run = (rca: RcaReport): RunDetail => ({
+  id: "run-1",
+  projectId: "sample-shop",
+  environment: "dev",
+  mode: "auto",
+  model: "opus",
+  effort: null,
+  problem: "Dev health sweep",
+  status: "succeeded",
+  trigger: "dashboard",
+  title: rca.title,
+  createdAt: "2026-10-20T10:00:00.000Z",
+  updatedAt: "2026-10-20T10:05:00.000Z",
+  sandbox: true,
+  triggerReference: null,
+  triage: null,
+  rca,
+  brief: null,
+  failure: null,
+  investigations: ["shop-web", "shop-api"].map((repoId) => ({
+    repoId,
+    specialist: "dbg-debugger",
+    focus: "Health",
+    status: "completed",
+    sessionId: `${repoId}-session`,
+    findings: null,
+    failure: null,
+    fix: null,
+  })),
+});
+
+const PREVIEW: FixPreview = {
+  repos: [
+    { repoId: "shop-web", git: true, branch: "dev", uncommitted: 3, unpushed: 9 },
+    { repoId: "shop-api", git: true, branch: "main", uncommitted: 0, unpushed: 0 },
+  ],
+};
+
+const renderTab = (detail: RunDetail): { readonly fixes: string[] } => {
+  const fixes: string[] = [];
+  server.use(
+    http.get("/api/projects", () => HttpResponse.json([])),
+    http.get("/api/projects/sample-shop/data-sources", () => HttpResponse.json([])),
+    http.get("/api/settings", () => HttpResponse.json({ timeZone: "UTC" }, { status: 404 })),
+    http.get("/api/jira/connection", () => HttpResponse.json({ connected: false }, { status: 404 })),
+    http.get("/api/runs/run-1/fix", () => HttpResponse.json(PREVIEW)),
+    http.post("/api/runs/run-1/fix", () => {
+      fixes.push("run-1");
+      return HttpResponse.json(detail, { status: 202 });
+    }),
+  );
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => <RcaTab run={detail} /> }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { fixes };
+};
+
+describe("RcaTab: inconclusive RCAs and Fix it", () => {
+  it("shows an inconclusive RCA as Inconclusive with what blocked it, and keeps Fix it off with the reason", async () => {
+    renderTab(run(INCONCLUSIVE));
+    expect(await screen.findByText("Inconclusive")).toBeInTheDocument();
+    expect(screen.getByText(/Couldn't conclude: Parallel Dev was unreachable/)).toBeInTheDocument();
+    // No root-cause strip pointing at a file.
+    expect(screen.queryByText("unknown")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fix it" })).toBeDisabled();
+    expect(screen.getByText("The RCA is inconclusive: find the root cause first.")).toBeInTheDocument();
+  });
+
+  it("keeps Fix it off for a low-confidence RCA", async () => {
+    renderTab(run({ ...RCA, confidence: "low" }));
+    expect(await screen.findByRole("button", { name: "Fix it" })).toBeDisabled();
+    expect(screen.getByText("Low-confidence RCA: confirm the root cause first.")).toBeInTheDocument();
+  });
+
+  it("confirms first: lists the repos it edits and warns about uncommitted and unpushed work", async () => {
+    const { fixes } = renderTab(run(RCA));
+    await userEvent.click(await screen.findByRole("button", { name: "Fix it" }));
+    const dialog = await screen.findByRole("dialog", { name: "Fix it?" });
+    expect(await within(dialog).findByText("shop-web")).toBeInTheDocument();
+    expect(within(dialog).getByText("shop-api")).toBeInTheDocument();
+    expect(within(dialog).getByText("3 uncommitted files")).toBeInTheDocument();
+    expect(within(dialog).getByText("9 unpushed commits")).toBeInTheDocument();
+    expect(fixes).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Fix it" }));
+    await expect.poll(() => fixes).toEqual(["run-1"]);
+  });
+
+  it("hides Fix it when nothing in the RCA is a code change", async () => {
+    renderTab(
+      run({
+        ...RCA,
+        fix: {
+          status: "proposed",
+          changes: [{ repoId: "shop-api", kind: "operational", description: "Turn WireGuard on" }],
+          verification: [],
+        },
+      }),
+    );
+    expect(await screen.findByText("Turn WireGuard on")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fix it" })).not.toBeInTheDocument();
+  });
+});

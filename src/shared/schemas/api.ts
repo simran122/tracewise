@@ -122,6 +122,20 @@ export const chatMessageRequestSchema = z.strictObject({ text: z.string().trim()
 
 export const sandboxChoiceRequestSchema = z.strictObject({ enabled: z.boolean() });
 
+/** One repo Fix it will edit, and where it stands, so your own uncommitted or unpushed work is never a surprise. */
+export const fixPreviewRepoSchema = z.strictObject({
+  repoId: z.string(),
+  /** False: not a git repository (no branch, no diff to show afterwards). */
+  git: z.boolean(),
+  branch: z.string().nullable(),
+  uncommitted: z.number().int().min(0),
+  /** Commits not pushed to the branch's upstream; null without an upstream. */
+  unpushed: z.number().int().min(0).nullable(),
+});
+
+/** What Fix it will do (`GET /api/runs/:id/fix`): the repos it edits; refused with the reason when it can't run. */
+export const fixPreviewSchema = z.strictObject({ repos: z.array(fixPreviewRepoSchema) });
+
 export const HEALTH_NOTICE_KINDS = ["crash"] as const;
 export const healthNoticeSchema = z.strictObject({
   id: z.number(),
@@ -147,5 +161,7 @@ export type ApprovalDto = z.infer<typeof approvalDtoSchema>;
 export type DecisionRequest = z.infer<typeof decisionRequestSchema>;
 export type PermissionPrompt = z.infer<typeof permissionPromptSchema>;
 export type SandboxChoiceRequest = z.infer<typeof sandboxChoiceRequestSchema>;
+export type FixPreview = z.infer<typeof fixPreviewSchema>;
+export type FixPreviewRepo = z.infer<typeof fixPreviewRepoSchema>;
 export type ChatMessageRequest = z.infer<typeof chatMessageRequestSchema>;
 export type HealthNotice = z.infer<typeof healthNoticeSchema>;

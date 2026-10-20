@@ -20,10 +20,16 @@ const timeoutRca = sampleRca({
   evidence: [{ kind: "log", source: "api", reference: "api 18:02", excerpt: "TimeoutError: pool acquire" }],
   contributingFactors: ["Transactions held open across HTTP calls"],
   prevention: ["Alert on pool wait time"],
-  rootCause: { location: "shop-api:src/db/pool.ts:12", mechanism: "Pool max 5 with long-held transactions" },
+  rootCause: {
+    kind: "found",
+    location: "shop-api:src/db/pool.ts:12",
+    mechanism: "Pool max 5 with long-held transactions",
+  },
   fix: {
     status: "applied",
-    changes: [{ repoId: "shop-api", description: "Raise pool size and release connections early" }],
+    changes: [
+      { repoId: "shop-api", kind: "code", description: "Raise pool size and release connections early" },
+    ],
     verification: ["Load test p99 < 300 ms"],
   },
 });

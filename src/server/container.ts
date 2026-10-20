@@ -11,11 +11,7 @@ import { MacUrlOpener, type UrlOpener } from "./core/url-opener.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { DataSourceService } from "./data/data-source-service.js";
 import { KmsService, kmsAllowHostTool, kmsFetchTool, kmsVerifyTool } from "./data/kms.js";
-import {
-  appCredentialsListTool,
-  appLoginRecipeProposeTool,
-  appRequestTool,
-} from "./data/app-credentials.js";
+import { appCredentialsListTool, appLoginRecipeProposeTool, appRequestTool } from "./data/app-credentials.js";
 import { AppLoginSessions } from "./data/app-logins.js";
 import {
   DataToolService,
@@ -29,7 +25,7 @@ import { FixApprovals } from "./data/fix-actions.js";
 import { SshKeyService } from "./ssh/ssh-keys.js";
 import { FixMemory, FixMemoryIndexer, NO_FIX_MEMORY, type PastFixLookup } from "./memory/fix-memory.js";
 import { type BrowserPolicy, ClaudeInChromePolicy, NO_BROWSER } from "./browser/browser-policy.js";
-import { connectorTools, testerFor } from "./data/connectors/connector.js";
+import { type SourceTester, connectorTools, testerFor } from "./data/connectors/connector.js";
 import { ApiDocsStore } from "./data/api-docs.js";
 import { apiConnector } from "./data/connectors/api.js";
 import { corootConnector } from "./data/connectors/coroot.js";
@@ -110,6 +106,9 @@ import { NO_SKILLS, type PinnedSkills, RunOrchestrator } from "./orchestrator/ru
 import { FixOrchestrator } from "./orchestrator/fix-orchestrator.js";
 import { GitRepoChanges } from "./fix/repo-changes.js";
 import { type SandboxGate, noSandboxQuestion } from "./orchestrator/sandbox-gate.js";
+import { type SourceGate, noSourceCheck } from "./orchestrator/source-gate.js";
+import { SourceCheckBroker } from "./application/source-check.js";
+import { SourceHealthLog } from "./data/source-health.js";
 import { ReadOnlyInvestigationPolicy, type SessionPolicy } from "./orchestrator/session-policy.js";
 import { StructuredSessionExecutor } from "./orchestrator/structured-session.js";
 import { ApprovalBroker, ApprovalDecisions } from "./permissions/approval-broker.js";
@@ -144,6 +143,8 @@ export interface ContainerOptions {
   readonly secrets?: SecretStore;
   /** Built dashboard folder; defaults to dist/web. */
   readonly webRoot?: string;
+  /** "Test connection" and the run pre-flight per kind: these replace the real connectors' testers of their kind. */
+  readonly sourceTesters?: readonly SourceTester[];
   /** Where skills are found (PLAN §10c); GitHub by default. */
   readonly skillSource?: SkillSourceAdapter;
   /** Tracewise's own Atlassian login: OAuth HTTP (discovery, registration, tokens), the browser, the MCP reads. */
@@ -219,13 +220,14 @@ const buildOrchestrator = (
   core: Core,
   policy: SessionPolicy,
   parts: AgentParts,
-  sandboxGate: SandboxGate,
+  gates: { readonly sandbox: SandboxGate; readonly sources: SourceGate },
   memory: PastFixLookup,
   browser: BrowserPolicy,
   skills: PinnedSkills,
 ): RunOrchestrator =>
   new RunOrchestrator({
-    sandboxGate,
+    sandboxGate: gates.sandbox,
+    sourceGate: gates.sources,
     memory,
     browser,
     structured: parts.structured,
@@ -262,7 +264,7 @@ export const createContainer = (options: ContainerOptions): CliContainer => {
       core,
       new ReadOnlyInvestigationPolicy(),
       buildAgentParts(core),
-      noSandboxQuestion,
+      { sandbox: noSandboxQuestion, sources: noSourceCheck },
       NO_FIX_MEMORY,
       NO_BROWSER,
       NO_SKILLS,
@@ -336,6 +338,15 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     events,
     clock,
   );
+  // Source reachability (pre-flight + failures later in a run): data tools write it, the orchestrator reads it.
+  const sourceHealth = new SourceHealthLog();
+  const sourceChecks = new SourceCheckBroker(
+    { health: (projectId, environment, timeoutMs) => tester.health(projectId, environment, timeoutMs) },
+    sourceHealth,
+    events,
+    clock,
+    { probeTimeoutMs: config.sourceProbeTimeoutMs, autoContinueMs: config.sourceCheckAutoContinueMs },
+  );
   const registry = new PermissionSessionRegistry();
   const workspaces = new RunWorkspaces();
   // One database connection per source per run, closed when the run ends (see RunManager cleanups below).
@@ -394,15 +405,24 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     idleMs: config.leadIdleMs,
   });
   const browser = new ClaudeInChromePolicy(() => settings.get().browser === "chrome");
+  const git = new GitRepoChanges();
   const runs = new RunManager(
-    buildOrchestrator(core, policy, parts, sandboxChoices, memory, browser, skills),
+    buildOrchestrator(
+      core,
+      policy,
+      parts,
+      { sandbox: sandboxChoices, sources: sourceChecks },
+      memory,
+      browser,
+      skills,
+    ),
     new FixOrchestrator({
       structured: parts.structured,
       catalog: parts.catalog,
       prompts: parts.prompts,
       policy,
       browser,
-      changes: new GitRepoChanges(),
+      changes: git,
       events: core.events,
       clock: core.clock,
       logger: core.logger,
@@ -425,6 +445,9 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       },
       (runId) => {
         appLogins.releaseRun(runId);
+      },
+      (runId) => {
+        sourceHealth.forget(runId);
       },
     ],
     events,
@@ -538,6 +561,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
       testerFor(serverConnector),
       testerFor(kubernetesConnector),
       testerFor(api),
+      ...(options.sourceTesters ?? []),
     ],
     dataSources,
   );
@@ -563,6 +587,7 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     dataSources,
     fixApprovals,
     audit,
+    sourceHealth,
   );
   const directJira = new McpJiraGateway(atlassianTools);
   const facade = new DebugAgentFacade({
@@ -582,6 +607,8 @@ export const createServerContainer = (options: ContainerOptions): ServerContaine
     lead,
     settings,
     sandboxChoices,
+    sourceChecks,
+    repoStatus: git,
     claude,
     titles: new RunTitleWriter(
       new QuickClaudeTasks(parts.structured, config),

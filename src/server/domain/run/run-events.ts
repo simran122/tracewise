@@ -5,6 +5,7 @@ import type { CodeLocation, LikelyCause, RcaReport } from "../../../shared/schem
 import type { RunStatus } from "./run-state.js";
 import type { ApprovalKind, DecisionChannel } from "../approval/approval.js";
 import type { LeadTurnEnd } from "../../../shared/schemas/events.js";
+import type { SourceCheckOutcome, SourceHealth } from "../../../shared/schemas/source-health.js";
 
 /** Which lane of the run produced an event: the run itself, a phase, or a repo investigation. */
 export interface EventSource {
@@ -37,6 +38,8 @@ export interface RunEventVisitor<TResult> {
   visitAgentMessageSent(event: AgentMessageSent): TResult;
   visitSandboxChoiceRequested(event: SandboxChoiceRequested): TResult;
   visitSandboxChosen(event: SandboxChosen): TResult;
+  visitSourceCheckRequested(event: SourceCheckRequested): TResult;
+  visitSourceCheckAnswered(event: SourceCheckAnswered): TResult;
   visitJiraActionFinished(event: JiraActionFinished): TResult;
 }
 
@@ -470,6 +473,42 @@ export class SandboxChosen extends RunEvent {
 
   accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
     return visitor.visitSandboxChosen(this);
+  }
+}
+
+/** "Can't reach: …" before triage: Retry or Continue without (PLAN §8a pre-flight). */
+export class SourceCheckRequested extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    /** The unreachable sources. */
+    readonly sources: readonly SourceHealth[],
+    /** Auto mode: when the run goes on without them by itself; null in Manual. */
+    readonly autoContinueAt: Date | null,
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitSourceCheckRequested(this);
+  }
+}
+
+export class SourceCheckAnswered extends RunEvent {
+  constructor(
+    runId: string,
+    at: Date,
+    source: EventSource,
+    readonly outcome: SourceCheckOutcome,
+    /** Ids of the sources the run goes on without. */
+    readonly unavailable: readonly string[],
+  ) {
+    super(runId, at, source);
+  }
+
+  accept<TResult>(visitor: RunEventVisitor<TResult>): TResult {
+    return visitor.visitSourceCheckAnswered(this);
   }
 }
 

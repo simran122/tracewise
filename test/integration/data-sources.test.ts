@@ -12,6 +12,7 @@ import type { DataSourceDto } from "../../src/shared/schemas/data-source.js";
 import { fastPasswordHasher, setUpAccount } from "../support/auth.js";
 import { FakeClaudeLauncher, init } from "../support/fake-claude.js";
 import { sampleShopBehaviour, sampleShopProject } from "../support/sample-shop-run.js";
+import { continueWithoutSources } from "../support/sources.js";
 
 const CANARY = "postgres://app:CANARY-7f3a9c@db.internal:5432/shop";
 
@@ -217,7 +218,7 @@ describe("data sources", () => {
       headers,
       payload: { value: CANARY },
     });
-    await s.http.inject({
+    const started = await s.http.inject({
       method: "POST",
       url: "/api/runs",
       headers,
@@ -229,6 +230,8 @@ describe("data sources", () => {
         mode: "manual",
       },
     });
+    // The source's address is a canary, so the pre-flight can't reach it: go on without it.
+    await continueWithoutSources(s.http, headers, started.json<{ id: string }>().id);
     for (let i = 0; i < 100 && launcher.launched.length === 0; i++)
       await new Promise((r) => setTimeout(r, 10));
 

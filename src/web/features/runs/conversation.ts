@@ -3,6 +3,7 @@ import type { RcaReport } from "../../../shared/schemas/rca.js";
 import type { RcaVerdictState } from "../../shared/lib/status.js";
 import { verdictState } from "./rca-view.js";
 import type { FixOutcome } from "../../../shared/schemas/fix.js";
+import type { SourceCheckOutcome, SourceHealth } from "../../../shared/schemas/source-health.js";
 import type {
   APPROVAL_KINDS,
   ApprovalDecisionDto,
@@ -64,6 +65,16 @@ export type ChatItemBody =
       readonly recommended: boolean;
       readonly reason: string;
       readonly chosen: boolean | null;
+    }
+  | {
+      /** "Can't reach: …" before triage: Retry or Continue without. */
+      readonly kind: "sources";
+      readonly id: string;
+      readonly sources: readonly SourceHealth[];
+      /** Auto mode: when the run goes on without them by itself. */
+      readonly autoContinueAt: string | null;
+      /** How it ended; null while it waits for you. */
+      readonly outcome: SourceCheckOutcome | null;
     }
   | {
       readonly kind: "rca";
@@ -226,6 +237,8 @@ interface Builder {
   readonly investigated: Set<string>;
   /** Index of the open sandbox question, if any. */
   sandboxAt: number | null;
+  /** Index of the "Can't reach" question, if any: a retry that still fails updates it in place. */
+  sourcesAt: number | null;
 }
 
 /** Phases whose events belong to one repo's specialist (its investigation, then its fix). */
@@ -423,6 +436,27 @@ const HANDLERS: Handlers = {
     if (b.sandboxAt === null || item?.kind !== "sandbox") return;
     replace(b, b.sandboxAt, { ...item, chosen: event.enabled });
   },
+  sourceCheckRequested: (b, event, seq) => {
+    const item = b.sourcesAt === null ? undefined : b.items[b.sourcesAt];
+    const card: ChatItemBody = {
+      kind: "sources",
+      id: item?.id ?? `c${seq}`,
+      sources: event.sources,
+      autoContinueAt: event.autoContinueAt,
+      outcome: null,
+    };
+    if (b.sourcesAt !== null && item?.kind === "sources") {
+      replace(b, b.sourcesAt, { ...card, lane: item.lane });
+      return;
+    }
+    b.sourcesAt = b.items.length;
+    push(b, LEAD_LANE, card);
+  },
+  sourceCheckAnswered: (b, event) => {
+    const item = b.sourcesAt === null ? undefined : b.items[b.sourcesAt];
+    if (b.sourcesAt === null || item?.kind !== "sources") return;
+    replace(b, b.sourcesAt, { ...item, outcome: event.outcome });
+  },
   rcaReady: (b, event, seq) => {
     push(b, EVERY_LANE, {
       kind: "rca",
@@ -519,6 +553,7 @@ export const buildConversation = (events: readonly StoredRunEvent[], opening?: R
     ),
     investigated: new Set(),
     sandboxAt: null,
+    sourcesAt: null,
   };
   for (const { seq, event } of events) dispatch(builder, event, seq);
   return builder.items;

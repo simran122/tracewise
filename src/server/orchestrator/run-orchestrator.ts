@@ -1,4 +1,5 @@
 import type { SandboxGate } from "./sandbox-gate.js";
+import type { SourceGate } from "./source-gate.js";
 import type { z } from "zod";
 import { type RunPhase, type SpecialistName, TRIAGE_AGENT_NAME } from "../../shared/constants.js";
 import {
@@ -56,6 +57,8 @@ export interface RunOrchestratorDeps {
   readonly ids: IdGenerator;
   readonly logger: Logger;
   readonly sandboxGate: SandboxGate;
+  /** Pre-flight: the environment's data sources must be reachable, or you choose to go on without them. */
+  readonly sourceGate: SourceGate;
   /** Fix memory: triage starts with the top similar past RCAs of the project. */
   readonly memory: PastFixLookup;
   /** Which sessions get a browser (Claude in Chrome on the Mac). */
@@ -98,7 +101,10 @@ export const applyVerdict = (rca: RcaReport, verdict: RcaVerdict): RcaReport =>
         ...rca,
         verification: verdict,
         confidence: "low",
-        evidenceGaps: [`Independent verification did not confirm the root cause: ${verdict.note}`, ...rca.evidenceGaps],
+        evidenceGaps: [
+          `Independent verification did not confirm the root cause: ${verdict.note}`,
+          ...rca.evidenceGaps,
+        ],
       };
 
 const RUN_SOURCE: EventSource = { phase: "run" };
@@ -118,6 +124,7 @@ export class RunOrchestrator {
   async execute(run: Run, signal: AbortSignal): Promise<Run> {
     try {
       await this.deps.sandboxGate.ask(run, signal);
+      await this.deps.sourceGate.check(run, signal);
       // One repo → one investigation session + an independent verify (fast, like a single agent, still verified).
       // Many repos → the Lead fans out to parallel specialists that verify each other, then synthesises.
       const rca =
@@ -163,6 +170,7 @@ export class RunOrchestrator {
         request,
         this.deps.memory.search(project.id, request.problem, { limit: 3, excludeRunId: run.id }),
         browser,
+        this.deps.sourceGate.health(run.id),
       ),
       request.model,
     )
@@ -177,6 +185,7 @@ export class RunOrchestrator {
       this.context(run, source, signal),
     );
     const solo = result.value;
+    const found = solo.rootCause.kind === "found";
 
     const plan: TriagePlan = {
       summary: solo.summary,
@@ -185,14 +194,18 @@ export class RunOrchestrator {
       hypotheses: [solo.rootCause.mechanism],
       evidenceWindow: {},
       initialEvidence: [],
-      likelyCause: {
-        statement: solo.rootCause.summary,
-        location: solo.rootCause.location,
-        confidence: solo.confidence,
-      },
+      // An inconclusive RCA has no likely cause to show, only what blocked it.
+      likelyCause: found
+        ? {
+            statement: solo.rootCause.summary,
+            location: solo.rootCause.location,
+            confidence: solo.confidence,
+          }
+        : null,
     };
     run.recordTriage(plan, result.sessionId);
     run.setBrief(RunBrief.fromTriage(plan, environmentProfile(project, request.environment)));
+    this.currentBrief(run);
     if (plan.likelyCause)
       this.publish(
         new LikelyCauseFound(run.id, this.deps.clock.now(), { phase: "triage" }, plan.likelyCause),
@@ -203,13 +216,13 @@ export class RunOrchestrator {
       run.beginInvestigation([investigation]);
     });
     investigation.start();
-    this.publish(
-      new InvestigationStarted(run.id, this.deps.clock.now(), source, repo.id, specialist, focus),
-    );
+    this.publish(new InvestigationStarted(run.id, this.deps.clock.now(), source, repo.id, specialist, focus));
     const finding: RepoFindings = {
       repoId: repo.id,
       specialist,
-      rootCauseCandidate: solo.rootCause,
+      rootCauseCandidate: found
+        ? { location: solo.rootCause.location, mechanism: solo.rootCause.mechanism }
+        : null,
       confidence: solo.confidence,
       summary: solo.summary,
       evidence: solo.evidence.slice(0, 25),
@@ -231,7 +244,8 @@ export class RunOrchestrator {
       run,
       assembleRca(solo, { triage: triagePlan, findings: [finding], failed: [] }),
     );
-    return this.verifyRca(run, drafted, signal);
+    // Nothing to verify when the RCA says it couldn't find the root cause.
+    return found ? this.verifyRca(run, drafted, signal) : drafted;
   }
 
   private async triage(run: Run, signal: AbortSignal): Promise<TriagePlan> {
@@ -248,6 +262,7 @@ export class RunOrchestrator {
         request,
         this.deps.memory.search(project.id, request.problem, { limit: 3, excludeRunId: run.id }),
         browser,
+        this.deps.sourceGate.health(run.id),
       ),
       request.model,
     )
@@ -276,6 +291,7 @@ export class RunOrchestrator {
     const plan = this.applyPinnedSpecialist(result.value, request);
     run.recordTriage(plan, result.sessionId);
     run.setBrief(RunBrief.fromTriage(plan, environmentProfile(project, request.environment)));
+    this.currentBrief(run);
     // Answer first: the likely cause shows at once; the specialists verify it next.
     if (plan.likelyCause)
       this.publish(
@@ -344,7 +360,7 @@ export class RunOrchestrator {
       );
     const builder = new ClaudeCommandBuilder(
       investigation.cwd,
-      this.deps.prompts.crossCheck(investigation, this.requireBrief(run), asked),
+      this.deps.prompts.crossCheck(investigation, this.currentBrief(run), asked),
       request.model,
     )
       .asAgent(investigation.specialist, this.deps.catalog.definitions(request.model))
@@ -390,6 +406,13 @@ export class RunOrchestrator {
     return run.brief;
   }
 
+  /** The brief with the source-health map folded in: sources that went down since the last prompt become facts. */
+  private currentBrief(run: Run): RunBrief {
+    const brief = this.requireBrief(run);
+    brief.recordSourceHealth(this.deps.sourceGate.health(run.id));
+    return brief;
+  }
+
   private async investigateRepo(
     run: Run,
     plan: TriagePlan,
@@ -413,7 +436,7 @@ export class RunOrchestrator {
     const browser = this.deps.browser.access(request, source);
     const builder = new ClaudeCommandBuilder(
       investigation.cwd,
-      this.deps.prompts.investigation(request, plan, investigation, this.requireBrief(run), browser),
+      this.deps.prompts.investigation(request, plan, investigation, this.currentBrief(run), browser),
       request.model,
     )
       .asAgent(investigation.specialist, this.deps.catalog.definitions(request.model))
@@ -449,7 +472,7 @@ export class RunOrchestrator {
 
     const builder = new ClaudeCommandBuilder(
       request.project.primaryRepo.localPath,
-      this.deps.prompts.synthesis(request, run.investigations, this.requireBrief(run)),
+      this.deps.prompts.synthesis(request, run.investigations, this.currentBrief(run)),
       request.model,
     )
       .asAgent(TRIAGE_AGENT_NAME, this.deps.catalog.definitions(request.model))

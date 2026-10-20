@@ -11,6 +11,7 @@ const context = (runId: string) => ({
   repoPaths: [],
   cwd: "/repos/shop-web",
   trustedDocDomains: [],
+  sandbox: false,
 });
 
 describe("PermissionSessionRegistry", () => {

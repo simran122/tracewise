@@ -31,6 +31,7 @@ const box = (overrides: Partial<DataSourceDto> = {}): DataSourceDto =>
     },
     ready: true,
     hostKey: null,
+    networkHint: null,
     ...overrides,
   }) as DataSourceDto;
 
@@ -120,18 +121,18 @@ describe("DataSourcesSection: Test connection", () => {
   });
 });
 
-const api = (apiAddress: string | null): DataSourceDto =>
-  ({
-    id: "sportradar",
-    name: "Sportradar",
-    environment: "project",
-    kind: "api",
-    settings: { provider: "Sportradar", maskPii: true, piiFields: [] },
-    credentials: { apiKey: { saved: true, updatedAt: "2026-10-18T10:00:00Z" } },
-    ready: true,
-    hostKey: null,
-    apiAddress,
-  });
+const api = (apiAddress: string | null): DataSourceDto => ({
+  id: "sportradar",
+  name: "Sportradar",
+  environment: "project",
+  kind: "api",
+  settings: { provider: "Sportradar", maskPii: true, piiFields: [] },
+  credentials: { apiKey: { saved: true, updatedAt: "2026-10-18T10:00:00Z" } },
+  ready: true,
+  hostKey: null,
+  networkHint: null,
+  apiAddress,
+});
 
 describe("DataSourcesSection: APIs", () => {
   it("says an agent finds a new provider's address, and can't test it before you confirm one", async () => {

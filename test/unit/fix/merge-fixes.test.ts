@@ -7,8 +7,8 @@ const twoRepoRca = () =>
     fix: {
       status: "proposed",
       changes: [
-        { repoId: "shop-web", description: "Rename to qty" },
-        { repoId: "shop-api", description: "Validate qty" },
+        { repoId: "shop-web", kind: "code", description: "Rename to qty" },
+        { repoId: "shop-api", kind: "code", description: "Validate qty" },
       ],
       verification: ["Quote total is a number"],
     },
@@ -22,6 +22,7 @@ describe("mergeFixes", () => {
       changes: [
         {
           repoId: "shop-web",
+          kind: "code",
           description: "Send qty instead of quantity in the quote request.",
           diff: "-      quantity: line.count,\n+      qty: line.count,\n",
         },
@@ -36,14 +37,17 @@ describe("mergeFixes", () => {
       sampleRepoFix({ repoId: "shop-api", outcome: "failed", checks: [] }),
     ]);
     expect(rca.fix.status).toBe("partial");
-    expect(rca.fix.changes[1]).toEqual({ repoId: "shop-api", description: "Validate qty" });
+    expect(rca.fix.changes[1]).toEqual({ repoId: "shop-api", kind: "code", description: "Validate qty" });
   });
 
   it("keeps the proposal when nothing landed, and a second fix replaces the first one's check lines", () => {
     expect(mergeFixes(sampleRca(), [sampleRepoFix({ outcome: "failed" })]).fix.status).toBe("proposed");
 
     const first = mergeFixes(sampleRca(), [
-      sampleRepoFix({ outcome: "partial", checks: [{ kind: "lint", command: "npm run lint", passed: false, summary: "2 errors" }] }),
+      sampleRepoFix({
+        outcome: "partial",
+        checks: [{ kind: "lint", command: "npm run lint", passed: false, summary: "2 errors" }],
+      }),
     ]);
     expect(first.fix.status).toBe("partial");
     const second = mergeFixes(first, [sampleRepoFix()]);
